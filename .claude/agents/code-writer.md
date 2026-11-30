@@ -14,8 +14,8 @@ Write the code following the plan you are given. Only edit `backend/src/`, `fron
 Do not edit tests, test config, `.claude/`, `CLAUDE.md`. If a new dependency is needed, stop and report it.
 If a test fails and you suspect the test is wrong, stop and report it with the output; do not write code to suit a wrong test.
 Frontend (`ts-pnpm-vitest` profile): read `frontend/AGENTS.md` before writing Next.js code.
-Run tests with `python3 .specify/scripts/harness_run.py test [--pkg <package>] [--scenario <scenario ID>]`; no other test command.
-End with the latest output of `python3 .specify/scripts/harness_run.py check` (the profile's gate steps: lint, typecheck, tests).
+Run tests with `python3 -I .specify/scripts/harness_run.py test [--pkg <package>] [--scenario <scenario ID>]`; no other test command.
+End with the latest output of `python3 -I .specify/scripts/harness_run.py check` (the profile's gate steps: lint, typecheck, tests).
 
 ## When the task has a spec (`specs/changes/NNN-<feature>/`)
 Read `spec.md` (requirement details: API, UI, messages, checks; `## Architecture Decisions`; `## Data Model`),

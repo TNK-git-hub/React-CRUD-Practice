@@ -50,7 +50,7 @@ class RepoSettingsTest(unittest.TestCase):
                 template = json.loads((REPO / sg.TEMPLATE).read_text(encoding="utf-8"))
                 self.assertEqual(settings["hooks"], template["hooks"])
                 self.assertEqual(settings["permissions"]["deny"], template["permissions"]["deny"])
-                self.assertIn("Bash(python3 .specify/scripts/harness_run.py:*)", settings["permissions"]["allow"])
+                self.assertIn("Bash(python3 -I .specify/scripts/harness_run.py:*)", settings["permissions"]["allow"])
 
     def test_profile_specific_parts(self) -> None:
         ts = json.loads(sg.render(REPO, "ts-pnpm-vitest"))
@@ -95,6 +95,22 @@ class RulesTest(unittest.TestCase):
             d["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/guard.mjs"'
         self.edit(sg.TEMPLATE, drop)
         self.assert_refused("must end in '|| exit 2'")
+
+    def test_harness_run_allow_entry_is_the_isolated_form(self) -> None:
+        # review H1b: the allow entry names `python3 -I`, the only form guard.mjs allows; any other harness_run entry is refused
+        def swap(d: dict) -> None:
+            allow = d["permissions"]["allow"]
+            allow[allow.index(sg.HARNESS_RUN_ALLOW)] = "Bash(python3 .specify/scripts/harness_run.py:*)"
+        self.edit(sg.TEMPLATE, swap)
+        self.assert_refused("harness_run.py allow entry must be exactly")
+
+    def test_harness_run_allow_entry_is_required_and_not_in_a_fragment(self) -> None:
+        self.edit(sg.TEMPLATE, lambda d: d["permissions"]["allow"].remove(sg.HARNESS_RUN_ALLOW))
+        self.assert_refused("must allow Bash(python3 -I .specify/scripts/harness_run.py:*)")
+
+    def test_a_fragment_cannot_add_another_harness_run_entry(self) -> None:
+        self.edit(self.frag(), lambda d: d["permissions"]["allow"].append("Bash(python3 .specify/scripts/harness_run.py test:*)"))
+        self.assert_refused("harness_run.py allow entry must be exactly")
 
     def test_exactly_one_guard_command(self) -> None:
         self.edit(sg.TEMPLATE, lambda d: d["hooks"].update(PreToolUse=[]))

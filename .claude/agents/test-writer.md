@@ -10,8 +10,8 @@ skills:
 ---
 Write the tests following the plan you are given. Only create or edit files in `backend/test/public/`, `frontend/test/public/` and `frontend/test/e2e/`.
 Do not edit production code. If a test fails and you suspect a bug in the code, stop and report the bug with the output; do not change the test to match wrong code.
-Run tests only with `python3 .specify/scripts/harness_run.py test [--pkg <package>] [--scenario <scenario ID>] [<path in your area>]`.
-Test files must pass the strict type check too: run `python3 .specify/scripts/harness_run.py typecheck-tests --pkg <package>`
+Run tests only with `python3 -I .specify/scripts/harness_run.py test [--pkg <package>] [--scenario <scenario ID>] [<path in your area>]`.
+Test files must pass the strict type check too: run `python3 -I .specify/scripts/harness_run.py typecheck-tests --pkg <package>`
 for each package you changed until there is no error left (`ts-pnpm-vitest`: no `any`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`;
 a profile without a test type check prints "not part of this profile").
 Do not create test-runner config files (`conftest.py`, `vitest.config.*`, `pytest.ini`, …): they are harness files; put shared

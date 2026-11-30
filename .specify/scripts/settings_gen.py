@@ -13,7 +13,9 @@ Exit 2: a template / fragment / harness.json that breaks the rules below.
 
 .claude/settings.template.json: everything that does not depend on the stack: the hooks, the deny list, the plugins and
 allow entries of every profile. Its PreToolUse hooks must hold exactly one guard.mjs command, and that command ends in
-"|| exit 2" (hooks/README.md: a guard that cannot run must block, not let the call through).
+"|| exit 2" (hooks/README.md: a guard that cannot run must block, not let the call through). Its allow list holds
+"Bash(python3 -I .specify/scripts/harness_run.py:*)" (HARNESS_RUN_ALLOW), and no other harness_run entry exists in
+the template or a fragment (guard.mjs allows only the isolated form).
 .claude/stacks/settings/<profile>.json, the fragment of one profile: only "enabledPlugins" (name -> true / false) and
 "permissions": {"allow": [...]}. No hooks, no deny entries: a profile can only add plugins and allow entries.
 Merge: enabledPlugins = template + fragment (a plugin in both is an error); permissions.allow = the template's entries,
@@ -39,6 +41,8 @@ TEMPLATE = ".claude/settings.template.json"
 FRAGMENTS = ".claude/stacks/settings"
 SETTINGS = ".claude/settings.json"
 GUARD_TAIL = "|| exit 2"
+# The one allow entry of harness_run.py: the isolated form, the only one guard.mjs allows (review H1b)
+HARNESS_RUN_ALLOW = "Bash(python3 -I .specify/scripts/harness_run.py:*)"
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
@@ -68,9 +72,20 @@ def check_template(t: object) -> dict:
         raise SettingsError(f"{TEMPLATE}: the PreToolUse hooks must hold exactly one guard.mjs command, found {len(guards)}")
     if not guards[0].rstrip().endswith(GUARD_TAIL):
         raise SettingsError(f"{TEMPLATE}: the guard command must end in '{GUARD_TAIL}' (hooks/README.md), got: {guards[0]}")
-    if not isinstance(t.get("permissions", {}).get("allow", []), list):
+    allow = t.get("permissions", {}).get("allow", [])
+    if not isinstance(allow, list):
         raise SettingsError(f"{TEMPLATE}: permissions.allow must be a list")
+    check_harness_run_allow(allow)
     return t
+
+
+def check_harness_run_allow(allow: list) -> None:
+    """Exactly one harness_run.py allow entry, HARNESS_RUN_ALLOW (python3 -I), and no other form of it."""
+    other = [a for a in allow if isinstance(a, str) and "harness_run" in a and a != HARNESS_RUN_ALLOW]
+    if other:
+        raise SettingsError(f"the harness_run.py allow entry must be exactly {HARNESS_RUN_ALLOW}, got {other}")
+    if HARNESS_RUN_ALLOW not in allow:
+        raise SettingsError(f"{TEMPLATE}: permissions.allow must allow {HARNESS_RUN_ALLOW}")
 
 
 def check_fragment(name: str, f: object) -> dict:

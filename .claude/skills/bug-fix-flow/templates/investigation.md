@@ -2,13 +2,13 @@
 
 - **Report:** `bugs/<id>/report.md`
 - **Reproduction test:** `<package>/test/public/<file>`, test `<CODE>-<NNN>-S<n> ...`
-- **Run:** `python3 .specify/scripts/harness_run.py test --pkg <package> --scenario <CODE>-<NNN>-S<n>`
+- **Run:** `python3 -I .specify/scripts/harness_run.py test --pkg <package> --scenario <CODE>-<NNN>-S<n>`
 
 ## Evidence log
 
 | # | Command / source | What it showed |
 | --- | --- | --- |
-| 1 | `python3 .specify/scripts/harness_run.py test --pkg <package> --scenario <ID>` | fails: `expected <x>, received <y>` at `<file>:<line>` |
+| 1 | `python3 -I .specify/scripts/harness_run.py test --pkg <package> --scenario <ID>` | fails: `expected <x>, received <y>` at `<file>:<line>` |
 | 2 | `git log -p -- <file>` | <finding> |
 
 ## Call chain

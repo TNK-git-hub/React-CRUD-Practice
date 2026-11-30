@@ -230,12 +230,12 @@ Steps 5–6 can run in a pod instead: `bash k8s/agents/dispatch.sh <job-id> - --
 
 | Task | Command |
 | --- | --- |
-| Run the public tests | `python3 .specify/scripts/harness_run.py test` |
-| Test one package | `python3 .specify/scripts/harness_run.py test --pkg backend` |
-| Filter by scenario | `python3 .specify/scripts/harness_run.py test --pkg backend --scenario ABC-003-S2` |
-| Gate (lint / typecheck / tests) | `python3 .specify/scripts/harness_run.py check` |
-| Typecheck the test files | `python3 .specify/scripts/harness_run.py typecheck-tests` |
-| The whole CI locally | `python3 .specify/scripts/harness_run.py ci` (`ts-pnpm-vitest`: `pnpm ci:local`, must print `CI PASSED`) |
+| Run the public tests | `python3 -I .specify/scripts/harness_run.py test` |
+| Test one package | `python3 -I .specify/scripts/harness_run.py test --pkg backend` |
+| Filter by scenario | `python3 -I .specify/scripts/harness_run.py test --pkg backend --scenario ABC-003-S2` |
+| Gate (lint / typecheck / tests) | `python3 -I .specify/scripts/harness_run.py check` |
+| Typecheck the test files | `python3 -I .specify/scripts/harness_run.py typecheck-tests` |
+| The whole CI locally | `python3 -I .specify/scripts/harness_run.py ci` (`ts-pnpm-vitest`: `pnpm ci:local`, must print `CI PASSED`) |
 | Start the DB for UI tests (`ts-pnpm-vitest`) | `pnpm db:up` |
 | Regenerate `.claude/settings.json` | `python3 .specify/scripts/settings_gen.py render > .claude/settings.json` |
 | Check RED before GREEN on the branch | `python3 .specify/scripts/red_check.py --base harness-base` |
@@ -260,7 +260,7 @@ and code-gate hooks, `lint-changed.mjs`, `red_check.py`, `dispatch.sh` (hidden t
 that imports what does not exist yet counts too (vitest: a file that fails to load; pytest: a collection error of
 `ModuleNotFoundError` / `ImportError`), any other load error (pytest: `SyntaxError`, `NameError`, a fixture error) does not.
 
-Agents run every check through one entry point, the same for every profile: `python3 .specify/scripts/harness_run.py
+Agents run every check through one entry point, the same for every profile: `python3 -I .specify/scripts/harness_run.py
 test [--pkg P] [--scenario ID] [PATH...] | check | ci | typecheck-tests [--pkg P]` (its docstring has the argument
 rules). `guard.mjs` allows that command with a strict grammar and blocks every other test runner (a fixed list: vitest,
 jest, mocha, tsc, pytest, tox, nox, `python -m pytest|unittest`, `uv|poetry|pipenv|pdm|hatch run …`), except the
@@ -302,6 +302,6 @@ Known limits:
   test-runner config, `.github/`, `ci/`, `k8s/`) needs asking the user.
   Hooks (`.claude/hooks/`) are live the moment they are saved: build and test a new version outside the repo, then
   replace the file in one step ([.claude/hooks/README.md](.claude/hooks/README.md), "Editing a hook").
-- Report "done" only when `python3 .specify/scripts/harness_run.py check` (the profile's gate) has just run and passed, with its output as evidence.
+- Report "done" only when `python3 -I .specify/scripts/harness_run.py check` (the profile's gate) has just run and passed, with its output as evidence.
 - Every file in the repo is written in English (CI job `spec-check` runs `test_language.py` on the harness files); text shown to
   end users stays in the product's language.

@@ -9,7 +9,7 @@ You write the record in `bugs/<id>/`; the agents write code and tests.
 **Iron law: no fix until the user has approved a root cause.**
 
 Templates: `.claude/skills/bug-fix-flow/templates/` (`report.md`, `investigation.md`, `fix.md`).
-Run one test: `python3 .specify/scripts/harness_run.py test --pkg <package> --scenario <scenario ID> [<test file>]` (the
+Run one test: `python3 -I .specify/scripts/harness_run.py test --pkg <package> --scenario <scenario ID> [<test file>]` (the
 only test command `guard.mjs` allows, for every stack profile; `--scenario` selects the scenario's tests in the public test areas).
 
 ## a) Classify
@@ -28,7 +28,7 @@ violated scenario ID. Ask the user for what is missing, all independent question
 Give `test-writer`: `report.md`, the scenario ID, its Given / When / Then. Tell it: one test in
 `<package>/test/public/`, carrying the scenario ID (root `CLAUDE.md`, "Spec"), expected value verbatim from the spec; the test MUST
 fail now because of the bug; do not make it pass, report the failing output.
-Then run it yourself: `python3 .specify/scripts/harness_run.py test --pkg <package> --scenario <scenario ID>`. Check that it fails on the assertion of the
+Then run it yourself: `python3 -I .specify/scripts/harness_run.py test --pkg <package> --scenario <scenario ID>`. Check that it fails on the assertion of the
 bug (expected vs actual as in `report.md`), not on an import, syntax, type or setup error. Paste the failing lines
 into `investigation.md` (Evidence log). Before the investigation, write the test into `report.md`, section
 "Reproduction test": `- Path: \`<package>/test/public/<file>\`` (a test file of the profile, e.g. `<file>.test.ts`, `<file>_test.py`) and `- Name: \`<scenario ID> ...\``.
@@ -65,7 +65,7 @@ Then, before any fix, two commits of their own (the shape the pod's bug mode mak
 2. `git add <reproduction test>` → `git commit -m "test: reproduce bug <id>"` (the test only: the RED commit).
 Give `code-writer`: the approved root cause and fix direction from `investigation.md`, the reproduction test. Tell it:
 one change at the source, in the shared code (no patch in each caller, no wrapper, no new dependency); the
-reproduction test must pass and the rest of the public tests (`python3 .specify/scripts/harness_run.py test`) stay green.
+reproduction test must pass and the rest of the public tests (`python3 -I .specify/scripts/harness_run.py test`) stay green.
 After each attempt write `fix.md`: `Attempt <n>: <change> — <result>` (test output, file:line).
 - Attempt fails (reproduction test still red, or another test turns red) → back to d) with the new evidence before
   the next attempt; a new root cause needs gate e) again.
@@ -80,7 +80,7 @@ Look for the same mistake elsewhere (the investigator's list + a `grep` of the p
 `fix.md`, "Same pattern elsewhere". Fixing them is a new decision for the user, not part of this fix.
 
 ## h) Done
-Only with evidence, following skill `verification-before-completion`: `python3 .specify/scripts/harness_run.py check`
+Only with evidence, following skill `verification-before-completion`: `python3 -I .specify/scripts/harness_run.py check`
 (the profile's gate) just ran and passed, and the reproduction test passes (root `CLAUDE.md`, "Definition of done"). Paste the
 outputs into `fix.md`, Verification.
 Before the PR: `python3 .specify/scripts/red_check.py --base <base branch>` must PASS (record, then the failing

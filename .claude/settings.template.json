@@ -4,7 +4,7 @@
   },
   "permissions": {
     "allow": [
-      "Bash(python3 .specify/scripts/harness_run.py:*)",
+      "Bash(python3 -I .specify/scripts/harness_run.py:*)",
       "Bash(.venv/bin/python:*)",
       "Bash(git status:*)",
       "Bash(git diff:*)",

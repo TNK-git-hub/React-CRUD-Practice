@@ -23,9 +23,9 @@
 
 <!-- Outputs that just ran (skill verification-before-completion). -->
 ```
-$ python3 .specify/scripts/harness_run.py check
+$ python3 -I .specify/scripts/harness_run.py check
 <output>
-$ python3 .specify/scripts/harness_run.py test --pkg <package> --scenario <CODE>-<NNN>-S<n>
+$ python3 -I .specify/scripts/harness_run.py test --pkg <package> --scenario <CODE>-<NNN>-S<n>
 <output>
 ```
 

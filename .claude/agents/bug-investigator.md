@@ -8,7 +8,7 @@ skills:
 Investigate one bug with skill systematic-debugging (Phases 1–3). Do not write or propose code for the fix.
 Input: `bugs/<id>/report.md`, the failing line of the reproduction test, the test's path.
 Allowed: Read, Grep, Glob; read-only Bash (`git log`, `git show`, `git diff`, `git blame`); running tests only as
-`python3 .specify/scripts/harness_run.py test --pkg <package> --scenario <scenario ID> [<test file>]`. Never edit, create or delete a file (not even `bugs/`:
+`python3 -I .specify/scripts/harness_run.py test --pkg <package> --scenario <scenario ID> [<test file>]`. Never edit, create or delete a file (not even `bugs/`:
 the main session writes the record). Never read `test/private` or `.env`.
 Need instrumentation (a log line, a debug print) to get evidence? Do not add it: name the line and what it should print.
 

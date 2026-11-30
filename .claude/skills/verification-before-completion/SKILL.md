@@ -75,7 +75,7 @@ Skip any step = lying, not verifying
 
 **Tests:**
 ```
-✅ [Run test command: here `python3 .specify/scripts/harness_run.py test` / `check`] [See: 34/34 pass] "All tests pass"
+✅ [Run test command: here `python3 -I .specify/scripts/harness_run.py test` / `check`] [See: 34/34 pass] "All tests pass"
 ❌ "Should pass now" / "Looks correct"
 ```
 

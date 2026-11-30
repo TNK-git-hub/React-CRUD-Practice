@@ -190,7 +190,7 @@ clarify / spec round. `/spec-archive` runs only after the CODE and TEST harnesse
   = copy another profile into `stack` and regenerate `.claude/settings.json` (`settings_gen.py render`);
   `test_harness_config.py` fails when the copy differs from its profile, `settings_gen.py check` when settings.json
   is not the render of the active profile.
-- Agents run tests, the gate, the test type check and CI only through `python3 .specify/scripts/harness_run.py
+- Agents run tests, the gate, the test type check and CI only through `python3 -I .specify/scripts/harness_run.py
   test|check|typecheck-tests|ci` (root `CLAUDE.md`, "Commands"); `guard.mjs` blocks every other test runner.
 - Approvals are the user's: only `approval.py approve`, run by the user in their own terminal, writes
   `approval.json` and `.approved/` (of a change or a bug). No agent, the main session included, writes or edits them
