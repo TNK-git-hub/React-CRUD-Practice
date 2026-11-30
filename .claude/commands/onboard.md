@@ -32,7 +32,9 @@ If you cannot tell which type it is, ask the user.
 For each of `mission.md`, `techstack.md`, `roadmap.md`:
 
 1. Read the template. Keep its headings and their order.
-2. Under each heading, write what the HTML comment asks for, then remove the comment.
+2. Under each heading, write what the hint asks for (a `- ` bullet, or an HTML comment in a
+   template not yet converted), then remove the hint. In `mission.md`, write the project
+   type from step 2 under **Kind of project**.
 3. Use only facts from the requirements or the code. Do not invent them.
 4. In `mission.md`, list the files you used under **Sources**.
 

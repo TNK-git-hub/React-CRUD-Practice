@@ -33,13 +33,11 @@ them, not only the files that changed:
 2. **Paths that do not exist.** Every path written in the harness files (in backticks,
    in folder trees, in `@` imports, in links) must point to a real file or folder.
 3. **Folder trees and lists.** The layout in `.claude/CLAUDE.md` must match the real
-   files under `.claude/` and `docs/`. Every command in `.claude/commands/` must be
-   listed there.
-4. **Indexes.** Every line in a memory index must point to an existing file, and every
-   memory file must have a line in the index.
-5. **Diagram.** In `docs/BaseHarness.drawio`, read the `value` labels of the cells. Folder,
+   files under `.claude/` and `docs/`. Every command in `.claude/commands/` and every
+   skill in `.claude/skills/` must be listed there.
+4. **Diagram.** In `docs/BaseHarness.drawio`, read the `value` labels of the cells. Folder,
    file, and command names in the diagram must match the real ones.
-6. **Rules that disagree.** Two files must not give different answers to the same
+5. **Rules that disagree.** Two files must not give different answers to the same
    question (for example, `CLAUDE.md` and a command naming different folders for the
    same thing).
 

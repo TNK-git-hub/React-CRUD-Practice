@@ -24,9 +24,13 @@ The folder layout follows `docs/BaseHarness.drawio` (the source of truth for str
       event/             # tracks what work is being done, e.g. onboard, a feature (.gitkeep for now)
   template/
     constitution/        # templates: mission.md, techstack.md, roadmap.md
+    HHMM_YYYYMMDD_spec/  # feature spec template: spec.md (HHMM = 24-hour time, YYYYMMDD = spec date)
   commands/
     onboard.md           # /onboard: creates the constitution from the templates
     drift.md             # /drift: finds spots missed when the harness was changed, asks what to fix
+  skills/
+    harness-update/
+      SKILL.md           # used on every harness change: re-checks the harness and syncs related spots (e.g. this layout)
 docs/
   BaseHarness.drawio     # structure and workflow diagram
   requirements/          # the developer puts the customer's requirements here
@@ -35,8 +39,13 @@ docs/
 The workflow is still being defined. The diagram names two entry cases: a greenfield
 project (a person provides the initial software requirements) and a brownfield project
 (a person provides the customer's existing repository). The constitution templates are
-written (headings plus an HTML comment under each saying what to fill in; the roadmap is a
-phase table with a status column). `/onboard` creates the constitution: it detects greenfield (no project code; reads
+written (headings plus a `- ` bullet under each saying what to fill in; `mission.md` and
+`roadmap.md` still use HTML comments until they are converted; the roadmap is a
+phase table with a status column). A feature spec template is written at
+`template/HHMM_YYYYMMDD_spec/spec.md` (sections: context, goals, non-goals, user stories US-n,
+functional FR-n and non-functional NFR-n requirements, acceptance criteria AC-n in
+Given/When/Then, edge cases). Where the filled-in specs are stored and which command creates them
+are not decided yet. `/onboard` creates the constitution: it detects greenfield (no project code; reads
 `docs/requirements/`) or brownfield (reads all of the existing source code, plus
 `docs/requirements/` if it has files), fills the templates, and
 asks the user with AskUserQuestion when information is missing.
@@ -65,3 +74,5 @@ Rules:
 - Keep everything stack-agnostic and reusable across projects; flag anything that would
   tie the harness to one specific project or technology.
 - Update this file as decisions are made, so it only describes what is actually known.
+- On every change to the harness, follow the `harness-update` skill: after the change, check
+  the whole harness once and update every spot that must stay in sync.

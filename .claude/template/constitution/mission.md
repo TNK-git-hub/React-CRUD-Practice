@@ -1,5 +1,8 @@
 # Mission
 
+## Kind of project (greenfield/brownfield)
+- Greenfield or brownfield, and why (no project code / an existing repository).
+
 ## Problem
 <!-- What problem does the software solve, and for whom? -->
 
