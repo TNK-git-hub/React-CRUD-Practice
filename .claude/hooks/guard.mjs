@@ -5,7 +5,7 @@
 //   test-writer  -> edits only <package>/test/public, frontend/test/e2e
 //   spec-writer, planner -> edit only specs/changes/, .specify/feature.json (spec harness)
 //   spec-writer additionally: append rows to specs/_system/{traceability,glossary,domain-model}.md
-//   private-test-writer -> uses only Read/Grep/Glob/Write; reads only specs/; only creates .ts/.tsx files in
+//   private-test-writer -> uses only Read/Grep/Glob/Write; reads only specs/; only creates test files (stack.testFile) in
 //                          <package>/test/private; does not read src/, test/public/; no Bash (paths checked after symlinks too)
 //   other agents -> write nothing
 // Bash: subagents (every agent_type) never write files with Bash, only with Edit/Write (the per-agent rules above). Narrow
@@ -18,8 +18,11 @@
 // Nobody may read <package>/test/private and .env (private-test-writer included: settings.json also denies Read).
 // Except private-test-writer, nobody may write <package>/test/private.
 // Nobody (the main session included) runs test:private / typecheck:private / tsconfig.private through Claude (the output shows the tests);
-// test / typecheck commands only follow a strict allow-list (STRICT_TEST below).
-// Harness files (.claude/, CLAUDE.md, test config, package.json) -> ask the user.
+// test / typecheck commands only follow a strict allow-list: `python3 .specify/scripts/harness_run.py …` (HARNESS_RUN below, every
+// stack), the harness self-tests (SELF_TEST), and until task 5b-4 the pnpm form (STRICT_TEST). Any other test runner (TEST_TOOL) is blocked.
+// Harness files (.claude/, CLAUDE.md, test config, package manifests and locks) -> ask the main session / code-writer, block every
+// other agent. .specify/ (except feature.json) and a package-manager command that rewrites a manifest or a lock -> ask the main
+// session, block every other agent.
 // exit 2 = block, stderr is sent back to the agent.
 import fs from "node:fs";
 import os from "node:os";
@@ -234,14 +237,24 @@ const SPEC_WRITABLE = /^(specs\/changes\/|\.specify\/feature\.json$)/;
 const SPEC_SYSTEM_APPEND = /^specs\/_system\/(traceability|glossary|domain-model)\.md$/;
 // k8s/agents/tasks/ is not harness: the main session writes task files there (skill dispatch-agents)
 // i flag: it holds CLAUDE.md (capitals) and must still match after fold
-const HARNESS = /^(\.claude\/|\.github\/|ci\/|k8s\/(?!agents\/tasks\/)|CLAUDE\.md$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)|(^|\/)(package\.json|(vitest|stryker)\.config\.[cm]?[jt]s)$/i;
+const HARNESS = /^(\.claude\/|\.github\/|ci\/|k8s\/(?!agents\/tasks\/)|CLAUDE\.md$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)/i;
+// .specify/ is harness too (approval.py, red_check.py, harness_run.py, which the guard trusts by name; templates, constitution):
+// main session -> ask, every other agent (code-writer included) -> block. Except .specify/feature.json, which spec-writer
+// writes (speckit-specify).
+const SPECIFY = /^\.specify\/(?!feature\.json$)/i;
+// Config files of the test runners and package managers, in any folder: checked BEFORE the test and src areas, so that
+// test-writer cannot add a conftest.py (or a vitest.config.ts) to test/public, nor code-writer a package.json to src/.
+// The names (CONFIG_NAMES) are also matched in Bash commands (BASH_CONFIG below).
+const CONFIG_NAMES = String.raw`package\.json|(vitest|stryker)\.config\.[cm]?[jt]s|pyproject\.toml|conftest\.py|pytest\.ini|setup\.cfg|tox\.ini|noxfile\.py|uv\.lock|poetry\.lock|pipfile(\.lock)?|requirements[\w.-]*\.txt`;
+const CONFIG_FILE = new RegExp(`(^|\\/)(${CONFIG_NAMES})$`, "i");
 
 // ---------- private-test-writer: writes hidden tests from the spec only ----------
 const PTW = "private-test-writer";
 const PTW_TOOLS = ["Read", "Grep", "Glob", "Write"];
 const PTW_READABLE = /^specs(\/|$)/;
-// compared on the unfolded path (exact lowercase on disk, see ptwPathOk): built from the areas as written
-const PTW_WRITABLE = new RegExp(`^(${alt(PRIVATE_AREAS)})\\/[\\w./-]+\\.tsx?$`);
+// compared on the unfolded path (exact lowercase on disk, see ptwPathOk): built from the areas as written; the file part is a
+// test file of the stack profile (stack.testFile, grouped: TEST_FILE)
+const PTW_WRITABLE = new RegExp(`^(${alt(PRIVATE_AREAS)})\\/[\\w./-]+${TEST_FILE}$`);
 
 // Like rel() but following symlinks: realpath of the nearest existing ancestor + the part that does not exist yet (a file about to be created).
 // Broken symlink (realpath fails) -> null, the caller blocks.
@@ -291,7 +304,7 @@ if (["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(tool)) {
   if (agent === PTW) {
     // PTW_WRITABLE is matched on the path not folded (exact lower case); the other block rules still match the folded path
     if (target && ptwPathOk(target, PTW_WRITABLE, { exactCase: true })) allow();
-    block(`${PTW} may only create .ts/.tsx files in ${PRIVATE_AREAS.map((a) => `${a}/`).join(" or ")} (may not write ${target ? rel(target) : "(no file_path)"}).`);
+    block(`${PTW} may only create test files (stack.testFile ${CFG ? CFG.stack.testFile : "?"}) in ${PRIVATE_AREAS.map((a) => `${a}/`).join(" or ")} (may not write ${target ? rel(target) : "(no file_path)"}).`);
   }
   if (!target) allow();
   const r = rel(target);
@@ -300,6 +313,10 @@ if (["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(tool)) {
   if (ENV.test(r)) block("Nobody may edit .env files.");
   if (PRIVATE.test(r)) block("Nobody may edit test/private.");
   if (APPROVAL.test(r)) block(`${who} may not edit ${r}: only the user writes it, with approval.py approve in their own terminal.`);
+  if (CONFIG_FILE.test(r)) {
+    if (agent === "main" || agent === "code-writer") ask(`${who} wants to edit the config file ${r} (test runner / package manager: harness).`);
+    block(`${who} may not edit the config file ${r} (test runner / package manager: harness).`);
+  }
   if (TEST_ANY.test(r)) {
     if (agent === "test-writer" && TEST_WRITABLE.test(r)) allow();
     block(`${who} may not edit ${r}. Only test-writer may write to ${TEST_WRITABLE_AREAS.join(", ")}.`);
@@ -307,6 +324,10 @@ if (["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(tool)) {
   if (SRC.test(r)) {
     if (agent === "code-writer") allow();
     block(`${who} may not edit ${r}. Only code-writer may edit production code.`);
+  }
+  if (SPECIFY.test(r)) {
+    if (agent === "main") ask(`${who} wants to edit the harness file ${r}.`);
+    block(`${who} may not edit the harness file ${r}.`);
   }
   if (HARNESS.test(r)) {
     if (agent === "main" || agent === "code-writer") ask(`${who} wants to edit the harness file ${r}.`);
@@ -448,7 +469,9 @@ if (tool === "Bash") {
   const pcmd = pathText(false); // data heredoc bodies and paths outside the project removed
   const pcmdBare = pathText(true); // also code heredoc bodies removed: a rule matching pcmd only came from code
   const fromCode = (re) => re.test(pcmd) && !re.test(pcmdBare);
-  const HEREDOC_TEST_MSG = "Code in a heredoc mentions test/ (it may read, run or write tests). Run tests with a command of the allowed form (`pnpm [--filter " + PACKAGES.join("|") + "] test [" + PKG_TEST_DIRS.map((d) => `${d}/…`).join(" | ") + "] [-t=<scenario ID>]`); for anything else, ask the user.";
+  const HARNESS_RUN_FORM = "`python3 .specify/scripts/harness_run.py test [--pkg " + PACKAGES.join("|") + "] [--scenario <scenario ID>] [" +
+    TEST_WRITABLE_AREAS.map((a) => `${a}/…`).join(" | ") + "] | check | ci | typecheck-tests [--pkg <package>]`";
+  const HEREDOC_TEST_MSG = `Code in a heredoc mentions test/ (it may read, run or write tests). Run tests with ${HARNESS_RUN_FORM}; for anything else, ask the user.`;
   const HEREDOC_APPROVAL_MSG = "Code in a heredoc may write approval files. Read the approval state with `python3 .specify/scripts/approval.py verify ...`; for anything else, ask the user.";
 
   // Drop heredoc bodies, quoted strings and harmless redirects: a commit message or a quoted string is not blocked by mistake.
@@ -479,30 +502,134 @@ if (tool === "Bash") {
   }
 
   // Test / typecheck commands: a strict allow-list; no match means block (it never falls through to "no write, so allow").
-  // vitest filters files by a substring of the path (`pnpm test a` also runs hidden tests with an "a" in them), so an argument may only be
-  // a path starting with test/public/ (optionally prefixed with backend/ frontend/) or a flag (a value without "/", "..").
-  // A pnpm/npx/… command segment with a quoted string or "$" must match the pattern too (blocks `pnpm "test:pri"vate`, `pnpm $X`).
+  // 1. harness_run.py (HARNESS_RUN), every stack: the one way to run tests, the gate, CI and the test type check. The grammar is
+  //    the one harness_run.py checks again itself: no runner flag passes through; a path is an area of test/public or test/e2e,
+  //    relative to the project root, without ".."; a scenario ID; a package.
+  // 2. The harness self-tests (SELF_TEST): `python3 -m unittest discover -s <harness script folder> [-v|-q|-p <pattern>]`.
+  // 3. STRICT_TEST, the pnpm form (remove in 5b-4: the pod, k8s/agents/run.sh, still uses it). vitest filters files by a substring
+  //    of the path (`pnpm test a` also runs hidden tests with an "a" in them), so an argument may only be a path starting with
+  //    test/public/ (optionally prefixed with backend/ frontend/) or a flag (a value without "/", ".."). A pnpm/npx/… command
+  //    segment with a quoted string or "$" must match the pattern too (blocks `pnpm "test:pri"vate`, `pnpm $X`).
+  // Every other test runner is blocked: a FIXED list (TEST_TOOL), not taken from the stack profile, so that switching the profile
+  // cannot open a runner: vitest, jest, mocha, tsc, pytest, py.test, tox, nox; python -m pytest|unittest|tox|nox; uv / poetry /
+  // pipenv / pdm / hatch run (pipx run, uvx, hatch test) followed by one of them; through npx / pnpm exec / pnpm dlx too.
   const JS_TOOL = /^(pnpm|pnpx|npx|npm|yarn|bunx?|vitest|tsc)$/;
   const PKG_ALT = alt(PACKAGES.map(fold));
   const ARG = String.raw`(--|--?[\w.-]+(=(?![^\s]*\.\.)[\w.:,@+*-]+)?|((${PKG_ALT})\/)?(${alt(PKG_TEST_DIRS.map(fold))})\/[\w./-]*)`;
-  const STRICT_TEST = new RegExp(
+  const STRICT_TEST = new RegExp( // remove in 5b-4
     String.raw`^pnpm(\s+--filter[\s=](${PKG_ALT}))?(\s+run)?\s+(test|typecheck|typecheck:test|ci:local)(\s+${ARG})*$`,
   );
+  // no i flag: the scenario ID accepts both cases here (fold), harness_run.py checks the exact one
+  const HR_ID = String.raw`[A-Za-z]{2,5}-\d{3}-[Ss]\d+`;
+  const HR_PATH = String.raw`(?![^\s]*\.\.)(${alt(TEST_WRITABLE_AREAS.map(fold))})(\/[\w.-]+)*\/?`;
+  const HR_ARG = String.raw`(--pkg[\s=](${PKG_ALT})|--scenario[\s=]${HR_ID}|${HR_PATH})`;
+  const HARNESS_RUN = new RegExp(String.raw`^python3\s+(\.\/)?\.specify\/scripts\/harness_run\.py\s+(test(\s+${HR_ARG})*|check|ci|typecheck-tests(\s+--pkg[\s=](${PKG_ALT}))?)$`);
+  const SELF_TEST = /^(harness_require_pytest=1\s+)?python3?\s+-m\s+unittest\s+discover\s+-s\s+(\.specify\/scripts|\.claude\/hooks|\.claude\/skills\/[\w-]+\/scripts)(\s+(-v|-q|-p\s+[\w.*-]+))*$/i;
+  const TEST_TOOL = /^(vitest|jest|mocha|tsc|pytest|py\.test|tox|nox)$/;
+  const PY_EXE = /^python[\d.]*$/;
+  const pyTestModule = (a) => a.some((x, i) => (x === "-m" && /^(pytest|unittest|tox|nox)$/.test(a[i + 1] || "")) || /^-m(pytest|unittest|tox|nox)$/.test(x));
+  const firstArg = (a) => a.find((x) => !x.startsWith("-"));
+  // w: the words of a segment, prefixes (VAR=, time, sudo, …) removed. True when it runs a test runner of the fixed list.
+  const runsTestTool = (w) => {
+    for (let hop = 0; hop < 4 && w.length; hop++) {
+      const p = path.basename(w[0]);
+      const a = w.slice(1);
+      if (TEST_TOOL.test(p)) return true;
+      if (PY_EXE.test(p)) return pyTestModule(a) || TEST_TOOL.test(path.basename(firstArg(a) || ""));
+      if (/^(uv|poetry|pipenv|pdm|hatch|pipx)$/.test(p)) {
+        if (p === "hatch" && firstArg(a) === "test") return true;
+        const i = a.indexOf("run");
+        if (i < 0) return false;
+        const rest = a.slice(i + 1);
+        return rest.some((x) => TEST_TOOL.test(path.basename(x))) || pyTestModule(rest);
+      }
+      if (/^(npx|pnpx|bunx|uvx)$/.test(p)) {
+        const j = a.findIndex((x) => !x.startsWith("-"));
+        w = j >= 0 ? a.slice(j) : [];
+        continue;
+      }
+      if (/^(pnpm|npm|yarn)$/.test(p)) {
+        const j = a.findIndex((x) => x === "exec" || x === "dlx");
+        w = j >= 0 ? a.slice(j + 1) : [];
+        continue;
+      }
+      if (p === "node") return a.some((x) => /(^|\/)(jest|mocha|pytest)(\.[cm]?js)?$/.test(x));
+      return false;
+    }
+    return false;
+  };
+  // the segment runs harness_run.py: python[3] <flags> …/harness_run.py, or the script itself
+  const runsHarnessRun = (w) =>
+    path.basename(w[0] || "") === "harness_run.py" || (PY_EXE.test(path.basename(w[0] || "")) && path.basename(firstArg(w.slice(1)) || "") === "harness_run.py");
   const segments = ops.split(/&&|\|\||\$\(|[;&|\n()`]/).map((s) => s.trim()).filter(Boolean);
   let testSegments = 0;
   for (const seg of segments) {
-    const words = seg.replace(/^((\w+=\S*|time|command|exec|nice|nohup|sudo)\s+)+/, "").split(/\s+/);
+    const words = seg.replace(/^((\w+=\S*|time|command|exec|nice|nohup|sudo|env)\s+)+/, "").split(/\s+/);
     const prog = path.basename(words[0] || "");
+    if (runsHarnessRun(words)) {
+      if (!HARNESS_RUN.test(seg)) block(`harness_run.py command not in the allowed form: \`${seg}\`. Use only ${HARNESS_RUN_FORM} (no other option, no quotes, no "..").`);
+      testSegments++;
+      continue;
+    }
     const testLike =
       (JS_TOOL.test(prog) && (/\b(test|typecheck|vitest|tsc)\b/.test(seg) || /''|\$/.test(seg) || prog === "vitest" || prog === "tsc")) ||
       (prog === "node" && /\b(vitest|tsc)\b/.test(seg));
-    if (!testLike) continue;
-    if (!STRICT_TEST.test(seg)) {
-      block(`Test / typecheck command not in the allowed form: \`${seg}\`. Use only \`pnpm [--filter ${PACKAGES.join("|")}] test|typecheck|typecheck:test|ci:local [${PKG_TEST_DIRS.map((d) => `${d}/…`).join(" | ")}] [--flag]\`.`);
+    if (testLike) {
+      if (!STRICT_TEST.test(seg)) {
+        block(`Test / typecheck command not in the allowed form: \`${seg}\`. Run tests with ${HARNESS_RUN_FORM}. (Until task 5b-4 also: \`pnpm [--filter ${PACKAGES.join("|")}] test|typecheck|typecheck:test|ci:local [${PKG_TEST_DIRS.map((d) => `${d}/…`).join(" | ")}] [--flag]\`.)`);
+      }
+      testSegments++;
+      continue;
     }
-    testSegments++;
+    if (!runsTestTool(words)) continue;
+    if (SELF_TEST.test(seg)) {
+      testSegments++;
+      continue;
+    }
+    block(`Test runner not allowed: \`${seg}\`. Run tests only with ${HARNESS_RUN_FORM}. The harness self-tests: \`python3 -m unittest discover -s .specify/scripts|.claude/hooks|.claude/skills/<skill>/scripts [-v] [-p <pattern>]\`.`);
   }
   if (segments.length === 1 && testSegments === 1) allow();
+
+  // ---- Package-manager commands that rewrite a manifest or a lock file: harness edits (main -> ask, every other agent -> block) ----
+  // pnpm|npm|yarn add/remove/rm/uninstall/un/update/up/upgrade/dedupe/import, install|i (unless --frozen-lockfile / --immutable;
+  // `npm install` has no such flag: npm ci is the frozen one), npm pkg set|delete|fix; uv add/remove/lock/init, uv sync / uv run
+  // (they re-lock unless --locked / --frozen); poetry add/remove/lock/update/install/sync/init (install and sync write poetry.lock
+  // when it is missing, and no flag forbids it); pdm add/remove/lock/update/init, pdm install (unless --frozen-lockfile);
+  // pipenv install/uninstall/lock/update/upgrade (pipenv sync installs from the lock only).
+  const PM_VALUE_FLAGS = /^(--filter|-f|-c|--dir|--prefix|--directory|--project|--cwd)$/i;
+  const pmSub = (a) => {
+    for (let j = 0; j < a.length; j++) {
+      if (PM_VALUE_FLAGS.test(a[j])) j++;
+      else if (!a[j].startsWith("-")) return [a[j], a.slice(j + 1)];
+    }
+    return ["", []];
+  };
+  const manifestRewrite = (seg) => {
+    const w = words(seg);
+    const p = path.basename(w[0] || "");
+    let [sub, rest] = pmSub(w.slice(1));
+    const has = (...flags) => rest.some((x) => flags.some((f) => x === f || x.startsWith(`${f}=`)));
+    if (/^(pnpm|npm|yarn)$/.test(p)) {
+      if (p === "yarn" && sub === "workspace") [sub, rest] = pmSub(rest.slice(1));
+      if (/^(add|remove|rm|uninstall|un|update|up|upgrade|dedupe|import)$/.test(sub)) return `${p} ${sub}`;
+      if (/^(install|i)$/.test(sub) && (p === "npm" || !has("--frozen-lockfile", "--immutable"))) return `${p} ${sub} (may rewrite the lock file)`;
+      if (p === "npm" && sub === "pkg" && /^(set|delete|fix)$/.test(rest[0] || "")) return `npm pkg ${rest[0]}`;
+      return null;
+    }
+    if (p === "uv") {
+      if (/^(add|remove|lock|init)$/.test(sub)) return `uv ${sub}`;
+      if (/^(sync|run)$/.test(sub) && !has("--locked", "--frozen")) return `uv ${sub} without --locked / --frozen (re-locks)`;
+      return null;
+    }
+    if (p === "poetry" && /^(add|remove|lock|update|install|sync|init)$/.test(sub)) return `poetry ${sub}`;
+    if (p === "pdm") {
+      if (/^(add|remove|lock|update|init)$/.test(sub)) return `pdm ${sub}`;
+      if (sub === "install" && !has("--frozen-lockfile", "--frozen")) return "pdm install without --frozen-lockfile";
+      return null;
+    }
+    if (p === "pipenv" && /^(install|uninstall|lock|update|upgrade)$/.test(sub)) return `pipenv ${sub}`;
+    return null;
+  };
 
   // ---- Commands that write files with Bash ----
   // Like ops, but quotes around strings of safe characters only are removed ("specs/a" -> specs/a, 'rm' -> rm): so command names
@@ -583,6 +710,14 @@ if (tool === "Bash") {
     }
     return null;
   };
+  // A package-manager command that rewrites a manifest or a lock file (manifestRewrite above): a harness edit
+  for (const seg of segsU) {
+    const why = manifestRewrite(seg);
+    if (!why) continue;
+    if (agent === "main") ask(`The main session wants to run \`${seg}\` (${why}): it rewrites a package manifest or a lock file (harness).`);
+    block(`${who} may not run \`${seg}\` (${why}): it rewrites a package manifest or a lock file (harness).`);
+  }
+
   // Exceptions: write commands that the agent's skill tells it to run, in the exact form.
   //   spec-writer (speckit-specify steps 3, 5): git checkout -b NNN-<kebab>; mkdir -p specs/changes/NNN-<kebab>[/checklists]
   //   planner (speckit-checklist step 6: "Create FEATURE_DIR/checklists/"): mkdir -p specs/changes/NNN-<kebab>/checklists
@@ -654,8 +789,10 @@ if (tool === "Bash") {
     block(`${who} may not edit production code with Bash. Only code-writer may edit it.`);
   }
   if (mainSpecsWrite) ask("The main session wants to write to specs/ with Bash.");
-  // i flag: CLAUDE.md must match after fold too
-  if (/(^|[\s'"=])(\.claude\/|\.github\/|ci\/|k8s\/(?!agents\/(tasks|logs)\/)|CLAUDE\.md)/i.test(pcmd)) {
+  // i flag: CLAUDE.md must match after fold too. .specify/ except .specify/feature.json; the config names (CONFIG_NAMES) in any folder.
+  const BASH_HARNESS = /(^|[\s'"=])(\.claude\/|\.github\/|ci\/|k8s\/(?!agents\/(tasks|logs)\/)|CLAUDE\.md|\.specify\/(?!feature\.json(?=$|[\s'"<>;&|)`])))/i;
+  const BASH_CONFIG = new RegExp(String.raw`(^|[\s'"=/])(${CONFIG_NAMES})(?=$|[\s'"<>;&|)\x60])`, "i");
+  if (BASH_HARNESS.test(pcmd) || BASH_CONFIG.test(pcmd)) {
     if (agent === "main") ask("The main session wants to edit a harness file with Bash.");
     block(`${who} may not edit harness files.`);
   }
