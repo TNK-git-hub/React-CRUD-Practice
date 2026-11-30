@@ -67,7 +67,8 @@ const BAD_CONFIGS = [
   ["stack-missing-placeholder", withStack((s) => { s.commands.runFiles = s.commands.runFiles.filter((a) => a !== "{files}"); })],
   ["stack-lint-unknown-package", withStack((s) => { s.commands.lintFile.package = "docs"; })],
   ["stack-empty-gate", withStack((s) => { s.commands.gate = []; })],
-  // the commands added by task 5b-2 (excludeHidden, testTypecheck, ci)
+  // the commands added by task 5b-2 (excludeHidden, testTypecheck, ci): required, and checked
+  ["stack-old-command-keys", withStack((s) => { delete s.commands.excludeHidden; delete s.commands.testTypecheck; delete s.commands.ci; })],
   ...[
     ["exclude-no-dir", ["--exclude", "x"], null, null],
     ["exclude-files", ["--exclude", "{dir}", "{files}"], null, null],

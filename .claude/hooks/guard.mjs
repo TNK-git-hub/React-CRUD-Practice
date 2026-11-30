@@ -86,9 +86,8 @@ const AREA_KEYS = ["src", "testPublic", "testE2e", "testPrivate"];
 const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 const sameKeys = (o, keys) => isObj(o) && Object.keys(o).sort().join() === [...keys].sort().join();
 const STACK_KEYS = ["name", "runner", "appMarker", "testFile", "scenarioTestCall", "reqFromFileName", "commands"];
-const COMMAND_KEYS_OLD = ["install", "test", "gate", "lintFile", "runFiles", "private", "privateTypecheck"];
-// transition (task 5b-2): the old key set or the new one with excludeHidden, testTypecheck, ci
-const COMMAND_KEYS = [...COMMAND_KEYS_OLD, "excludeHidden", "testTypecheck", "ci"];
+const COMMAND_KEYS = ["install", "test", "gate", "lintFile", "runFiles", "private", "privateTypecheck", "excludeHidden",
+  "testTypecheck", "ci"];
 const PLACEHOLDERS = { install: [], test: [], gate: [], lintFile: ["file"], runFiles: ["files", "report"],
   private: ["dir", "report"], privateTypecheck: [], testTypecheck: [], ci: [] };
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "csh", "tcsh", "busybox", "env", "eval", "exec",
@@ -141,17 +140,16 @@ const checkStack = (s, packages) => {
     throw new Error("stack.reqFromFileName must be a regex string with the group (?P<req>...)");
   }
   const c = s.commands;
-  if (!sameKeys(c, COMMAND_KEYS) && !sameKeys(c, COMMAND_KEYS_OLD)) throw new Error(`stack.commands must have exactly the keys ${COMMAND_KEYS.join(", ")}`);
-  if ("excludeHidden" in c) {
-    const x = c.excludeHidden;
-    if (!Array.isArray(x) || !x.length) throw new Error("stack.commands.excludeHidden must be a non-empty list of strings");
-    x.forEach((a, i) => checkText(`stack.commands.excludeHidden[${i}]`, a));
-    const names = x.flatMap((a) => [...a.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]));
-    if (names.some((n) => n !== "dir")) throw new Error("stack.commands.excludeHidden: only the placeholder {dir} is allowed");
-    if (!names.length) throw new Error("stack.commands.excludeHidden must hold the placeholder {dir}");
-    if (c.testTypecheck !== null) checkArgv("stack.commands.testTypecheck", c.testTypecheck, "testTypecheck");
-    if (c.ci !== null) checkArgv("stack.commands.ci", c.ci, "ci");
-  }
+  if (!sameKeys(c, COMMAND_KEYS)) throw new Error(`stack.commands must have exactly the keys ${COMMAND_KEYS.join(", ")}`);
+  // excludeHidden: a list of arguments (not an argv) with {dir} and no other placeholder
+  const x = c.excludeHidden;
+  if (!Array.isArray(x) || !x.length) throw new Error("stack.commands.excludeHidden must be a non-empty list of strings");
+  x.forEach((a, i) => checkText(`stack.commands.excludeHidden[${i}]`, a));
+  const names = x.flatMap((a) => [...a.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]));
+  if (names.some((n) => n !== "dir")) throw new Error("stack.commands.excludeHidden: only the placeholder {dir} is allowed");
+  if (!names.length) throw new Error("stack.commands.excludeHidden must hold the placeholder {dir}");
+  if (c.testTypecheck !== null) checkArgv("stack.commands.testTypecheck", c.testTypecheck, "testTypecheck");
+  if (c.ci !== null) checkArgv("stack.commands.ci", c.ci, "ci");
   if (c.install !== null) checkArgv("stack.commands.install", c.install, "install");
   checkArgv("stack.commands.test", c.test, "test");
   if (!Array.isArray(c.gate) || !c.gate.length) throw new Error("stack.commands.gate must be a non-empty list");
