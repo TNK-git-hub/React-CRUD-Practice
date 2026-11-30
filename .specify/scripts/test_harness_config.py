@@ -233,6 +233,39 @@ class HarnessConfigTest(unittest.TestCase):
         hc.load(self.root)  # the optional commands may be null
         self.assert_invalid(self.with_change(stack__commands__test=None), "stack.commands.test: must be a non-empty argv")
 
+    def test_exclude_hidden_typecheck_tests_and_ci(self) -> None:
+        cases = [
+            (dict(stack__commands__excludeHidden=...), "missing ['excludeHidden']"),
+            (dict(stack__commands__excludeHidden=[]), "excludeHidden: must be a non-empty list"),
+            (dict(stack__commands__excludeHidden="--exclude {dir}"), "excludeHidden: must be a non-empty list"),
+            (dict(stack__commands__excludeHidden=["--exclude", "x"]), "excludeHidden: must hold the placeholder {dir}"),
+            (dict(stack__commands__excludeHidden=["--exclude", "{dir}", "{files}"]), "only the placeholder {dir}"),
+            (dict(stack__commands__excludeHidden=["--x={dir}\n"]), "excludeHidden[0]: must be a non-empty string"),
+            (dict(stack__commands__testTypecheck="pnpm typecheck:test"), "testTypecheck: must be a non-empty argv"),
+            (dict(stack__commands__testTypecheck=["sh", "-c", "x"]), "argv[0] 'sh' must be a program"),
+            (dict(stack__commands__ci=["pnpm", "{dir}"]), "stack.commands.ci: unknown placeholder {dir}"),
+            (dict(stack__commands__ci=...), "missing ['ci']"),
+        ]
+        for change, message in cases:
+            with self.subTest(change=change):
+                self.assert_invalid(self.with_change(**change), message)
+        self.write(self.with_change(stack__commands__testTypecheck=None, stack__commands__ci=None))
+        config = hc.load(self.root)  # testTypecheck and ci may be null
+        self.assertIsNone(hc.argv(config, "ci"))
+        self.assertEqual(self.cli("argv", "testTypecheck")[0], 3)
+
+    def test_exclude_args(self) -> None:
+        self.write(GOOD)
+        stack = hc.load(self.root)["stack"]
+        self.assertEqual(hc.exclude_args(stack, ["test/private", "test/hidden"]),
+                         ["--exclude", "**/test/private/**", "--exclude", "**/test/hidden/**"])
+        self.assertEqual(hc.exclude_args(stack, []), [])
+        self.assertEqual(hc.exclude_args(profile("python-pytest"), ["test/private"]), ["--ignore-glob=*/test/private/*"])
+        with self.assertRaises(ValueError):
+            hc.exclude_args(stack, ["a\nb"])
+        with self.assertRaises(ValueError):  # a list of arguments, not a command
+            hc.argv(hc.load(self.root), "excludeHidden")
+
     # ---- keys and output ----
     def test_derived_keys(self) -> None:
         self.write(GOOD)
@@ -307,6 +340,9 @@ class HarnessConfigTest(unittest.TestCase):
         # lint-changed.mjs: pnpm exec eslint --quiet <file relative to the package>
         self.assertEqual(hc.argv(config, "lintFile", values={"file": "src/app/page.tsx"}),
                          ["pnpm", "exec", "eslint", "--quiet", "src/app/page.tsx"])
+        # harness_run.py typecheck-tests / ci: the commands of the root CLAUDE.md
+        self.assertEqual(hc.argv(config, "testTypecheck"), ["pnpm", "typecheck:test"])
+        self.assertEqual(hc.argv(config, "ci"), ["pnpm", "ci:local"])
 
     def test_argv_cli(self) -> None:
         self.write(GOOD)

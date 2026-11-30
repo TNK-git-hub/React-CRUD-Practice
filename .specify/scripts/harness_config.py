@@ -25,8 +25,8 @@ Output of `get`: --list (default) one value per line; --json the value as JSON; 
 
 `argv <command>` prints the argv of a command of the stack profile, one element per line (no element may hold a
 newline, so bash 3.2 reads it with `while IFS= read -r a`): install, test, gate (with --index), lintFile, runFiles,
-private, privateTypecheck. Placeholders are filled from --set (report, dir, file) and --files (the element "{files}"
-becomes the files, one element each); a missing one is an error.
+private, privateTypecheck, testTypecheck, ci. Placeholders are filled from --set (report, dir, file) and --files
+(the element "{files}" becomes the files, one element each); a missing one is an error.
 
 Exit codes: 0 ok; 2 harness.json missing or invalid, or an unknown key / option / missing placeholder;
 3 (argv only) the command is null in the profile, or the gate step --index does not exist.
@@ -42,7 +42,11 @@ stack_adapter.py), appMarker (a relative path: the file that means "the app exis
 reqFromFileName (regexes; reqFromFileName has the named group "req", which is upper-cased with "_" -> "-" to give the
 requirement ID), commands. commands: exactly install (argv or null), test (argv), gate (non-empty list of
 {label, argv}), lintFile (null or {package: one of packages, match: regex, argv with {file}}), runFiles (argv with
-{files} and {report}), private (argv with {dir} and {report}), privateTypecheck (null or {argv, errorPattern: regex}).
+{files} and {report}), private (argv with {dir} and {report}), privateTypecheck (null or {argv, errorPattern: regex}),
+excludeHidden (a non-empty list of strings, not an argv: the arguments that keep the hidden tests out of a run of
+runFiles; it holds {dir} and no other placeholder, filled with each hidden-test folder relative to the package,
+see exclude_args), testTypecheck (null or argv: type check of the test files, run in each package folder),
+ci (null or argv: the full local CI, run in the repo root; null = the gate steps).
 An argv is a non-empty list of non-empty strings without newline; argv[0] is a program, never a shell or a wrapper
 (sh, bash, env, xargs, ...), and none of the options right after it is inline code (-c, -e, --eval, -p): commands
 are argv arrays, no shell strings. A placeholder other than the ones of its command is an error; "{files}" is a whole element, once.
@@ -76,10 +80,13 @@ KEYS = ("packages", *(f"areas.{k}" for k in AREA_KEYS), "testFile", "scenarioTes
 STACK_KEYS = ("name", "runner", "appMarker", "testFile", "scenarioTestCall", "reqFromFileName", "commands")
 RUNNERS = ("vitest", "pytest")
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
-COMMAND_KEYS = ("install", "test", "gate", "lintFile", "runFiles", "private", "privateTypecheck")
+COMMAND_KEYS = ("install", "test", "gate", "lintFile", "runFiles", "private", "privateTypecheck", "excludeHidden",
+                "testTypecheck", "ci")
+# The commands with an argv (excludeHidden is a list of arguments, see exclude_args)
+ARGV_COMMANDS = tuple(k for k in COMMAND_KEYS if k != "excludeHidden")
 # The placeholders each command must hold (all of them, and no other one)
 PLACEHOLDERS = {"install": (), "test": (), "gate": (), "lintFile": ("file",), "runFiles": ("files", "report"),
-                "private": ("dir", "report"), "privateTypecheck": ()}
+                "private": ("dir", "report"), "privateTypecheck": (), "testTypecheck": (), "ci": ()}
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "csh", "tcsh", "busybox", "env", "eval", "exec",
                     "xargs", "nohup", "sudo", "doas", "time", "nice", "cmd", "powershell", "pwsh"})
 INLINE_CODE = frozenset({"-c", "-e", "--eval", "--command", "-p", "--print"})
@@ -244,6 +251,19 @@ def check_stack(stack: object, packages: list) -> None:
         tc = _check_keys(f"{w}.privateTypecheck", tc, ("argv", "errorPattern"))
         check_argv(f"{w}.privateTypecheck.argv", tc["argv"], "privateTypecheck")
         _check_regex(f"{w}.privateTypecheck.errorPattern", tc["errorPattern"])
+    ex = cmds["excludeHidden"]
+    if not isinstance(ex, list) or not ex:
+        raise _err(f"{w}.excludeHidden", "must be a non-empty list of strings (arguments, not a shell string)")
+    for i, a in enumerate(ex):
+        _check_text(f"{w}.excludeHidden[{i}]", a)
+    names = [n for a in ex for n in PLACEHOLDER_RE.findall(a)]
+    if any(n != "dir" for n in names):
+        raise _err(f"{w}.excludeHidden", "only the placeholder {dir} is allowed")
+    if not names:
+        raise _err(f"{w}.excludeHidden", "must hold the placeholder {dir}")
+    for key in ("testTypecheck", "ci"):
+        if cmds[key] is not None:
+            check_argv(f"{w}.{key}", cmds[key], key)
 
 
 def get(config: dict, key: str) -> object:
@@ -277,8 +297,8 @@ def command_argv(stack: dict, command: str, index: int | None = None, files: lis
                  values: dict | None = None) -> list[str] | None:
     """The argv of a command of the stack profile with its placeholders filled; None when the command is null (or
     the gate step `index` does not exist). Raises ValueError on a missing placeholder value or a bad value."""
-    if command not in COMMAND_KEYS:
-        raise ValueError(f"unknown command '{command}' (one of: {', '.join(COMMAND_KEYS)})")
+    if command not in ARGV_COMMANDS:
+        raise ValueError(f"unknown command '{command}' (one of: {', '.join(ARGV_COMMANDS)})")
     cmd = stack["commands"][command]
     if command == "gate":
         if index is None:
@@ -308,6 +328,16 @@ def command_argv(stack: dict, command: str, index: int | None = None, files: lis
             out += list(files or [])
         else:
             out.append(PLACEHOLDER_RE.sub(lambda m: values[m.group(1)], a))
+    return out
+
+
+def exclude_args(stack: dict, dirs: list) -> list[str]:
+    """stack.commands.excludeHidden once per hidden-test folder `dirs` (relative to the package), {dir} filled in."""
+    out: list[str] = []
+    for d in dirs:
+        if not isinstance(d, str) or not d or any(c in d for c in "\n\r\0"):
+            raise ValueError(f"hidden-test folder {d!r} must be a non-empty string without a newline")
+        out += [PLACEHOLDER_RE.sub(lambda m: d, a) for a in stack["commands"]["excludeHidden"]]
     return out
 
 
@@ -350,7 +380,7 @@ def main(argv_: list[str] | None = None) -> int:
     fmt.add_argument("--json", action="store_true")
     fmt.add_argument("--count", action="store_true")
     a = sub.add_parser("argv", help="print the argv of a command of the stack profile, one element per line")
-    a.add_argument("name", help=", ".join(COMMAND_KEYS))
+    a.add_argument("name", help=", ".join(ARGV_COMMANDS))
     a.add_argument("--index", type=int, default=None, help="the gate step (0, 1, ...)")
     a.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="a placeholder value")
     a.add_argument("--files", nargs="*", default=None, help="the files for {files}")

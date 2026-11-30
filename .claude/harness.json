@@ -29,6 +29,9 @@
       },
       "runFiles": ["pnpm", "exec", "vitest", "run", "{files}", "--reporter=default", "--reporter=json",
                    "--outputFile.json={report}"],
+      "excludeHidden": ["--exclude", "**/{dir}/**"],
+      "testTypecheck": ["pnpm", "typecheck:test"],
+      "ci": ["pnpm", "ci:local"],
       "private": ["pnpm", "exec", "vitest", "run", "{dir}", "--passWithNoTests", "--reporter=default",
                   "--reporter=json", "--outputFile.json={report}"],
       "privateTypecheck": {"argv": ["pnpm", "typecheck:private"], "errorPattern": "error TS[0-9]+"}

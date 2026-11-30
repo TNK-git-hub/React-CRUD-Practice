@@ -16,6 +16,9 @@
     "lintFile": null,
     "runFiles": ["python3", "-B", "-m", "pytest", "-p", "no:cacheprovider", "-o", "python_files=*_test.py",
                  "-o", "junit_family=xunit1", "--continue-on-collection-errors", "--junitxml={report}", "{files}"],
+    "excludeHidden": ["--ignore-glob=*/{dir}/*"],
+    "testTypecheck": null,
+    "ci": null,
     "private": ["python3", "-B", "-m", "pytest", "-p", "no:cacheprovider", "-o", "python_files=*_test.py",
                 "-o", "junit_family=xunit1", "--continue-on-collection-errors", "--junitxml={report}", "{dir}"],
     "privateTypecheck": null
