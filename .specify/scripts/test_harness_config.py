@@ -233,14 +233,26 @@ class HarnessConfigTest(unittest.TestCase):
         hc.load(self.root)  # the optional commands may be null
         self.assert_invalid(self.with_change(stack__commands__test=None), "stack.commands.test: must be a non-empty argv")
 
+    def test_exclude_hidden_is_pinned_per_runner(self) -> None:
+        # review L2: any other value could pass a hidden-test folder to the runner as a file, or add a runner flag
+        vitest_bad = [["{dir}"], ["--exclude", "**/{dir}/**", "test/private"], ["--exclude", "{dir}/a/**"],
+                      ["--exclude=**/{dir}/**"], ["--ignore-glob=*/{dir}/*"], [], "--exclude **/{dir}/**"]
+        for bad in vitest_bad:
+            with self.subTest(runner="vitest", value=bad):
+                self.assert_invalid(self.with_change(stack__commands__excludeHidden=bad),
+                                    "excludeHidden: must be exactly [\"--exclude\", \"**/{dir}/**\"] for runner vitest")
+        py = dict(GOOD, stack=profile("python-pytest"))
+        for bad in (["{dir}"], ["--exclude", "**/{dir}/**"], ["--ignore-glob=*/{dir}/*", "--deselect=x"], ["--ignore={dir}"]):
+            with self.subTest(runner="pytest", value=bad):
+                data = json.loads(json.dumps(py))
+                data["stack"]["commands"]["excludeHidden"] = bad
+                self.assert_invalid(data, "excludeHidden: must be exactly [\"--ignore-glob=*/{dir}/*\"] for runner pytest")
+        self.write(py)
+        hc.load(self.root)  # the pinned value of each library profile is valid
+
     def test_exclude_hidden_typecheck_tests_and_ci(self) -> None:
         cases = [
             (dict(stack__commands__excludeHidden=...), "missing ['excludeHidden']"),
-            (dict(stack__commands__excludeHidden=[]), "excludeHidden: must be a non-empty list"),
-            (dict(stack__commands__excludeHidden="--exclude {dir}"), "excludeHidden: must be a non-empty list"),
-            (dict(stack__commands__excludeHidden=["--exclude", "x"]), "excludeHidden: must hold the placeholder {dir}"),
-            (dict(stack__commands__excludeHidden=["--exclude", "{dir}", "{files}"]), "only the placeholder {dir}"),
-            (dict(stack__commands__excludeHidden=["--x={dir}\n"]), "excludeHidden[0]: must be a non-empty string"),
             (dict(stack__commands__testTypecheck="pnpm typecheck:test"), "testTypecheck: must be a non-empty argv"),
             (dict(stack__commands__testTypecheck=["sh", "-c", "x"]), "argv[0] 'sh' must be a program"),
             (dict(stack__commands__ci=["pnpm", "{dir}"]), "stack.commands.ci: unknown placeholder {dir}"),

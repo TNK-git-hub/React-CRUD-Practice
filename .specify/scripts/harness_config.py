@@ -43,9 +43,9 @@ reqFromFileName (regexes; reqFromFileName has the named group "req", which is up
 requirement ID), commands. commands: exactly install (argv or null), test (argv), gate (non-empty list of
 {label, argv}), lintFile (null or {package: one of packages, match: regex, argv with {file}}), runFiles (argv with
 {files} and {report}), private (argv with {dir} and {report}), privateTypecheck (null or {argv, errorPattern: regex}),
-excludeHidden (a non-empty list of strings, not an argv: the arguments that keep the hidden tests out of a run of
-runFiles; it holds {dir} and no other placeholder, filled with each hidden-test folder relative to the package,
-see exclude_args), testTypecheck (null or argv: type check of the test files, run in each package folder),
+excludeHidden (not an argv: the arguments that keep the hidden tests out of a run of runFiles, {dir} filled with each
+hidden-test folder relative to the package, see exclude_args; pinned per runner: vitest exactly
+["--exclude", "**/{dir}/**"], pytest exactly ["--ignore-glob=*/{dir}/*"]), testTypecheck (null or argv: type check of the test files, run in each package folder),
 ci (null or argv: the full local CI, run in the repo root; null = the gate steps).
 An argv is a non-empty list of non-empty strings without newline; argv[0] is a program, never a shell or a wrapper
 (sh, bash, env, xargs, ...), and none of the options right after it is inline code (-c, -e, --eval, -p): commands
@@ -82,6 +82,9 @@ RUNNERS = ("vitest", "pytest")
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 COMMAND_KEYS = ("install", "test", "gate", "lintFile", "runFiles", "private", "privateTypecheck", "excludeHidden",
                 "testTypecheck", "ci")
+# excludeHidden is pinned per runner (any other value could pass a hidden-test folder as a file, or add a runner flag);
+# guard.mjs pins the same values
+EXCLUDE_HIDDEN = {"vitest": ["--exclude", "**/{dir}/**"], "pytest": ["--ignore-glob=*/{dir}/*"]}
 # The commands with an argv (excludeHidden is a list of arguments, see exclude_args)
 ARGV_COMMANDS = tuple(k for k in COMMAND_KEYS if k != "excludeHidden")
 # The placeholders each command must hold (all of them, and no other one)
@@ -251,16 +254,9 @@ def check_stack(stack: object, packages: list) -> None:
         tc = _check_keys(f"{w}.privateTypecheck", tc, ("argv", "errorPattern"))
         check_argv(f"{w}.privateTypecheck.argv", tc["argv"], "privateTypecheck")
         _check_regex(f"{w}.privateTypecheck.errorPattern", tc["errorPattern"])
-    ex = cmds["excludeHidden"]
-    if not isinstance(ex, list) or not ex:
-        raise _err(f"{w}.excludeHidden", "must be a non-empty list of strings (arguments, not a shell string)")
-    for i, a in enumerate(ex):
-        _check_text(f"{w}.excludeHidden[{i}]", a)
-    names = [n for a in ex for n in PLACEHOLDER_RE.findall(a)]
-    if any(n != "dir" for n in names):
-        raise _err(f"{w}.excludeHidden", "only the placeholder {dir} is allowed")
-    if not names:
-        raise _err(f"{w}.excludeHidden", "must hold the placeholder {dir}")
+    pinned = EXCLUDE_HIDDEN[stack["runner"]]
+    if cmds["excludeHidden"] != pinned:
+        raise _err(f"{w}.excludeHidden", f"must be exactly {json.dumps(pinned)} for runner {stack['runner']}")
     for key in ("testTypecheck", "ci"):
         if cmds[key] is not None:
             check_argv(f"{w}.{key}", cmds[key], key)
