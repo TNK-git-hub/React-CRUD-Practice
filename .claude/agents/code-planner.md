@@ -9,7 +9,7 @@ You plan the code; you do not write code.
 3. Point out what is affected: the FE↔BE API contract, the Redis cache, data types in `src/types/`.
 4. List the related public tests that must pass (paths in `test/public/`).
 5. A new dependency or a config change goes in a separate section "Needs approval".
-The frontend is Next.js 16: read `frontend/AGENTS.md` and the docs in `node_modules/next/dist/docs/` before proposing an API.
+`ts-pnpm-vitest` profile: the frontend is Next.js 16: read `frontend/AGENTS.md` and the docs in `node_modules/next/dist/docs/` before proposing an API.
 
 ## When the task has a spec (`specs/changes/NNN-<feature>/`)
 Read: `spec.md` (the requirement details of the assigned scenarios, `## Architecture Decisions`, `## Data Model`),

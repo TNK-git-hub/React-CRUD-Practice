@@ -1,14 +1,14 @@
 # Investigation: <YYYYMMDD>-<slug>
 
 - **Report:** `bugs/<id>/report.md`
-- **Reproduction test:** `<package>/test/public/<file>.test.ts`, test `<CODE>-<NNN>-S<n> ...`
-- **Run:** `pnpm --filter <package> test -t=<CODE>-<NNN>-S<n>`
+- **Reproduction test:** `<package>/test/public/<file>`, test `<CODE>-<NNN>-S<n> ...`
+- **Run:** `python3 .specify/scripts/harness_run.py test --pkg <package> --scenario <CODE>-<NNN>-S<n>`
 
 ## Evidence log
 
 | # | Command / source | What it showed |
 | --- | --- | --- |
-| 1 | `pnpm --filter <package> test -t=<ID>` | fails: `expected <x>, received <y>` at `<file>:<line>` |
+| 1 | `python3 .specify/scripts/harness_run.py test --pkg <package> --scenario <ID>` | fails: `expected <x>, received <y>` at `<file>:<line>` |
 | 2 | `git log -p -- <file>` | <finding> |
 
 ## Call chain

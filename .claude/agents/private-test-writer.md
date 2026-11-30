@@ -41,15 +41,19 @@ No Bash: do not run tests, do not typecheck.
 - Test only through public interfaces: HTTP endpoints (method, path, query, body → status, response) and the exported
   functions / components whose name and path the spec or plan gives. Do not import internal functions. Do not mock the
   app's code; mock only external things (HTTP, DB, Redis) as the `## Test Strategy` of `plan.md` says.
-- Vitest, as for public tests: `*.test.ts`; React components use `*.test.tsx` with the first line `// @vitest-environment jsdom`.
-  No `any`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`.
-- The name of every test starts with the scenario ID when there is one, e.g. `it('ABC-004-S3 ...')`. Regression tests use the
-  scenario IDs of the capability spec.
+- The runner and file names of the active stack profile (`.claude/harness.json` "stack"), as for public tests:
+  - `ts-pnpm-vitest`: Vitest, `*.test.ts`; React components use `*.test.tsx` with the first line `// @vitest-environment jsdom`.
+    No `any`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`.
+  - `python-pytest`: pytest, `*_test.py`.
+  Only test files: `guard.mjs` refuses any other file (helpers, `conftest.py`); put what a test needs in the test file itself.
+- Every test carries the scenario ID when there is one: `ts-pnpm-vitest` the name starts with it, e.g. `it('ABC-004-S3 ...')`;
+  `python-pytest` `@pytest.mark.scenario("ABC-004-S3")`. Regression tests use the scenario IDs of the capability spec.
 
 ## Where to write
-- Only create **new** files: `<package>/test/private/<change>/<REQ-ID>.test.ts(x)` (e.g. `ABC-004.test.ts`), where `<package>` is
-  `backend` or `frontend`. You cannot read this folder, so you cannot edit an existing file. If Write fails because the name
-  is taken, use `<REQ-ID>-2.test.ts`, `<REQ-ID>-3.test.ts`, …
+- Only create **new** files: `<package>/test/private/<change>/<file>`, where `<package>` is `backend` or `frontend` and `<file>`
+  names the requirement as the profile's `reqFromFileName` reads it: `ts-pnpm-vitest` `<REQ-ID>.test.ts(x)` (e.g. `ABC-004.test.ts`);
+  `python-pytest` `<req_id>_test.py` (e.g. `abc_004_test.py`). You cannot read this folder, so you cannot edit an existing file.
+  If Write fails because the name is taken, use `<REQ-ID>-2.test.ts`, `<REQ-ID>-3.test.ts`, … (`python-pytest`: `abc_004_2_test.py`, …)
 - Do not edit `specs/` or any other file.
 
 ## Your answer

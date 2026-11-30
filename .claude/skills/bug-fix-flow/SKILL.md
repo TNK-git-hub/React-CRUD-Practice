@@ -9,8 +9,8 @@ You write the record in `bugs/<id>/`; the agents write code and tests.
 **Iron law: no fix until the user has approved a root cause.**
 
 Templates: `.claude/skills/bug-fix-flow/templates/` (`report.md`, `investigation.md`, `fix.md`).
-Run one test: `pnpm --filter <backend|frontend> test -t=<scenario ID>` (the only form `guard.mjs` allows; the
-`test` script already points at `test/public`, so a path argument does not narrow the run, `-t=` does).
+Run one test: `python3 .specify/scripts/harness_run.py test --pkg <package> --scenario <scenario ID> [<test file>]` (the
+only test command `guard.mjs` allows, for every stack profile; `--scenario` selects the scenario's tests in the public test areas).
 
 ## a) Classify
 Find the scenario the wrong behavior breaks: `grep -rn` the behavior's words and the IDs in `specs/capabilities/` and
@@ -26,12 +26,12 @@ violated scenario ID. Ask the user for what is missing, all independent question
 
 ## c) RED: reproduce
 Give `test-writer`: `report.md`, the scenario ID, its Given / When / Then. Tell it: one test in
-`<package>/test/public/`, name starts with the scenario ID, expected value verbatim from the spec; the test MUST
+`<package>/test/public/`, carrying the scenario ID (root `CLAUDE.md`, "Spec"), expected value verbatim from the spec; the test MUST
 fail now because of the bug; do not make it pass, report the failing output.
-Then run it yourself: `pnpm --filter <package> test -t=<scenario ID>`. Check that it fails on the assertion of the
+Then run it yourself: `python3 .specify/scripts/harness_run.py test --pkg <package> --scenario <scenario ID>`. Check that it fails on the assertion of the
 bug (expected vs actual as in `report.md`), not on an import, syntax, type or setup error. Paste the failing lines
 into `investigation.md` (Evidence log). Before the investigation, write the test into `report.md`, section
-"Reproduction test": `- Path: \`<package>/test/public/<file>.test.ts\`` and `- Name: \`<scenario ID> ...\``.
+"Reproduction test": `- Path: \`<package>/test/public/<file>\`` (a test file of the profile, e.g. `<file>.test.ts`, `<file>_test.py`) and `- Name: \`<scenario ID> ...\``.
 - Does not fail, or fails for another reason → do not go on: send it back to `test-writer` with the output, or ask
   the user for more information (steps, data, environment). Cannot reproduce → no investigation, no fix.
 - Do not commit yet: the record and the test stay uncommitted until the root-cause gate (the Stop hook relies on it,
@@ -45,7 +45,7 @@ same pattern elsewhere.
 
 ## e) GATE: root cause
 Show the user: the root cause, the evidence (`file:line`, test output), the fix direction, the impact. Then STOP and
-wait. The Stop hook (`stop-gate.sh`) skips `pnpm test` by itself only while the record is complete and waits for
+wait. The Stop hook (`stop-gate.sh`) skips the profile's test command (`stack.commands.test`) by itself only while the record is complete and waits for
 the root-cause approval: `bugs/<id>/` has uncommitted changes, `report.md`, the Root cause section of
 `investigation.md` and the reproduction test are there, and `approval.py verify --bug <id>` exits 1 (gate missing or
 changed). An incomplete record or any error (exit 2) still runs the tests. Do not fix.
@@ -65,7 +65,7 @@ Then, before any fix, two commits of their own (the shape the pod's bug mode mak
 2. `git add <reproduction test>` → `git commit -m "test: reproduce bug <id>"` (the test only: the RED commit).
 Give `code-writer`: the approved root cause and fix direction from `investigation.md`, the reproduction test. Tell it:
 one change at the source, in the shared code (no patch in each caller, no wrapper, no new dependency); the
-reproduction test must pass and the rest of `pnpm test` stay green.
+reproduction test must pass and the rest of the public tests (`python3 .specify/scripts/harness_run.py test`) stay green.
 After each attempt write `fix.md`: `Attempt <n>: <change> — <result>` (test output, file:line).
 - Attempt fails (reproduction test still red, or another test turns red) → back to d) with the new evidence before
   the next attempt; a new root cause needs gate e) again.
@@ -80,8 +80,8 @@ Look for the same mistake elsewhere (the investigator's list + a `grep` of the p
 `fix.md`, "Same pattern elsewhere". Fixing them is a new decision for the user, not part of this fix.
 
 ## h) Done
-Only with evidence, following skill `verification-before-completion`: `pnpm lint`, `pnpm --filter frontend typecheck`,
-`pnpm test` just ran and passed, and the reproduction test passes (root `CLAUDE.md`, "Definition of done"). Paste the
+Only with evidence, following skill `verification-before-completion`: `python3 .specify/scripts/harness_run.py check`
+(the profile's gate) just ran and passed, and the reproduction test passes (root `CLAUDE.md`, "Definition of done"). Paste the
 outputs into `fix.md`, Verification.
 Before the PR: `python3 .specify/scripts/red_check.py --base <base branch>` must PASS (record, then the failing
 reproduction test, then the fix; CI job `red-check` checks it again).

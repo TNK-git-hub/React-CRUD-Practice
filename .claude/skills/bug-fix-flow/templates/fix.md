@@ -1,7 +1,7 @@
 # Fix: <YYYYMMDD>-<slug>
 
 - **Approved root cause:** `bugs/<id>/investigation.md`, Root cause gate (<YYYY-MM-DD>)
-- **Reproduction test:** `<package>/test/public/<file>.test.ts`, test `<CODE>-<NNN>-S<n> ...`
+- **Reproduction test:** `<package>/test/public/<file>`, test `<CODE>-<NNN>-S<n> ...`
 
 ## Attempts
 
@@ -23,11 +23,9 @@
 
 <!-- Outputs that just ran (skill verification-before-completion). -->
 ```
-$ pnpm lint
+$ python3 .specify/scripts/harness_run.py check
 <output>
-$ pnpm --filter frontend typecheck
-<output>
-$ pnpm test
+$ python3 .specify/scripts/harness_run.py test --pkg <package> --scenario <CODE>-<NNN>-S<n>
 <output>
 ```
 

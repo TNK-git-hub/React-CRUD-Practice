@@ -86,7 +86,7 @@ async function gitInit(directory: string) {
 
 **Run and capture:**
 ```bash
-npm test 2>&1 | grep 'DEBUG git init'
+python3 .specify/scripts/harness_run.py test --pkg <package> 2>&1 | grep 'DEBUG git init'
 ```
 
 **Analyze stack traces:**

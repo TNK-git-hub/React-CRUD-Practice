@@ -1,6 +1,7 @@
 # .claude/CLAUDE.md — SPEC harness
 
-Spec harness following Spec-Driven Development (Spec Kit, level 4), bound to this app (pnpm monorepo `frontend/` + `backend/`).
+Spec harness following Spec-Driven Development (Spec Kit, level 4), bound to this app (packages `frontend/` + `backend/`;
+stack = the active stack profile, `ts-pnpm-vitest`: a pnpm monorepo).
 This is the **SPEC harness**: it goes from requirement documents to an approved spec, plan and tasks, then hands off
 (see "Handoff"). It writes no code and no tests. The CODE and TEST harnesses of this repo do that: the agents and rules
 in the root `CLAUDE.md`, run in pods by `k8s/agents/dispatch.sh --change NNN-<name>`.
@@ -56,7 +57,8 @@ specs/
   changes/NNN-<name>/       CHANGE IN PROGRESS: spec.md (kind: delta), plan.md, tasks.md, checklists/,
                             approval.json + .approved/ (written by approval.py approve only) — nothing else
   archive/NNN-<name>/       changes already merged into capabilities
-backend/test/public/        tests (written by the TEST harness, Vitest); each test name starts with a scenario ID
+backend/test/public/        tests (written by the TEST harness, the profile's runner: ts-pnpm-vitest Vitest, python-pytest pytest);
+                            each test carries a scenario ID (stack.scenarioTestCall)
 frontend/test/public/       (same; frontend/test/e2e/ for browser tests)
 ```
 
@@ -108,7 +110,8 @@ requirement, and declares any other feature it finds the behavior in. `/speckit-
 | _(none yet)_ | fill in when bootstrapping a new system (`/spec-bootstrap` replaces this row) |
 
 - An ID that was removed (recorded in the domain's `history.md`) is never reissued, in any feature of the domain.
-- The name (or description) of every test starts with its scenario ID, e.g. `ABC-003-S2 ...`, whatever the test framework.
+- Every test carries its scenario ID where the profile's `scenarioTestCall` looks for it: `ts-pnpm-vitest` the name (or
+  description) starts with it, e.g. `it('ABC-003-S2 ...')`; `python-pytest` the mark `@pytest.mark.scenario("ABC-003-S2")`.
 
 ## Flow of one change
 
@@ -183,8 +186,12 @@ clarify / spec round. `/spec-archive` runs only after the CODE and TEST harnesse
 - Everything stack-specific (test-file pattern, scenario test call, test / gate / lint / hidden-test commands as argv
   arrays, report format) is the `stack` object of `.claude/harness.json` (schema version 2): a verbatim copy of one
   profile of `.claude/stacks/` (`ts-pnpm-vitest` is active; `python-pytest` is the other). The hooks, `red_check.py`,
-  `dispatch.sh` and `private_tests.py` read it; `stack_adapter.py` reads the reports. Switching stack = copy another
-  profile into `stack`; `test_harness_config.py` fails when the copy differs from its profile.
+  `dispatch.sh`, `private_tests.py` and `harness_run.py` read it; `stack_adapter.py` reads the reports. Switching stack
+  = copy another profile into `stack` and regenerate `.claude/settings.json` (`settings_gen.py render`);
+  `test_harness_config.py` fails when the copy differs from its profile, `settings_gen.py check` when settings.json
+  is not the render of the active profile.
+- Agents run tests, the gate, the test type check and CI only through `python3 .specify/scripts/harness_run.py
+  test|check|typecheck-tests|ci` (root `CLAUDE.md`, "Commands"); `guard.mjs` blocks every other test runner.
 - Approvals are the user's: only `approval.py approve`, run by the user in their own terminal, writes
   `approval.json` and `.approved/` (of a change or a bug). No agent, the main session included, writes or edits them
   or runs `approval.py approve` (`guard.mjs` blocks it); agents run `approval.py verify` only.
@@ -207,7 +214,7 @@ clarify / spec round. `/spec-archive` runs only after the CODE and TEST harnesse
 - Red test: fix the code, never edit the test to make it green.
 - Never invent limits, numbers or permissions: mark unclear points `[NEEDS CLARIFICATION]`.
 - Delete data exactly as the policy in `specs/_system/nfr.md` says; no policy yet → write `[NEEDS CLARIFICATION]`, do not pick one.
-- The stack is the existing one of this repo (root `CLAUDE.md`: Next.js 16, NestJS, TypeORM, PostgreSQL, Redis, Vitest); a `plan.md` never changes it without the user's approval.
+- The stack is the existing one of this repo: the active stack profile (root `CLAUDE.md`; `ts-pnpm-vitest`: Next.js 16, NestJS, TypeORM, PostgreSQL, Redis, Vitest); a `plan.md` never changes it without the user's approval.
 - Push only when the user asks (root `CLAUDE.md`). Agent pods never push: they print their `agent/*` branch as an artifact,
   and `k8s/agents/collect.sh` on the host checks it again, pushes the branch and opens the PR.
 - Never hand-edit `.claude/skills/speckit-*` or core templates: put changes in `tools/speckit-level4/` or `.specify/templates/overrides/`.

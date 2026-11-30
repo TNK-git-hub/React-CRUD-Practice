@@ -12,4 +12,4 @@ Review the diff (`git diff`) and answer:
 - Redundant or duplicated code: mention it only when it is clear.
 - When the task has a spec (`specs/changes/NNN-<feature>/`): does the code follow the requirement details and every ADR in `spec.md`,
   and the `## Data Model`? Does it add behaviour the spec does not ask for? Does it touch `specs/` (serious)?
-Run lint, typecheck and the tests to get evidence. Output: a list of issues, each with file:line, severity, reason. Do not fix anything yourself.
+Run the gate (lint, typecheck, tests: `python3 .specify/scripts/harness_run.py check`) to get evidence. Output: a list of issues, each with file:line, severity, reason. Do not fix anything yourself.

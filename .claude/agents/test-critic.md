@@ -15,5 +15,7 @@ Review each new test and answer:
 - When the task has a spec (`specs/changes/NNN-<feature>/`): does the test check the Given / When / Then of the scenario whose ID
   is in its name, and does the expected value match the spec? Which scenario or edge case in `spec.md` /
   `checklists/edge-cases.md` of the assigned tasks has no test yet?
-When you need evidence, run `pnpm --filter <backend|frontend> exec stryker run` and analyse the surviving mutants following the skill mutation-testing.
+To run tests, use only `python3 .specify/scripts/harness_run.py test [--pkg <package>] [--scenario <scenario ID>]`.
+When you need evidence of mutants (`ts-pnpm-vitest` profile only; other profiles have no mutation tool wired in yet), run
+`pnpm --filter <backend|frontend> exec stryker run` and analyse the surviving mutants following the skill mutation-testing.
 Output: a list of tests to fix or delete, with the reason. Do not fix anything yourself.
