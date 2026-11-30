@@ -1,0 +1,6 @@
+# Fix drift left by adding /harness-mod and the harness log
+- Date: 2026-11-30 16:16
+- Request: `/drift` on commit C10; the user chose to fix F1–F5: rename harness-update step 3, say that harness-update writes the log, list the log template in "Current state", make `/drift` write a log, and widen `/harness-mod` allowed-tools.
+- Changed: `.claude/skills/harness-update/SKILL.md` (step 3 renamed to "Apply the fixes", since reporting moved to step 5; description says it writes the harness log), `.claude/commands/drift.md` (step 4 writes a harness log as in harness-update step 4; report names the log; `Write` and `Bash(date:*)` added to allowed-tools), `.claude/commands/harness-mod.md` (`Bash(git mv:*)`, `Bash(git rm:*)`, `Bash(date:*)` added to allowed-tools so harness-update can move/delete files and name the log)
+- Synced: `.claude/CLAUDE.md` (SKILL.md layout comment and "Rules for Claude" mention the harness log; "Current state" lists the harness log template; `log/harness/` layout line, `/drift` layout comment and the Context entry say `/drift` also writes logs)
+- Open: `docs/BaseHarness.drawio` still has no cells for `/harness-mod`, `template/log/`, or `context/log/` (needs new shapes)

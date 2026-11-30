@@ -1,6 +1,6 @@
 ---
 name: harness-update
-description: Use whenever the user asks to add, change, move, rename, or remove anything in the harness (files under .claude/, docs/, README.md). After making the change, check the whole harness once and update every spot that must stay in sync, such as the structure in .claude/CLAUDE.md.
+description: Use whenever the user asks to add, change, move, rename, or remove anything in the harness (files under .claude/, docs/, README.md). After making the change, check the whole harness once and update every spot that must stay in sync, such as the structure in .claude/CLAUDE.md. Then write one harness log in .claude/context/log/harness/.
 ---
 
 Every change to the harness must leave it consistent. After the change the user asked for,
@@ -39,7 +39,7 @@ name, term, and rule it touched. Then check:
    needs a new shape or a new arrow, tell the user instead of drawing it.
 7. **Rules that disagree.** Two files must not give different answers to the same question.
 
-## 3. Apply and report
+## 3. Apply the fixes
 
 1. Fix each spot from step 2 with the smallest edit. If the right new form is not clear,
    ask the user instead of guessing.

@@ -23,7 +23,7 @@ The folder layout follows `docs/BaseHarness.drawio` (the source of truth for str
   context/
     constitution/        # generated: mission.md, techstack.md, roadmap.md (.gitkeep for now)
     log/
-      harness/           # one file per harness change (HHMM_YYYYMMDD_<short-name>.md), written by the harness-update skill (.gitkeep always kept)
+      harness/           # one file per harness change (HHMM_YYYYMMDD_<short-name>.md), written by the harness-update skill, also when /drift applies fixes (.gitkeep always kept)
       event/             # tracks what work is being done, e.g. onboard, a feature (.gitkeep for now)
     features/            # one folder per feature (HHMM_YYYYMMDD_featureName/, e.g. 1645_20261130_product-review/): spec.md, later plan.md and more (.gitkeep for now)
   template/
@@ -34,11 +34,11 @@ The folder layout follows `docs/BaseHarness.drawio` (the source of truth for str
         HHMM_YYYYMMDD_short-name.md  # harness log template: placeholder lines, plus a filled-in example in an HTML comment
   commands/
     onboard.md           # /onboard: creates the constitution from the templates
-    drift.md             # /drift: finds spots missed when the harness was changed, asks what to fix
+    drift.md             # /drift: finds spots missed when the harness was changed, asks what to fix, applies the chosen fixes with the harness-update skill
     harness-mod.md       # /harness-mod <changes>: confirms the change with the user, then applies it with the harness-update skill
   skills/
     harness-update/
-      SKILL.md           # used on every harness change: re-checks the harness and syncs related spots (e.g. this layout)
+      SKILL.md           # used on every harness change: re-checks the harness, syncs related spots (e.g. this layout), and writes the harness log
 docs/
   BaseHarness.drawio     # structure and workflow diagram
   requirements/          # the developer puts the customer's requirements here
@@ -53,7 +53,9 @@ phase table with a status column). A feature spec template is written at
 `template/HHMM_YYYYMMDD_featureName/spec.md` (sections: context, goals, non-goals, user stories US-n,
 functional FR-n and non-functional NFR-n requirements, acceptance criteria AC-n in
 Given/When/Then, edge cases). Filled-in specs are stored in
-`context/features/HHMM_YYYYMMDD_featureName/spec.md`; which command creates them is not decided yet. `/onboard` creates the constitution: it detects greenfield (no project code; reads
+`context/features/HHMM_YYYYMMDD_featureName/spec.md`; which command creates them is not decided yet. A harness log template is written at
+`template/log/harness/HHMM_YYYYMMDD_short-name.md` (placeholder lines plus a filled-in
+example in an HTML comment). `/onboard` creates the constitution: it detects greenfield (no project code; reads
 `docs/requirements/`) or brownfield (reads all of the existing source code, plus
 `docs/requirements/` if it has files), fills the templates, and
 asks the user with AskUserQuestion when information is missing.
@@ -67,7 +69,7 @@ together with the harness.
 - `context/constitution/` — non-negotiable project principles (mission, tech stack, roadmap),
   generated from `template/constitution/`; overrides everything else.
 - `context/log/harness/` — record of changes to the harness itself: one file per change,
-  `HHMM_YYYYMMDD_<short-name>.md`, written by the `harness-update` skill from
+  `HHMM_YYYYMMDD_<short-name>.md`, written by the `harness-update` skill (also when `/drift` applies fixes through it) from
   `template/log/harness/HHMM_YYYYMMDD_short-name.md`. The folder always keeps its `.gitkeep`.
   Logs are never edited afterwards and keep the old names they recorded.
 - `context/log/event/` — record of the work being done (for example `onboard`, a feature).
@@ -88,4 +90,4 @@ Rules:
   tie the harness to one specific project or technology.
 - Update this file as decisions are made, so it only describes what is actually known.
 - On every change to the harness, follow the `harness-update` skill: after the change, check
-  the whole harness once and update every spot that must stay in sync.
+  the whole harness once, update every spot that must stay in sync, then write the harness log.

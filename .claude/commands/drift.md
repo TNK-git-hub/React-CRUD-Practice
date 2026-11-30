@@ -1,7 +1,7 @@
 ---
-description: Find spots in the harness that were missed when it was last changed (stale paths, names, and rules), and ask which ones to fix.
+description: Find spots in the harness that were missed when it was last changed (stale paths, names, and rules), and ask which ones to fix; applies the chosen fixes with the harness-update skill, which logs them.
 argument-hint: "[git ref to compare against, e.g. HEAD~3 or main]"
-allowed-tools: Read, Edit, Glob, Grep, Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git ls-files:*), AskUserQuestion
+allowed-tools: Read, Edit, Write, Glob, Grep, Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git ls-files:*), Bash(date:*), Skill, AskUserQuestion
 ---
 
 Check the harness for drift: places that still describe the harness as it was before the
@@ -63,8 +63,12 @@ When the right new form is not clear, offer the options you see instead of guess
 
 ## 4. Apply and report
 
-1. Apply only the fixes the user chose, with the smallest edit that fixes each one. In
-   the `.drawio` file, change only the `value` text of the cell.
-2. Do not commit.
-3. Tell the user: what you fixed, what was skipped, and every finding where the user said
-   the change itself was wrong, so they can revert or redo that change.
+1. If the user chose any fixes, invoke the `harness-update` skill with them. Apply only
+   those fixes, with the smallest edit that fixes each one; in the `.drawio` file, change
+   only the `value` text of the cell. The skill then re-checks the harness once and writes
+   one harness log for the fixes.
+2. If no fix was chosen, change nothing and write no log.
+3. Do not commit.
+4. Tell the user: what you fixed, what was skipped, every finding where the user said
+   the change itself was wrong, so they can revert or redo that change, and the log file
+   the skill wrote.

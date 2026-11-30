@@ -1,7 +1,7 @@
 ---
 description: Change the harness as described in the argument; confirms the change with the user, then applies it with the harness-update skill.
 argument-hint: "<changes>"
-allowed-tools: Read, Edit, Write, Glob, Grep, Skill, AskUserQuestion, Bash(git status:*), Bash(git diff:*)
+allowed-tools: Read, Edit, Write, Glob, Grep, Skill, AskUserQuestion, Bash(git status:*), Bash(git diff:*), Bash(git mv:*), Bash(git rm:*), Bash(date:*)
 ---
 
 Change the harness as the user describes in the argument, then keep the whole harness in
