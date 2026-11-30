@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """The one way agents run the project's checks, for every stack profile (.claude/harness.json "stack").
 
-    python3 .specify/scripts/harness_run.py test [--pkg P] [--scenario ID] [PATH ...]
-    python3 .specify/scripts/harness_run.py check
-    python3 .specify/scripts/harness_run.py ci
-    python3 .specify/scripts/harness_run.py typecheck-tests [--pkg P]
+    python3 -I .specify/scripts/harness_run.py test [--pkg P] [--scenario ID] [PATH ...]
+    python3 -I .specify/scripts/harness_run.py check
+    python3 -I .specify/scripts/harness_run.py ci
+    python3 -I .specify/scripts/harness_run.py typecheck-tests [--pkg P]
+
+Run it with -I (isolated mode; guard.mjs allows only that form, as the whole command, from the project root): its
+sibling modules (harness_config.py, stack_adapter.py) are loaded by their explicit path, never through sys.path.
 
 test             the public tests: stack.commands.runFiles in each package folder, with stack.commands.excludeHidden
                  filled in for every hidden-test folder of the package (areas.testPrivate), then one summary line of
-                 the runner's report ("files N, load errors N, tests N fail / N pass", stack_adapter.py).
-                 No PATH: every existing areas.testPublic folder of the package(s). --pkg P: only package P.
-                 --scenario ID: only the tests of scenario ID (below).
+                 the runner's report ("files N, load errors N, tests N fail / N pass", stack_adapter.py). The runner
+                 gets the exact test files (stack.testFile) found under the targets, as absolute real paths: never a
+                 folder or a substring filter. No PATH: every existing areas.testPublic folder of the package(s).
+                 --pkg P: only package P. --scenario ID: only the tests of scenario ID (below).
 check            the gate steps (stack.commands.gate) in order, in the repo root; stops at the first failing step.
 ci               stack.commands.ci in the repo root; when the profile has none (null), the same as check.
 typecheck-tests  stack.commands.testTypecheck in each package folder that has a public test area (--pkg P: only P);
@@ -21,13 +25,15 @@ Arguments are checked here, whatever the caller (guard.mjs checks the same gramm
 - --pkg: one of harness.json packages with a public test area; --pkg and --scenario at most once each;
 - --scenario: a scenario ID of the spec (^[A-Z]{2,5}-\\d{3}-S\\d+$);
 - PATH (relative to the current folder): only A-Z a-z 0-9 . _ - /, does not start with "-", no ".." segment; it must
-  exist; the path as written and its realpath must both be inside an area of areas.testPublic or areas.testE2e, never
+  exist and be no symlink nor go through one; it must be inside an area of areas.testPublic or areas.testE2e, never
   inside (or through a folder named like) an area of areas.testPrivate; a file must match stack.testFile. With
   --pkg, every PATH is in package P.
-- every folder that is run or searched is walked first (symlinks not followed): a symlink whose realpath is outside the
-  public test areas, or inside a hidden-test area, rejects the whole run, because a runner may follow it.
-The argv comes only from the stack profile: lists, no shell. Output streams as it comes. The runner gets the
-environment without CLAUDE_CODE_OAUTH_TOKEN.
+- every folder that is run or searched is walked first (symlinks not followed): ANY symlink under it (file or folder,
+  whatever it points to), and any test file with more than one hard link, refuses the whole run.
+The argv comes only from the stack profile: lists, no shell. Output streams as it comes. The runner's environment is an
+allow-list (PATH, HOME, USER, LANG / LC_*, TZ, TMPDIR, TERM, CI, NO_COLOR, XDG_*_HOME, PNPM_HOME, COREPACK_*, …) minus
+anything matching NODE_OPTIONS, PYTEST_*, npm_config_*, PYTHON*, TOKEN, KEY, SECRET or PASSWORD: an app variable such
+as DATABASE_URL does not reach the tests (the app reads its own .env).
 
 --scenario ID: the test files under the PATHs (or the default folders) whose text matches stack.scenarioTestCall
 followed by ID and no further digit (ABC-003-S2 is not ABC-003-S21), as red_check.py / run.sh find a scenario's test;
@@ -51,22 +57,43 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib.util
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import harness_config as hc  # noqa: E402
-import stack_adapter as sa  # noqa: E402
+HERE = Path(os.path.realpath(__file__)).parent
+
+
+def _load_sibling(name: str):  # type: ignore[no-untyped-def]
+    """A module of this folder, loaded by its explicit path (works under `python3 -I`, where the script folder is not on
+    sys.path, and ignores a module of the same name on PYTHONPATH or in the cwd). Registered in sys.modules, so that
+    stack_adapter's own `import harness_config` gets this copy."""
+    spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {HERE / (name + '.py')}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+hc = _load_sibling("harness_config")
+sa = _load_sibling("stack_adapter")
 
 EXIT_USAGE, EXIT_NO_APP, EXIT_NO_TESTS = 64, 65, 66
 SCENARIO_RE = re.compile(r"^[A-Z]{2,5}-\d{3}-S\d+$")
 PATH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
-DROPPED_ENV = ("CLAUDE_CODE_OAUTH_TOKEN",)
+# The runner's environment: an allow-list, then a deny-list over it (review L4)
+ENV_ALLOW = re.compile(r"^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_[A-Z_]+|TZ|TMPDIR|TMP|TEMP|TERM|COLORTERM|CI|"
+                       r"NO_COLOR|FORCE_COLOR|XDG_(CONFIG|CACHE|DATA|STATE)_HOME|XDG_RUNTIME_DIR|PNPM_HOME|COREPACK_HOME|"
+                       r"COREPACK_ENABLE_DOWNLOAD_PROMPT|SYSTEMROOT|COMSPEC|PATHEXT)$")
+ENV_DENY = re.compile(r"TOKEN|KEY|SECRET|PASSWORD|^NODE_OPTIONS$|^PYTEST_|^NPM_CONFIG_|^PYTHON", re.IGNORECASE)
 
 
 class UsageError(Exception):
@@ -162,45 +189,58 @@ class Project:
         if ".." in raw.split("/"):
             raise UsageError(f"{raw}: a path may not hold '..'")
         literal = Path(os.path.abspath(cwd / raw))
-        if not literal.exists():
-            raise UsageError(f"{raw}: no such file or folder (or a broken symlink)")
+        if not os.path.lexists(literal):
+            raise UsageError(f"{raw}: no such file or folder")
+        real = Path(os.path.realpath(literal))
+        if real != literal:  # the root and the cwd are real paths: a difference is a symlink on the way
+            raise UsageError(f"{raw}: the path is or goes through a symlink (to {self.rel(real)}): refused")
         lit_rel = os.path.relpath(literal, self.root).replace(os.sep, "/")
         outside = lit_rel == ".." or lit_rel.startswith("../")
         lit_area = None if outside or self.hidden(lit_rel) else self._inside(lit_rel, self.public)
-        real = literal.resolve()
         area = self.public_area(real)
         if lit_area is None or area is None:
             raise UsageError(f"{raw}: not inside a public test area ({', '.join(self.public)}), "
-                             f"or inside / through a hidden-test folder (after following symlinks: {self.rel(real)})")
-        if real.is_file() and not re.search(self.stack["testFile"], real.as_posix()):
-            raise UsageError(f"{raw}: not a test file of the stack profile (stack.testFile {self.stack['testFile']})")
+                             f"or inside / through a hidden-test folder ({self.rel(real)})")
+        if real.is_file():
+            if not self.is_test_file(real):
+                raise UsageError(f"{raw}: not a test file of the stack profile (stack.testFile {self.stack['testFile']})")
+            self.check_links(real)
         return self.pkg_of(area), real
 
+    def is_test_file(self, p: Path) -> bool:
+        return bool(re.search(self.stack["testFile"], p.as_posix()))
+
+    def check_links(self, p: Path) -> None:
+        """A test file with more than one hard link may be a hidden test under a public name: refused (review M3b)."""
+        st = os.lstat(p)
+        if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+            raise UsageError(f"{self.rel(p)} has {st.st_nlink} hard links (it may be a hidden test under a public "
+                             "name): refused")
+
     def walk(self, target: Path) -> list[Path]:
-        """The files under `target` (realpaths, symlinks not followed). A symlink that leads outside the public test
-        areas or into a hidden-test area rejects the run (UsageError)."""
+        """The test files under `target` (a file or a folder; real paths, sorted). Any symlink under it (file or
+        folder, whatever it points to, broken ones too) and any test file with more than one hard link refuses the
+        whole run (UsageError): a runner may follow a link, and its target can change after this check."""
         if target.is_file():
-            return [target]
+            return [target] if self.is_test_file(target) else []
         out: list[Path] = []
         for folder, dirs, files in os.walk(target, followlinks=False):
-            for name in sorted(dirs) + sorted(files):
+            dirs.sort()
+            for name in dirs + sorted(files):
                 p = Path(folder) / name
                 if p.is_symlink():
-                    if not p.exists():
-                        continue  # a broken symlink leads nowhere: no runner follows it
-                    real = p.resolve()
-                    if self.public_area(real) is None:
-                        raise UsageError(f"{self.rel(p.parent.resolve() / name)} is a symlink to {self.rel(real)}, "
-                                         "outside the public test areas or into a hidden-test folder: refused")
-                    if name in files:
-                        out.append(real)
-                elif name in files:
+                    raise UsageError(f"{self.rel(p)} is a symlink (to {os.readlink(p)}): refused, "
+                                     "no symlink is allowed under a folder to run")
+                if name in files and self.is_test_file(p):
+                    self.check_links(p)
                     out.append(p)
-        return out
+        return sorted(out)
 
 
 def runner_env() -> dict:
-    return {k: v for k, v in os.environ.items() if k not in DROPPED_ENV}
+    """Only the variables of ENV_ALLOW, minus ENV_DENY: no NODE_OPTIONS, PYTEST_*, npm_config_*, PYTHON*, no token,
+    key, secret or password (CLAUDE_CODE_OAUTH_TOKEN included), no BASH_ENV / DYLD_* / LD_*."""
+    return {k: v for k, v in os.environ.items() if ENV_ALLOW.match(k) and not ENV_DENY.search(k)}
 
 
 def run(argv: list[str], cwd: Path) -> int:
@@ -262,15 +302,14 @@ def pytest_nodes(text: str, sid: str) -> list[str] | None:
     return ids or None
 
 
-def scenario_args(project: Project, sid: str, files: list[Path], pkg_dir: Path) -> tuple[list[str], list[str]]:
-    """(extra runner arguments, file / node arguments relative to pkg_dir) for the files of scenario `sid`."""
-    rels = [os.path.relpath(f, pkg_dir).replace(os.sep, "/") for f in files]
+def scenario_args(project: Project, sid: str, files: list[Path]) -> tuple[list[str], list[str]]:
+    """(extra runner arguments, file / node arguments: absolute real paths) for the files of scenario `sid`."""
     if project.stack["runner"] == "vitest":
-        return ["-t", f"{sid}(?![0-9])"], rels
+        return ["-t", f"{sid}(?![0-9])"], [str(f) for f in files]
     nodes: list[str] = []
-    for f, rel in zip(files, rels):
+    for f in files:
         found = pytest_nodes(f.read_text(encoding="utf-8", errors="replace"), sid)
-        nodes += [rel] if found is None else [f"{rel}::{n}" for n in found]
+        nodes += [str(f)] if found is None else [f"{f}::{n}" for n in found]
     return [], nodes
 
 
@@ -295,21 +334,23 @@ def cmd_test(project: Project, args: argparse.Namespace) -> int:
     need_app(project)
     if not targets:
         raise Exit(EXIT_NO_TESTS, "no public test folder to run")
-    # every target is walked first: a symlink out of the public areas rejects the run, before any runner starts
-    found = {pkg: [f for t in ts for f in project.walk(t)] for pkg, ts in targets.items()}
-    plan: list[tuple[str, list[str], list[str]]] = []  # (package, extra runner arguments, file arguments)
-    for pkg, ts in targets.items():
-        pkg_dir = (project.root / pkg).resolve()
-        if args.scenario is None:
-            plan.append((pkg, [], [os.path.relpath(t, pkg_dir).replace(os.sep, "/") for t in ts]))
+    # every target is walked first (any symlink or hard-linked test file refuses the run, before any runner starts); the
+    # runner gets the exact test files found, as absolute real paths: never a folder or a substring filter (review L3)
+    found = {pkg: sorted({f for t in ts for f in project.walk(t)}) for pkg, ts in targets.items()}
+    plan: list[tuple[str, list[str], list[str]]] = []  # (package, extra runner arguments, file / node arguments)
+    for pkg, files in found.items():
+        if args.scenario is not None:
+            call = re.compile(project.stack["scenarioTestCall"] + re.escape(args.scenario) + r"(?![0-9])")
+            files = [f for f in files if call.search(f.read_text(encoding="utf-8", errors="replace"))]
+        if not files:
             continue
-        call = re.compile(project.stack["scenarioTestCall"] + re.escape(args.scenario) + r"(?![0-9])")
-        files = sorted({f for f in found[pkg] if re.search(project.stack["testFile"], f.as_posix())
-                        and call.search(f.read_text(encoding="utf-8", errors="replace"))})
-        if files:
-            extra, rels = scenario_args(project, args.scenario, files, pkg_dir)
-            plan.append((pkg, extra, rels))
+        if args.scenario is None:
+            plan.append((pkg, [], [str(f) for f in files]))
+        else:
+            plan.append((pkg, *scenario_args(project, args.scenario, files)))
     if not plan:
+        if args.scenario is None:
+            raise Exit(EXIT_NO_TESTS, "no public test file to run (stack.testFile)")
         raise Exit(EXIT_NO_TESTS, f"no public test of scenario {args.scenario} "
                                   f"(stack.scenarioTestCall followed by {args.scenario})")
     runner = project.stack["runner"]
