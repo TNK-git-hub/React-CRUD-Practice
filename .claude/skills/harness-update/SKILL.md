@@ -50,11 +50,14 @@ name, term, and rule it touched. Then check:
 ## 4. Write the harness log
 
 Write one new file per change in `.claude/context/log/harness/`, named
-`HHMM_YYYYMMDD_<short-name>.md` (HHMM = 24-hour time, YYYYMMDD = date, short-name = a few
-words in kebab-case, e.g. `1430_20261130_add-harness-mod.md`). Never edit an older log.
-Always keep the folder's `.gitkeep`.
+`HHMMPGGMM_YYYYMMDD_<short-name>.md` (HHMM = 24-hour local time; P or M = plus or minus
+GMT; GGMM = the offset from GMT as 4 digits, hours then minutes; YYYYMMDD = date;
+short-name = a few words in kebab-case, e.g. `1430P0700_20261130_add-harness-mod.md` for
+GMT+7, `0915M0500_...` for GMT-5, `1200P0530_...` for GMT+5:30, `0800P0000_...` for GMT+0).
+Take the time and offset from the system clock with `date +"%H%M %z"` (e.g. `1725 +0700`
+→ `1725P0700`). Never edit an older log. Always keep the folder's `.gitkeep`.
 
-Read the template `.claude/template/log/harness/HHMM_YYYYMMDD_short-name.md`. Keep its lines
+Read the template `.claude/template/log/harness/HHMMPGGMM_YYYYMMDD_short-name.md`. Keep its lines
 and their order, replace each hint with the real content, and remove the example comment.
 
 ## 5. Report
