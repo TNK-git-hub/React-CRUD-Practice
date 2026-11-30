@@ -158,8 +158,11 @@ Example: change `001-example`, tasks `T001,T002`. Who: **you** (you type it), **
 | 10 | Claude (you confirm) | the same command without `--dry-run` | `PRIVATE: PASS (...)`, then the last line `RESULT: SUCCESS pr=<url>` |
 | 11 | Claude | `bash k8s/agents/watch-pr.sh <pr-number>` | `CHECKS: PASS` (CI jobs `ci`, `spec-check`, `red-check`) |
 | 12 | you | review + merge the pod's PR | code and tests are on `harness-base` |
-| 13 | you | on `001-example` (with the merged code brought in): `/spec-archive 001-example` | the delta is merged into `specs/capabilities/`, the change moves to `specs/archive/` |
+| 13 | you | `git checkout 001-example && git merge harness-base`, then `/spec-archive 001-example` | the change branch has the merged code and tests; the delta is merged into `specs/capabilities/`, the change moves to `specs/archive/` |
 | 14 | Claude | `python3 .specify/scripts/spec_check.py --stage archive --change 001-example` | exit 0: change archived, every scenario ID has a test |
+
+Steps 12–14 have not run for real yet; to be confirmed on the first real run. Step 14 needs the change's tests on
+`001-example`, which is why step 13 merges `harness-base` in first.
 | 15 | you | PR of `001-example` into `harness-base`, review, merge | next change of the roadmap |
 
 `dispatch.sh` sends the whole local `specs/` (except `archive/`) to the pod, so an uncommitted spec works too and
@@ -182,12 +185,25 @@ The main session follows the skill `bug-fix-flow`; the whole record is `bugs/<YY
 | 3 | Claude → `test-writer` | reproduction test in `<package>/test/public/`, name starting with the scenario ID | `pnpm --filter <package> test -t=<scenario ID>` fails on the bug's assertion |
 | 4 | Claude → `bug-investigator` | read-only investigation | `investigation.md`: evidence, call chain, ranked hypotheses, root cause |
 | 5 | **you, own terminal** | `python3 .specify/scripts/approval.py approve --bug <id> --gate root-cause --summary "<one line>"` | gate recorded; it also locks the reproduction test |
-| 6 | Claude | `python3 .specify/scripts/approval.py verify --bug <id>` → commit `docs: bug record <id>`, then `test: reproduce bug <id>` | exit 0, two commits of their own |
-| 7 | Claude → pod | `bash k8s/agents/dispatch.sh fix-<id> - --title "<title>" --bug <id>` | RED (the reproduction test fails) → GREEN → REVIEW → PR with a `## Bug` section |
+
+No fix before step 5. Then take **one** of the two paths.
+
+**Pod path (main).** Leave the record and the reproduction test uncommitted. The pod commits them itself, and the
+test must not already be on the base branch (`run.sh` fails with "reproduction test already on the base branch").
+
+| # | Who | Command / action | Success looks like |
+| --- | --- | --- | --- |
+| 6 | Claude | `python3 .specify/scripts/approval.py verify --bug <id>` | exit 0 |
+| 7 | Claude → pod | `bash k8s/agents/dispatch.sh fix-<id> - --title "<title>" --bug <id>` | the pod checks the approval again, commits `docs: bug record <id>`, checks that the test fails, commits `test: reproduce bug <id>`, then GREEN → REVIEW → PR with a `## Bug` section |
 | 8 | CI / you | `bash k8s/agents/watch-pr.sh <pr-number>`, review, merge | `CHECKS: PASS` |
 
-Local fallback for step 7: `code-writer` fixes at the source (at most 3 failed attempts, each written to `fix.md`), then
-the three reviewers; `red_check.py` must PASS before the PR. No fix before step 5.
+**Local path (fallback).**
+
+| # | Who | Command / action | Success looks like |
+| --- | --- | --- | --- |
+| 6 | Claude | `python3 .specify/scripts/approval.py verify --bug <id>`, then commit `docs: bug record <id>` (the record only), then `test: reproduce bug <id>` (the test only) | exit 0, two commits of their own |
+| 7 | Claude → `code-writer`, then the three reviewers | one fix at the source, at most 3 failed attempts (each written to `fix.md`) | the reproduction test and the other tests pass |
+| 8 | Claude, then you | `python3 .specify/scripts/red_check.py --base harness-base` before the PR; review, merge | `red_check` PASS, `CHECKS: PASS` |
 
 ## Files the flow produces
 
@@ -311,7 +327,7 @@ as harness files.
 
 | Symptom | What to do |
 | --- | --- |
-| The guard itself is broken (every tool call blocked) | stop, and restore it by hand in your own terminal: `git -C <repo> checkout -- .claude/hooks/guard.mjs` |
+| The guard itself is broken (every tool call blocked) | stop, and restore it by hand in your own terminal. An uncommitted edit: `git -C <repo> checkout -- .claude/hooks/guard.mjs`. A broken version that was committed or pulled: find a good commit with `git -C <repo> log -- .claude/hooks/guard.mjs`, then `git -C <repo> checkout <good-commit> -- .claude/hooks/guard.mjs` |
 | `[guard] …` blocks a call | read the message: it names the allowed form (e.g. `pnpm --filter <pkg> test -t=<ID>`). A block about a harness file, `test/private` or an approval file is the rule working |
 | `approval.py verify` exits 1 | the gate is missing or a file changed since the approval (it prints a diff against `.approved/`): review, then approve again in your own terminal |
 | `approval.py verify` exits 2 | a file or heading the gate hashes is missing, or `approval.json` is broken |
