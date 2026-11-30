@@ -39,9 +39,11 @@ node "$CLAUDE_PROJECT_DIR/.claude/hooks/guard.mjs" || exit 2
 
 ## Test commands and the hidden tests
 
-Agents run tests only through `.specify/scripts/harness_run.py` (root `CLAUDE.md`, "Commands"). The guard checks its
-grammar on the command line; the script checks its arguments again (paths after realpath, no hidden-test folder, no
-symlink out of the public areas) and adds the profile's `excludeHidden` arguments itself.
+Agents run tests only through `python3 -I .specify/scripts/harness_run.py` (root `CLAUDE.md`, "Commands"). The guard
+allows it only as the whole command (at most `2>&1` and one `| tail -n N` / `| head -n N` after it), from the project
+root. The script checks its arguments again (no symlink anywhere on a path or under a folder to run, no hard-linked test
+file, no hidden-test folder), gives the runner the exact test files, adds the profile's `excludeHidden` arguments (pinned
+per runner) and runs it with an allow-listed environment.
 - `ts-pnpm-vitest`: `check`, `ci` and the stop-gate / code-gate hooks run `pnpm test` (`stack.commands.test`, the gate),
   which keeps `test/private` out only through the app's vitest config. `vitest.config.*` is a protected harness file,
   but a new app must set that exclusion (e.g. `test: { exclude: [...configDefaults.exclude, "**/test/private/**"] }`).
@@ -49,6 +51,38 @@ symlink out of the public areas) and adds the profile's `excludeHidden` argument
   `pyproject.toml` and the other config files are harness files in any folder (they change what runs, e.g.
   `addopts = --deselect`).
 - Out of scope: a public test file that imports code from a hidden-test folder.
+
+## What really locks
+
+`guard.mjs` matches command strings and tool paths. It cannot be complete: a shell can build a command the guard never
+sees as such. It is a reminder that stops the usual mistakes, not a lock. The real locks are elsewhere:
+- **TTY approvals**: `approval.py approve` and `private_tests.py stale|quarantine|restore` refuse to run when stdin or
+  stdout is not a terminal; an agent has none.
+- **Hashes checked again**: an approval records the sha256 of its files in `approval.json`; `approval.py verify` and
+  `spec_check.py` (CI job `spec-check`) recompute them, so a spec / plan / bug record changed after the approval fails.
+- **red-check**: CI job `red-check` (`red_check.py`) checks on the git history that the test commit came first and was
+  red at that commit.
+- **run.sh gates** (the pod): RED may change only the public test area and its new tests must fail; GREEN may change only
+  the src area; a checksum of the bug record and the reproduction test fails every gate if an agent changed them.
+- **collect.sh area check** (this machine): before it pushes a pod branch, it checks that the branch changes only
+  `pod.agentAreas` of `.claude/harness.json` as it was at the base commit, so a branch cannot widen its own areas.
+- **Hidden tests never enter the pod**: the hidden-test folders exist only on this machine (gitignored);
+  `dispatch.sh` runs them here, on the PR's branch, and never copies them into the pod.
+
+**In the interactive session, the hidden tests are protected only by the guard.** Nothing above stops a session on this
+machine from reading them; the guard (and the Read deny rules of `settings.json`) only make it hard to do by accident.
+
+Known limits of the guard:
+- The harness self-test exception (`python3 -m unittest discover -s <harness script folder> …`) is checked per
+  segment: `cd /tmp/x && python3 -m unittest discover -s .specify/scripts` runs whatever tests a `.specify/scripts`
+  folder under `/tmp/x` holds. Tightening it closes nothing, because the main session may run any `python3 <script>`.
+- A command inside a quoted string (`bash -c "pytest"`, `sh -c '…'`) or a heredoc body is not recognised as a test
+  runner or a write.
+- A Bash write target given as an unknown `$VAR` is not judged (only `~`, `$HOME` and variables set on the same line,
+  e.g. `T=$(mktemp -d)`, are resolved).
+- On a case-insensitive file system the command is folded to lower case, so `xargs -I {}` and `xargs -i` look the same
+  (both are read as taking a value).
+- The main session may still run any `python3 <script>` or `node <script>`; what that script does is not checked.
 
 ## Editing a hook
 
