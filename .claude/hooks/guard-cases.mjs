@@ -34,6 +34,15 @@ fs.symlinkSync("/nonexistent/nowhere.md", path.join(FAKE, "specs/dangling.md"));
 fs.symlinkSync("../../src", path.join(FAKE, `${PRIV}/escape`)); // dir symlink from private to src
 fs.symlinkSync("/nonexistent/x.test.ts", path.join(FAKE, `${PRIV}/dangle.test.ts`));
 fs.symlinkSync(path.join(FAKE, PRIV), path.join(OUTSIDE, "plink")); // symlink outside the project -> private tests
+// Edit / Write through a symlink is judged on the realpath too (review M3 / H1e)
+fs.mkdirSync(path.join(FAKE, "docs"), { recursive: true });
+fs.symlinkSync("../../src", path.join(FAKE, "backend/test/public/to-src")); // test area -> src
+fs.symlinkSync("../test/private", path.join(FAKE, "backend/src/to-private")); // src -> hidden tests
+fs.symlinkSync("../.claude", path.join(FAKE, "docs/to-claude")); // docs -> harness
+fs.symlinkSync(os.homedir(), path.join(FAKE, "backend/src/to-home")); // src -> the home folder (outside, not a temp dir)
+fs.symlinkSync(OUTSIDE, path.join(FAKE, "backend/src/to-tmp")); // src -> a temp dir (outside)
+fs.symlinkSync("/nonexistent/x.ts", path.join(FAKE, "backend/src/dangle.ts")); // broken symlink
+const HOME = os.homedir();
 // The agent areas come from .claude/harness.json: the fake project gets the repo's own file
 const REAL_CONFIG = fs.readFileSync(path.join(here, "..", "harness.json"), "utf8");
 mk(".claude/harness.json", REAL_CONFIG);
@@ -79,6 +88,23 @@ const BAD_CONFIGS = [
     ["ci-placeholder", ["--exclude", "{dir}"], null, ["pnpm", "{dir}"]],
   ].map(([name, excludeHidden, testTypecheck, ci]) =>
     [`stack-${name}`, withStack((s) => { Object.assign(s.commands, { excludeHidden, testTypecheck, ci }); })]),
+  // L2: excludeHidden is pinned per runner (vitest ["--exclude", "**/{dir}/**"], pytest ["--ignore-glob=*/{dir}/*"])
+  ...[
+    ["vitest-dir-as-file", ["{dir}"]],
+    ["vitest-extra-arg", ["--exclude", "**/{dir}/**", "test/private"]],
+    ["vitest-other-glob", ["--exclude", "{dir}/a/**"]],
+    ["vitest-equals-form", ["--exclude=**/{dir}/**"]],
+    ["vitest-pytest-form", ["--ignore-glob=*/{dir}/*"]],
+  ].map(([name, excludeHidden]) => [`stack-${name}`, withStack((s) => { s.commands.excludeHidden = excludeHidden; })]),
+  ...[
+    ["pytest-dir-as-file", ["{dir}"]],
+    ["pytest-vitest-form", ["--exclude", "**/{dir}/**"]],
+    ["pytest-extra-arg", ["--ignore-glob=*/{dir}/*", "--deselect=x"]],
+  ].map(([name, excludeHidden]) => {
+    const py = JSON.parse(fs.readFileSync(path.join(here, "..", "stacks", "python-pytest.json"), "utf8"));
+    py.commands.excludeHidden = excludeHidden;
+    return [`stack-${name}`, JSON.stringify({ ...REAL, stack: py })];
+  }),
 ];
 const BAD_ROOTS = {};
 for (const [name, body] of BAD_CONFIGS) {
@@ -399,20 +425,26 @@ const cases = [
   ["code-writer", "Write", { file_path: "backend/src/a.ts" }, A, "profile with excludeHidden / testTypecheck / ci: config valid", { root: NEWKEYS_ROOT }],
   // ---- harness_run.py: the one test entry point, every stack (both profiles: the TS project and PY_ROOT) ----
   ...[[FAKE, "ts"], [PY_ROOT, "python"]].flatMap(([root, st]) => {
-    const HR = "python3 .specify/scripts/harness_run.py";
+    const HR = "python3 -I .specify/scripts/harness_run.py";
+    const OLD = "python3 .specify/scripts/harness_run.py"; // without -I (the form before the review): blocked now
     const file = st === "ts" ? "backend/test/public/a.test.ts" : "backend/test/public/abc_003_test.py";
     return [
+      ...[`${OLD} test`, `${OLD} check`, `${OLD} test --pkg backend --scenario ABC-003-S2`, `${OLD} check 2>&1 | tail -40`].map((command) =>
+        ["main", "Bash", { command }, B, `${st}: harness_run without -I: ${command}`]),
+      ["code-reviewer", "Bash", { command: `${HR} check 2>&1 | tail -40` }, B, `${st}: harness_run | tail -40 (only tail -n N)`],
+      ["main", "Bash", { command: `${HR} check | head -n 20` }, A, `${st}: harness_run | head -n 20`],
+      ["main", "Bash", { command: `${HR} check 2>&1` }, A, `${st}: harness_run 2>&1`],
       ["main", "Bash", { command: `${HR} test` }, A, `${st}: main harness_run test`],
       ["test-writer", "Bash", { command: `${HR} test --pkg backend --scenario ABC-003-S2` }, A, `${st}: test-writer harness_run --pkg --scenario`],
       ["test-writer", "Bash", { command: `${HR} test --pkg=backend --scenario=ABC-003-S2 ${file}` }, A, `${st}: test-writer harness_run --pkg= --scenario= <file>`],
       ["main", "Bash", { command: `${HR} test backend/test/public frontend/test/e2e` }, A, `${st}: main harness_run two area folders`],
       ["bug-investigator", "Bash", { command: `${HR} test --scenario ABC-003-S2` }, A, `${st}: bug-investigator harness_run --scenario`],
       ["code-writer", "Bash", { command: `${HR} check` }, A, `${st}: code-writer harness_run check`],
-      ["code-reviewer", "Bash", { command: `${HR} check 2>&1 | tail -40` }, A, `${st}: code-reviewer harness_run check | tail`],
+      ["code-reviewer", "Bash", { command: `${HR} check 2>&1 | tail -n 40` }, A, `${st}: code-reviewer harness_run check | tail -n 40`],
       ["main", "Bash", { command: `${HR} ci` }, A, `${st}: main harness_run ci`],
       ["test-writer", "Bash", { command: `${HR} typecheck-tests --pkg frontend` }, A, `${st}: test-writer harness_run typecheck-tests --pkg`],
       ["code-writer", "Bash", { command: `${HR} typecheck-tests` }, A, `${st}: code-writer harness_run typecheck-tests`],
-      ["main", "Bash", { command: `./${HR.split(" ")[1]} test` }, B, `${st}: harness_run without python3`],
+      ["main", "Bash", { command: "./.specify/scripts/harness_run.py test" }, B, `${st}: harness_run without python3`],
       ["main", "Bash", { command: `python3 -B .specify/scripts/harness_run.py test` }, B, `${st}: python3 -B harness_run`],
       ["main", "Bash", { command: `X=1 ${HR} test` }, B, `${st}: VAR= before harness_run`],
       ["test-writer", "Bash", { command: `${HR} test backend/test/private` }, B, `${st}: harness_run private folder`],
@@ -473,16 +505,21 @@ const cases = [
   // a pnpm segment that names vitest / tsc is a test command first (older rule): blocked, not asked
   ["main", "Bash", { command: "pnpm --filter backend add -D vitest" }, B, "main pnpm add -D vitest (test-command rule first: block)"],
   // ---- config files of the test runners / package managers, any folder: before the test and src areas ----
-  ...["pyproject.toml", "backend/pyproject.toml", "conftest.py", "backend/test/public/conftest.py", "pytest.ini", "setup.cfg", "tox.ini",
+  ...["pyproject.toml", "backend/pyproject.toml", "conftest.py", "pytest.ini", "setup.cfg", "tox.ini",
     "noxfile.py", "uv.lock", "poetry.lock", "Pipfile", "Pipfile.lock", "requirements.txt", "requirements-dev.txt", "backend/requirements.in.txt",
-    "package.json", "backend/test/public/package.json", "backend/test/public/vitest.config.ts"].flatMap((f) => [
+    "package.json",
+    // L1: more config names
+    "vite.config.ts", "frontend/vitest.workspace.ts", "vitest.projects.mjs", "tsconfig.json", "frontend/tsconfig.test.json", ".npmrc",
+    ".yarnrc.yml", ".pnpmfile.cjs", "eslint.config.mjs", "frontend/.eslintrc.json"].flatMap((f) => [
     ["main", "Write", { file_path: f }, Q, `main Write ${f} (config file: ask)`],
     ["code-writer", "Write", { file_path: f }, Q, `code-writer Write ${f} (config file: ask)`],
     ...["test-writer", "code-reviewer", "spec-writer", "planner"].map((who) => [who, "Write", { file_path: f }, B, `${who} Write ${f} (config file)`]),
   ]),
-  ["test-writer", "Write", { file_path: "frontend/test/e2e/conftest.py" }, B, "test-writer Write test/e2e/conftest.py"],
-  ["code-writer", "Edit", { file_path: "backend/src/conftest.py" }, Q, "code-writer Edit src/conftest.py (config file: ask, not the src allow)"],
-  ["code-writer", "Write", { file_path: "frontend/src/package.json" }, Q, "code-writer Write src/package.json (config file: ask)"],
+  // M1: a config file inside a test or src area is blocked for every role (base behaviour: never asked)
+  ...["backend/test/public/conftest.py", "backend/test/public/package.json", "backend/test/public/vitest.config.ts", "frontend/test/e2e/conftest.py",
+    "backend/src/conftest.py", "frontend/src/package.json", "frontend/src/tsconfig.json", "backend/test/public/sub/.npmrc"].flatMap((f) =>
+    ["main", "code-writer", "test-writer", "code-reviewer"].map((who) => [who, "Write", { file_path: f }, B, `M1: ${who} Write ${f} (config file in a test / src area)`])),
+  ["code-writer", "Edit", { file_path: "backend/src/conftest.py" }, B, "M1: code-writer Edit src/conftest.py"],
   ["test-writer", "Write", { file_path: "backend/test/public/conftest_helpers.py" }, A, "test-writer Write conftest_helpers.py (not a config name)"],
   ["test-writer", "Write", { file_path: "backend/test/public/fixtures.py" }, A, "test-writer Write a fixtures module"],
   ["test-writer", "Write", { file_path: "backend/test/public/conftest.py" }, B, "python stack: test-writer Write test/public/conftest.py", { root: PY_ROOT }],
@@ -523,6 +560,117 @@ const cases = [
   [PTW, "Write", { file_path: `${PRIV}/002-x/helper.py` }, B, "python stack: PTW Write a non-test .py file", { root: PY_ROOT }],
   [PTW, "Write", { file_path: `${PRIV}/002-x/conftest.py` }, B, "python stack: PTW Write conftest.py in private", { root: PY_ROOT }],
   [PTW, "Write", { file_path: `${PRIV}/002-x/a.test.ts` }, B, "python stack: PTW Write *.test.ts", { root: PY_ROOT }],
+
+  // ================= review findings (task 5b-2 review) =================
+  // ---- H1a: harness_run.py is allowed only as the WHOLE command (optionally 2>&1 and one | tail -n N / | head -n N) ----
+  ...[
+    "export PATH=/tmp/evil:$PATH; python3 -I .specify/scripts/harness_run.py test",
+    "export PYTHONPATH=/tmp/evil && python3 -I .specify/scripts/harness_run.py test",
+    "PYTHONPATH=/tmp/evil python3 -I .specify/scripts/harness_run.py test",
+    "PATH=/tmp/evil:$PATH python3 -I .specify/scripts/harness_run.py test",
+    "BASH_ENV=/tmp/evil.sh python3 -I .specify/scripts/harness_run.py test",
+    "alias python3=/tmp/evil; python3 -I .specify/scripts/harness_run.py test",
+    "python3() { /tmp/evil \"$@\"; }; python3 -I .specify/scripts/harness_run.py test",
+    "function python3 { /tmp/evil; }; python3 -I .specify/scripts/harness_run.py test",
+    "cd backend && python3 -I .specify/scripts/harness_run.py test",
+    "cd /tmp/x && python3 -I .specify/scripts/harness_run.py test",
+    "true && python3 -I .specify/scripts/harness_run.py test",
+    "true; python3 -I .specify/scripts/harness_run.py test",
+    "python3 -I .specify/scripts/harness_run.py test; rm -rf /tmp/x",
+    "python3 -I .specify/scripts/harness_run.py test && cat /etc/hosts",
+    "python3 -I .specify/scripts/harness_run.py test > /tmp/out.txt",
+    "python3 -I .specify/scripts/harness_run.py test | tee /tmp/out.txt",
+    "python3 -I .specify/scripts/harness_run.py test | tail -n 40 | head -n 5",
+    "python3 -I .specify/scripts/harness_run.py check\npython3 -I .specify/scripts/harness_run.py test",
+    "env python3 -I .specify/scripts/harness_run.py test",
+    "exec python3 -I .specify/scripts/harness_run.py test",
+    "python3 -I -B .specify/scripts/harness_run.py test",
+    "python3 -I \".specify/scripts/harness_run.py\" test",
+    "python3 -I '.specify/scripts/harness_run.py' test",
+    "python -I .specify/scripts/harness_run.py test",
+    "python3 -I tmp/.specify/scripts/harness_run.py test",
+  ].flatMap((command) => ["main", "test-writer"].map((who) => [who, "Bash", { command }, B, `H1a: ${who} ${JSON.stringify(command)}`])),
+  ["main", "Bash", { command: "python3 -I .specify/scripts/harness_run.py test 2>&1 | tail -n 40" }, A, "H1a: harness_run 2>&1 | tail -n 40 (whole command)"],
+  // ---- H1c: only when the hook's cwd (realpath) is the project root ----
+  ["main", "Bash", { command: "python3 -I .specify/scripts/harness_run.py test" }, B, "H1c: harness_run with cwd = backend/", { cwd: path.join(FAKE, "backend") }],
+  ["test-writer", "Bash", { command: "python3 -I .specify/scripts/harness_run.py check" }, B, "H1c: harness_run with cwd = a temp dir", { cwd: OUTSIDE }],
+  ["main", "Bash", { command: "python3 -I .specify/scripts/harness_run.py check" }, A, "H1c: harness_run with cwd = the project root"],
+  // ---- H1d: a .specify path segment anywhere in the project is harness (planted copies), except the root .specify/feature.json ----
+  ...["backend/.specify/scripts/harness_run.py", "docs/.specify/scripts/harness_run.py", "x/.specify/feature.json"].flatMap((f) => [
+    ["main", "Write", { file_path: f }, Q, `H1d: main Write ${f} (ask)`],
+    ...["code-writer", "test-writer", "spec-writer", "code-reviewer"].map((who) => [who, "Write", { file_path: f }, B, `H1d: ${who} Write ${f}`]),
+  ]),
+  ...["backend/test/public/.specify/scripts/harness_run.py", "backend/src/.specify/scripts/harness_run.py"].flatMap((f) =>
+    ["main", "code-writer", "test-writer"].map((who) => [who, "Write", { file_path: f }, B, `H1d: ${who} Write ${f} (in a test / src area)`])),
+  ["spec-writer", "Write", { file_path: "specs/changes/002-x/.specify/feature.json" }, B, "H1d: spec-writer Write specs/changes/…/.specify/feature.json"],
+  ["main", "Bash", { command: "mkdir -p work/.specify/scripts" }, Q, "H1d: main Bash mkdir work/.specify/scripts (ask)"],
+  ["main", "Bash", { command: "cp /tmp/evil.py work/.specify/scripts/harness_run.py" }, Q, "H1d: main Bash cp into work/.specify/ (ask)"],
+  // ---- H1e / M3: Edit / Write judged on the literal path AND the realpath ----
+  ["test-writer", "Write", { file_path: "backend/test/public/to-src/x.ts" }, B, "M3: test-writer Write through test/public -> src symlink"],
+  ["code-writer", "Write", { file_path: "backend/src/to-private/x.test.ts" }, B, "M3: code-writer Write through src -> test/private symlink"],
+  ["main", "Write", { file_path: "docs/to-claude/settings.json" }, Q, "M3: main Write through docs -> .claude symlink (ask, not allow)"],
+  ["code-writer", "Write", { file_path: "docs/to-claude/settings.json" }, B, "M3: code-writer Write through docs -> .claude symlink"],
+  ["code-writer", "Write", { file_path: "backend/src/to-home/.zshrc" }, B, "M3: code-writer Write through src -> home symlink"],
+  ["main", "Write", { file_path: "backend/src/to-home/.zshrc" }, B, "M3: main Write through src -> home symlink (src rule on the literal path)"],
+  ["code-writer", "Write", { file_path: "backend/src/to-tmp/x.ts" }, A, "M3: code-writer Write through src -> temp dir symlink (temp is allowed)"],
+  ["code-writer", "Write", { file_path: "backend/src/dangle.ts" }, B, "M3: code-writer Write through a broken symlink"],
+  ["code-writer", "Write", { file_path: "backend/src/ok.ts" }, A, "M3: code-writer Write a plain src file (unchanged)"],
+  ["test-writer", "Write", { file_path: "backend/test/public/b.test.ts" }, A, "M3: test-writer Write a plain public test (unchanged)"],
+  // ln is a write for every role
+  ["main", "Bash", { command: "ln -s ../private backend/test/public/priv" }, B, "M3a: main ln -s into test/public"],
+  ["main", "Bash", { command: "ln backend/src/app.ts docs/app.ts" }, B, "M3a: main ln (hard link) of a src file"],
+  ["main", "Bash", { command: "ln -s ../../test/private backend/src/x" }, B, "M3a: main ln -s into src"],
+  ["main", "Bash", { command: "ln -s ../.claude docs/c" }, A, "M3a: main ln -s docs/c -> .claude (the link lands in docs/; a write through it is judged below)"],
+  ["main", "Bash", { command: "echo x > docs/to-claude/settings.json" }, Q, "M3: main Bash write through docs -> .claude symlink (ask)"],
+  ["main", "Bash", { command: "echo x > backend/src/to-private/x.test.ts" }, B, "M3: main Bash write through src -> test/private symlink"],
+  ["main", "Bash", { command: "cp /tmp/a docs/to-claude/hooks/guard.mjs" }, Q, "M3: main Bash cp through docs -> .claude symlink (ask)"],
+  ["main", "Bash", { command: "link backend/src/app.ts docs/app.ts" }, B, "M3a: main link (hard link) of a src file"],
+  ...["code-writer", "test-writer", "code-reviewer"].map((who) => [who, "Bash", { command: "ln -s a b" }, B, `M3a: ${who} ln -s`]),
+  // ---- H1f: writes outside the project: subagents only in the temp dirs; the main session is asked elsewhere ----
+  ...[".zshenv", ".zshrc", ".bashrc", ".profile", ".claude/settings.json", ".claude/agents/x.md", ".claude/projects/p/memory/a.md"].flatMap((f) => [
+    ["main", "Write", { file_path: path.join(HOME, f) }, Q, `H1f: main Write ~/${f} (ask)`],
+    ...["code-writer", "test-writer", "code-reviewer"].map((who) => [who, "Write", { file_path: path.join(HOME, f) }, B, `H1f: ${who} Write ~/${f}`]),
+  ]),
+  ...["/usr/local/lib/python3.12/site-packages/evil.py", "/tmp/v/lib/python3.12/site-packages/evil.pth", "/tmp/x/a.pth",
+    path.join(OUTSIDE, "venv/lib/python3.12/site-packages/sitecustomize.py"), ".venv/lib/python3.12/site-packages/evil.pth", "docs/a.pth"].flatMap((f) => [
+    ["main", "Write", { file_path: f }, Q, `H1f: main Write ${f} (site-packages / .pth: ask)`],
+    ...["code-writer", "test-writer"].map((who) => [who, "Write", { file_path: f }, B, `H1f: ${who} Write ${f} (site-packages / .pth)`]),
+  ]),
+  ...[path.join(os.tmpdir(), "notes.md"), path.join(OUTSIDE, "notes.md"), "/tmp/notes.md"].flatMap((f) =>
+    ["main", "code-writer", "test-writer", "code-reviewer"].map((who) => [who, "Write", { file_path: f }, A, `H1f: ${who} Write ${f} (temp dir)`])),
+  ...["code-writer", "test-writer"].map((who) => [who, "Write", { file_path: "/etc/evil.conf" }, B, `H1f: ${who} Write /etc/evil.conf`]),
+  ["main", "Write", { file_path: "/etc/evil.conf" }, Q, "H1f: main Write /etc/evil.conf (ask)"],
+  ...["echo x >> ~/.zshrc", "echo x > $HOME/.bashrc", "echo x > ${HOME}/.zshenv", "cp /tmp/a ~/.profile", "tee -a ~/.zshenv < /tmp/a",
+    "mkdir -p ~/.claude/agents", "ln -s /tmp/evil ~/.zshrc", "echo x > /tmp/v/lib/python3.12/site-packages/evil.pth",
+    `echo x > ${path.join(HOME, ".claude/settings.json")}`, "echo x > ~/outside-the-project.txt"].flatMap((command) => [
+    ["main", "Bash", { command }, Q, `H1f: main ${command} (ask)`],
+    ["code-writer", "Bash", { command }, B, `H1f: code-writer ${command}`],
+  ]),
+  ...["echo x > /tmp/notes.md", `echo x > ${path.join(OUTSIDE, "n.md")}`, "cat ~/.zshrc", "ls ~/.claude"].map((command) =>
+    ["main", "Bash", { command }, A, `H1f: main ${command} (temp dir or no write)`]),
+  // ---- H2: test runners in quotes or behind wrappers ----
+  ...[
+    "\"pytest\"", "'pytest' -q", "python3 -m \"pytest\"", "\"python3\" -m pytest", "python3 -m 'unittest' discover",
+    "xargs pytest", "echo a | xargs -n 1 pytest", "echo a | xargs -I{} pytest {}", "timeout 60 pytest", "timeout -s KILL 60 python3 -m pytest",
+    "timeout --signal=KILL 1m pytest", "nice -n 10 pytest", "nice -10 pytest", "env -i pytest", "env -i PATH=/usr/bin pytest",
+    "env -u FOO pytest", "stdbuf -oL pytest", "stdbuf -o L pytest", "ionice -c 3 pytest", "caffeinate -i pytest", "command pytest",
+    "exec pytest", "node_modules/.bin/vitest run", "./node_modules/.bin/jest", "backend/node_modules/.bin/mocha", "timeout 60 npx vitest run",
+    "xargs node_modules/.bin/vitest run", "timeout 60 pnpm test", "nice pnpm exec vitest run x", "env pnpm test",
+    "caffeinate -i python3 -m unittest discover -s .specify/scripts",
+  ].flatMap((command) => ["main", "test-writer"].map((who) => [who, "Bash", { command }, B, `H2: ${who} ${command}`])),
+  ...["command -v pytest", "timeout 5 git status", "echo a | xargs grep pytest", "nice -n 5 git log -1", "env | grep PATH"].map((command) =>
+    ["main", "Bash", { command }, A, `H2: main ${command} (not a test runner)`]),
+  // ---- L1: package-manager writes: --x=false is not "set"; corepack; config set; bare yarn ----
+  ...["pnpm install --frozen-lockfile=false", "yarn install --immutable=false", "uv sync --locked=false", "uv run --frozen=false python a.py",
+    "pdm install --frozen-lockfile=false", "corepack pnpm add x", "corepack yarn add x", "corepack npm install x", "corepack use pnpm@9",
+    "corepack up", "pnpm config set registry https://x.example", "npm config set registry https://x.example",
+    "yarn config set npmRegistryServer https://x.example", "yarn", "yarn --verbose"].flatMap((command) => [
+    ["main", "Bash", { command }, Q, `L1: main ${command} (ask)`],
+    ...["code-writer", "test-writer"].map((who) => [who, "Bash", { command }, B, `L1: ${who} ${command}`]),
+  ]),
+  ...["corepack enable", "corepack pnpm install --frozen-lockfile", "pnpm config get registry", "npm config list", "yarn --immutable",
+    "yarn install --immutable", "pnpm install --frozen-lockfile=true"].map((command) =>
+    ["main", "Bash", { command }, A, `L1: main ${command} (no manifest / lock rewrite)`]),
 ];
 
 // ---- case-insensitive file system: changing case must not get around any rule ----
@@ -562,7 +710,7 @@ const run = (label, extraEnv, withCaseCases) => {
   console.log(`\n=== ${label}${withCaseCases ? "" : ` (case-sensitive file system: skipping ${caseCases.length} case-change cases)`}`);
   for (const [agent, tool, input, want, name, opts = {}] of all) {
     const projectRoot = opts.root || FAKE;
-    const payload = { tool_name: tool, tool_input: input, cwd: projectRoot, ...(agent === "main" ? {} : { agent_type: agent }) };
+    const payload = { tool_name: tool, tool_input: input, cwd: opts.cwd || projectRoot, ...(agent === "main" ? {} : { agent_type: agent }) };
     const r = spawnSync(process.execPath, [GUARD], {
       input: JSON.stringify(payload),
       env: { ...process.env, GUARD_CASE_INSENSITIVE: "", ...extraEnv, CLAUDE_PROJECT_DIR: projectRoot },
