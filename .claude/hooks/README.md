@@ -2,7 +2,7 @@
 
 | File | Hook | What it does |
 | --- | --- | --- |
-| `guard.mjs` | PreToolUse (every session and agent) | write areas per agent, harness files, `test/private`, test commands; fail-closed on a missing or invalid `.claude/harness.json` |
+| `guard.mjs` | PreToolUse (every session and agent) | write areas per agent, harness files (`.claude/`, `.specify/` except `feature.json`, test-runner / package-manager config in any folder, commands that rewrite a manifest or a lock), `test/private`, test commands (only `harness_run.py`, the harness self-tests and until 5b-4 the pnpm form; a fixed list of other runners is blocked); fail-closed on a missing or invalid `.claude/harness.json` |
 | `stop-gate.sh` | Stop | runs `stack.commands.test` when files changed (skipped while a bug waits for the root-cause approval) |
 | `code-gate.sh` | SubagentStop of `code-writer` | runs the steps of `stack.commands.gate` in order |
 | `lint-changed.mjs` | PostToolUse | lints the edited file with `stack.commands.lintFile` |
@@ -21,8 +21,11 @@ therefore let every call through. That is why the guard command in `.claude/sett
 node "$CLAUDE_PROJECT_DIR/.claude/hooks/guard.mjs" || exit 2
 ```
 
-- The `|| exit 2` must stay. Any generator of `settings.json` (the planned one of task 5b-2 included) must write it
-  too: `test_guard_command.py` reads the command from `settings.json` and fails without it.
+- The `|| exit 2` must stay. `settings.json` is generated (`.specify/scripts/settings_gen.py`) from
+  `.claude/settings.template.json`, which holds the hooks, plus a fragment of the active stack profile
+  (`.claude/stacks/settings/<profile>.json`: plugins and allow entries only, no hooks). The generator refuses a template
+  whose guard command lacks `|| exit 2`; `test_guard_command.py` reads the command from `settings.json` and fails
+  without it; CI checks that `settings.json` is the render of the active profile (`settings_gen.py check`).
 - The pod (`k8s/agents/run.sh`) runs `claude -p --agent <role>` in its clone of the base branch, with this same
   `settings.json`: it wires no hooks of its own.
 - The PreToolUse hooks of `spec-writer` / `planner` (`allow_paths.py`, in their agent files) end in `|| exit 2` for
@@ -33,6 +36,19 @@ node "$CLAUDE_PROJECT_DIR/.claude/hooks/guard.mjs" || exit 2
   `stop_hook_active` check.
 - Claude Code reads the `hooks` section of `settings.json` when a session starts: a change to it takes effect in the
   next session. A change to a hook's file is live at once (next section).
+
+## Test commands and the hidden tests
+
+Agents run tests only through `.specify/scripts/harness_run.py` (root `CLAUDE.md`, "Commands"). The guard checks its
+grammar on the command line; the script checks its arguments again (paths after realpath, no hidden-test folder, no
+symlink out of the public areas) and adds the profile's `excludeHidden` arguments itself.
+- `ts-pnpm-vitest`: `check`, `ci` and the stop-gate / code-gate hooks run `pnpm test` (`stack.commands.test`, the gate),
+  which keeps `test/private` out only through the app's vitest config. `vitest.config.*` is a protected harness file,
+  but a new app must set that exclusion (e.g. `test: { exclude: [...configDefaults.exclude, "**/test/private/**"] }`).
+- `python-pytest`: its `test` and gate commands carry `--ignore-glob=*/test/private/*`; `conftest.py`, `pytest.ini`,
+  `pyproject.toml` and the other config files are harness files in any folder (they change what runs, e.g.
+  `addopts = --deselect`).
+- Out of scope: a public test file that imports code from a hidden-test folder.
 
 ## Editing a hook
 

@@ -230,12 +230,14 @@ Steps 5–6 can run in a pod instead: `bash k8s/agents/dispatch.sh <job-id> - --
 
 | Task | Command |
 | --- | --- |
-| Run the public tests | `pnpm test` |
-| Test one package | `pnpm --filter backend test`, `pnpm --filter frontend test` |
-| Filter by scenario | `pnpm --filter backend test -t=ABC-003-S2` |
-| Lint / typecheck | `pnpm lint`, `pnpm --filter frontend typecheck` |
-| The whole CI locally | `pnpm ci:local` (must print `CI PASSED`) |
-| Start the DB for UI tests | `pnpm db:up` |
+| Run the public tests | `python3 .specify/scripts/harness_run.py test` |
+| Test one package | `python3 .specify/scripts/harness_run.py test --pkg backend` |
+| Filter by scenario | `python3 .specify/scripts/harness_run.py test --pkg backend --scenario ABC-003-S2` |
+| Gate (lint / typecheck / tests) | `python3 .specify/scripts/harness_run.py check` |
+| Typecheck the test files | `python3 .specify/scripts/harness_run.py typecheck-tests` |
+| The whole CI locally | `python3 .specify/scripts/harness_run.py ci` (`ts-pnpm-vitest`: `pnpm ci:local`, must print `CI PASSED`) |
+| Start the DB for UI tests (`ts-pnpm-vitest`) | `pnpm db:up` |
+| Regenerate `.claude/settings.json` | `python3 .specify/scripts/settings_gen.py render > .claude/settings.json` |
 | Check RED before GREEN on the branch | `python3 .specify/scripts/red_check.py --base harness-base` |
 | Check an approval | `python3 .specify/scripts/approval.py verify --change NNN-<name>` (or `--bug <id>`) |
 
@@ -251,33 +253,55 @@ verbatim copy of a profile of `.claude/stacks/`:
 
 A profile holds the app marker (`package.json` / `pyproject.toml`), the test-file pattern, the scenario test call, the
 file-name → requirement rule and the commands (argv arrays, never shell strings): install, test, the code-writer gate
-steps, the lint of one file, the run of given test files and of the hidden tests. The stop-gate and code-gate hooks,
-`lint-changed.mjs`, `red_check.py`, `dispatch.sh` (hidden tests) and `private_tests.py` read it; `stack_adapter.py`
-turns each runner's report into one shape. RED is a failing test; a test that imports what does not exist yet
-counts too (vitest: a file that fails to load; pytest: a collection error of `ModuleNotFoundError` / `ImportError`),
-any other load error (pytest: `SyntaxError`, `NameError`, a fixture error) does not.
+steps, the lint of one file, the run of given test files and of the hidden tests, the arguments that keep the hidden
+tests out of a run (`excludeHidden`), the test type check (`testTypecheck`) and the full local CI (`ci`). The stop-gate
+and code-gate hooks, `lint-changed.mjs`, `red_check.py`, `dispatch.sh` (hidden tests), `private_tests.py` and
+`harness_run.py` read it; `stack_adapter.py` turns each runner's report into one shape. RED is a failing test; a test
+that imports what does not exist yet counts too (vitest: a file that fails to load; pytest: a collection error of
+`ModuleNotFoundError` / `ImportError`), any other load error (pytest: `SyntaxError`, `NameError`, a fixture error) does not.
+
+Agents run every check through one entry point, the same for every profile: `python3 .specify/scripts/harness_run.py
+test [--pkg P] [--scenario ID] [PATH...] | check | ci | typecheck-tests [--pkg P]` (its docstring has the argument
+rules). `guard.mjs` allows that command with a strict grammar and blocks every other test runner (a fixed list: vitest,
+jest, mocha, tsc, pytest, tox, nox, `python -m pytest|unittest`, `uv|poetry|pipenv|pdm|hatch run …`), except the
+harness self-tests (`python3 -m unittest discover -s <harness script folder>`) and, until task 5b-4, the pnpm form the pod
+uses. The guard trusts `harness_run.py` by name, so `.specify/` is a harness folder (ask / block). The config files of
+the test runners and package managers (`package.json`, `vitest.config.*`, `pyproject.toml`, `conftest.py`,
+`pytest.ini`, `setup.cfg`, `tox.ini`, `noxfile.py`, lock files, `Pipfile`, `requirements*.txt`) are harness files in any
+folder, and so is a package-manager command that rewrites a manifest or a lock (`pnpm add`, `uv sync`, `poetry lock`, …).
+`.claude/settings.json` is generated from `.claude/settings.template.json` + `.claude/stacks/settings/<profile>.json`
+(`python3 .specify/scripts/settings_gen.py render > .claude/settings.json`; CI runs `settings_gen.py check`).
 
 Known limits:
 - Profiles assume this package layout: the TS profile names the `frontend` package (`--filter frontend typecheck`, the
   lint scope), the pytest profile ignores `*/test/private/*` in its `test` command. A layout with other package names
   needs its own profile.
-- Only the host-side checks read the profile so far: the pod pipeline (`k8s/agents/run.sh`), the command allow-list of
-  `guard.mjs`, `settings.json` and `ci/local-ci.sh` are still pnpm / vitest only.
-- Before a Python app is used, `guard.mjs` must also protect `pyproject.toml`, `conftest.py`, `pytest.ini`, `setup.cfg`
-  and `tox.ini` as harness files (they change how tests run, e.g. `addopts = --deselect`).
+- `ts-pnpm-vitest`: `harness_run.py test` adds `--exclude **/test/private/**` itself, but `check`, `ci` and the
+  stop-gate run `pnpm test` (`stack.commands.test` / the gate), which keeps the hidden tests out only through the app's
+  own vitest config. `vitest.config.*` is a protected harness file, but a new app must set that exclusion (e.g.
+  `test: { exclude: [...configDefaults.exclude, "**/test/private/**"] }`). The pytest profile carries
+  `--ignore-glob=*/test/private/*` in its `test` and gate commands.
+- Out of scope: a public test file that imports code from a hidden-test folder (no runner checks imports;
+  `harness_run.py` only checks the paths it runs and refuses a symlink out of the public areas).
+- The guard reads only the command string: a test runner inside a quoted string (`bash -c "pytest"`), code in a
+  heredoc, or a tool run through npx that rewrites a manifest (`npx npm-check-updates -u`) is not recognised.
+- The pod pipeline (`k8s/agents/run.sh`), `ci/local-ci.sh` and the CI jobs `ci` / `red-check` (they look for
+  `package.json`) are still pnpm / vitest only (tasks 5b-3, 5b-4).
 
 ## Rules to remember
 
 - **Two mandatory stops** to wait for a person's approval: after the spec, and after plan + tasks (in the bug flow: the root-cause approval).
 - Approvals are the user's: only `approval.py approve`, run in your own terminal, writes them (locked by hash); agents only run `approval.py verify`.
-- The spec is the source of truth: every test starts with a scenario ID (`it('ABC-003-S2 ...')`). No agent edits `specs/`.
+- The spec is the source of truth: every test carries a scenario ID (`ts-pnpm-vitest`: `it('ABC-003-S2 ...')`;
+  `python-pytest`: `@pytest.mark.scenario("ABC-003-S2")`). No agent edits `specs/`.
 - Each role can write only its own area, defined once in `.claude/harness.json` (enforced by the hook `.claude/hooks/guard.mjs`
   + the gates in `k8s/agents/run.sh`): `test-writer` → `test/public` (and `frontend/test/e2e` in a local session),
   `code-writer` → `src` (and `frontend/public`). Nobody reads / edits `test/private`.
 - A red test means fix the code; never change the test to make it green.
-- Editing harness files (`.claude/`, `CLAUDE.md`, `package.json`, `.github/`, `ci/`, `k8s/`) needs asking the user.
+- Editing harness files (`.claude/`, `.specify/` except `feature.json`, `CLAUDE.md`, package manifests, lock files and
+  test-runner config, `.github/`, `ci/`, `k8s/`) needs asking the user.
   Hooks (`.claude/hooks/`) are live the moment they are saved: build and test a new version outside the repo, then
   replace the file in one step ([.claude/hooks/README.md](.claude/hooks/README.md), "Editing a hook").
-- Report "done" only when `pnpm lint`, `pnpm --filter frontend typecheck`, `pnpm test` have just run and passed, with their output as evidence.
+- Report "done" only when `python3 .specify/scripts/harness_run.py check` (the profile's gate) has just run and passed, with its output as evidence.
 - Every file in the repo is written in English (CI job `spec-check` runs `test_language.py` on the harness files); text shown to
   end users stays in the product's language.
