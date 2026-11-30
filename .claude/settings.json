@@ -5,17 +5,10 @@
   },
   "permissions": {
     "allow": [
-      "Bash(pnpm test:*)",
-      "Bash(pnpm --filter backend test:*)",
-      "Bash(pnpm --filter frontend test:*)",
-      "Bash(pnpm lint:*)",
-      "Bash(pnpm exec stryker:*)",
-      "Bash(pnpm --filter backend exec stryker:*)",
-      "Bash(pnpm --filter frontend exec stryker:*)",
+      "Bash(python3 .specify/scripts/harness_run.py:*)",
       "Bash(.venv/bin/python:*)",
       "Bash(git status:*)",
       "Bash(git diff:*)",
-      "Bash(pnpm ci:local)",
       "Bash(bash k8s/agents/watch-pr.sh:*)",
       "Bash(gh pr checks:*)",
       "Bash(gh pr view:*)",
@@ -35,7 +28,15 @@
       "Bash(.specify/scripts/bash/check-prerequisites.sh:*)",
       "Bash(.specify/scripts/bash/resolve-template.sh:*)",
       "Bash(.specify/scripts/bash/setup-plan.sh:*)",
-      "Bash(.specify/scripts/bash/setup-tasks.sh:*)"
+      "Bash(.specify/scripts/bash/setup-tasks.sh:*)",
+      "Bash(pnpm test:*)",
+      "Bash(pnpm --filter backend test:*)",
+      "Bash(pnpm --filter frontend test:*)",
+      "Bash(pnpm lint:*)",
+      "Bash(pnpm exec stryker:*)",
+      "Bash(pnpm --filter backend exec stryker:*)",
+      "Bash(pnpm --filter frontend exec stryker:*)",
+      "Bash(pnpm ci:local)"
     ],
     "deny": [
       "Read(./.env)",

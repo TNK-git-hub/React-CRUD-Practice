@@ -91,6 +91,10 @@ jobs:
           python -m unittest discover -s .claude/hooks -v
           python -m unittest discover -s .claude/skills/spec-archive/scripts -v
 
+      # .claude/settings.json is generated: the template + the fragment of the active stack profile (settings_gen.py)
+      - name: settings.json is the render of the active profile
+        run: python .specify/scripts/settings_gen.py check
+
       # guard.mjs (PreToolUse hook): fake hook inputs against the real hook, no dependencies (node stdlib only)
       - name: Set up Node 22
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

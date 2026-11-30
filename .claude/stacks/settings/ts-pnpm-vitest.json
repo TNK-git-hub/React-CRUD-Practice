@@ -1,0 +1,17 @@
+{
+  "enabledPlugins": {
+    "typescript-lsp@claude-plugins-official": true
+  },
+  "permissions": {
+    "allow": [
+      "Bash(pnpm test:*)",
+      "Bash(pnpm --filter backend test:*)",
+      "Bash(pnpm --filter frontend test:*)",
+      "Bash(pnpm lint:*)",
+      "Bash(pnpm exec stryker:*)",
+      "Bash(pnpm --filter backend exec stryker:*)",
+      "Bash(pnpm --filter frontend exec stryker:*)",
+      "Bash(pnpm ci:local)"
+    ]
+  }
+}
