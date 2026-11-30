@@ -25,7 +25,7 @@ the user with AskUserQuestion before going on.
 
 ## 2. Search for spots that were missed
 
-The harness files are `.claude/`, `docs/`, `README.md`, and `.gitignore`. Search all of
+The harness files are `.claude/`, `docs/`, and `README.md`. Search all of
 them, not only the files that changed:
 
 1. **Old references.** Search for every old form from step 1 (paths, names, terms, also

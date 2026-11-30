@@ -17,6 +17,9 @@ The folder layout follows `docs/BaseHarness.drawio` (the source of truth for str
 ```
 .claude/
   CLAUDE.md
+  settings.json          # project permissions: denies reading .env files (common names, any folder); runs hooks/protect-env.sh
+  hooks/
+    protect-env.sh       # PreToolUse hook on Read: blocks .env and every .env.* except .env.example (needs jq)
   context/
     constitution/        # generated: mission.md, techstack.md, roadmap.md (.gitkeep for now)
     log/

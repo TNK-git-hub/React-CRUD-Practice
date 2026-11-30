@@ -1,12 +1,12 @@
 ---
 name: harness-update
-description: Use whenever the user asks to add, change, move, rename, or remove anything in the harness (files under .claude/, docs/, README.md, .gitignore). After making the change, check the whole harness once and update every spot that must stay in sync, such as the structure in .claude/CLAUDE.md.
+description: Use whenever the user asks to add, change, move, rename, or remove anything in the harness (files under .claude/, docs/, README.md). After making the change, check the whole harness once and update every spot that must stay in sync, such as the structure in .claude/CLAUDE.md.
 ---
 
 Every change to the harness must leave it consistent. After the change the user asked for,
 check the harness once and bring every related spot up to date in the same turn.
 
-The harness files are `.claude/`, `docs/`, `README.md`, and `.gitignore`. Skip files in
+The harness files are `.claude/`, `docs/`, and `README.md`. Skip files in
 `docs/requirements/` other than `README.md`, and the generated constitution files in
 `.claude/context/constitution/`: they are project content, not harness.
 

@@ -14,7 +14,7 @@ or stop. Do not overwrite without an answer.
 
 ## 2. Decide the project type
 
-The harness files are `.claude/`, `docs/`, `README.md`, and `.gitignore`. Any other
+The harness files are `.claude/`, `docs/`, and `README.md`. Any other
 tracked or untracked file is project code.
 
 - **Brownfield** (an existing customer repository): there is project code.
