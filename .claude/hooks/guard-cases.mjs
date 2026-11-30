@@ -67,6 +67,17 @@ const BAD_CONFIGS = [
   ["stack-missing-placeholder", withStack((s) => { s.commands.runFiles = s.commands.runFiles.filter((a) => a !== "{files}"); })],
   ["stack-lint-unknown-package", withStack((s) => { s.commands.lintFile.package = "docs"; })],
   ["stack-empty-gate", withStack((s) => { s.commands.gate = []; })],
+  // the commands added by task 5b-2 (excludeHidden, testTypecheck, ci)
+  ...[
+    ["exclude-no-dir", ["--exclude", "x"], null, null],
+    ["exclude-files", ["--exclude", "{dir}", "{files}"], null, null],
+    ["exclude-empty", [], null, null],
+    ["exclude-string", "--exclude {dir}", null, null],
+    ["typecheck-shell", ["--exclude", "{dir}"], ["sh", "-c", "pnpm typecheck:test"], null],
+    ["ci-string", ["--exclude", "{dir}"], null, "pnpm ci:local"],
+    ["ci-placeholder", ["--exclude", "{dir}"], null, ["pnpm", "{dir}"]],
+  ].map(([name, excludeHidden, testTypecheck, ci]) =>
+    [`stack-${name}`, withStack((s) => { Object.assign(s.commands, { excludeHidden, testTypecheck, ci }); })]),
 ];
 const BAD_ROOTS = {};
 for (const [name, body] of BAD_CONFIGS) {
@@ -99,6 +110,13 @@ for (const [r, testFile] of [[ALT_ROOT, String.raw`\.test\.ts$|\.spec\.ts$`], [G
   fs.mkdirSync(path.join(r, "backend/test/public"), { recursive: true });
   fs.writeFileSync(path.join(r, ".claude/harness.json"), withStack((s) => { s.testFile = testFile; }));
 }
+// NEWKEYS_ROOT: a valid profile with the commands of task 5b-2 set (excludeHidden, testTypecheck, ci)
+const NEWKEYS_ROOT = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "guard-cfg-newkeys-")));
+fs.mkdirSync(path.join(NEWKEYS_ROOT, ".claude"), { recursive: true });
+fs.mkdirSync(path.join(NEWKEYS_ROOT, "backend/src"), { recursive: true });
+fs.writeFileSync(path.join(NEWKEYS_ROOT, ".claude/harness.json"), withStack((s) => {
+  Object.assign(s.commands, { excludeHidden: ["--exclude", "**/{dir}/**"], testTypecheck: ["pnpm", "typecheck:test"], ci: ["pnpm", "ci:local"] });
+}));
 // File system of the temp dir ignores case (default on macOS, Windows)?
 const CASE_INSENSITIVE_FS = fs.existsSync(path.join(FAKE, "SPECS"));
 
@@ -377,6 +395,7 @@ const cases = [
   ["test-writer", "Bash", { command: "rm backend/src/a.spec.ts" }, B, "testFile (a|b)$: test-writer rm a src file", { root: GROUP_ROOT }],
   ["test-writer", "Bash", { command: "rm backend/test/public/a.spec.ts" }, A, "testFile (a|b)$: test-writer rm one test file", { root: GROUP_ROOT }],
   ["test-writer", "Bash", { command: "rm backend/test/public/a.test.ts" }, B, "testFile ending in \\$: no crash, a file without the literal $ is not a test file", { root: ESC_ROOT }],
+  ["code-writer", "Write", { file_path: "backend/src/a.ts" }, A, "profile with excludeHidden / testTypecheck / ci: config valid", { root: NEWKEYS_ROOT }],
 ];
 
 // ---- case-insensitive file system: changing case must not get around any rule ----
@@ -439,7 +458,7 @@ try {
 } finally {
   fs.rmSync(FAKE, { recursive: true, force: true });
   fs.rmSync(OUTSIDE, { recursive: true, force: true });
-  for (const r of [...Object.values(BAD_ROOTS), PY_ROOT, ALT_ROOT, GROUP_ROOT, ESC_ROOT]) fs.rmSync(r, { recursive: true, force: true });
+  for (const r of [...Object.values(BAD_ROOTS), PY_ROOT, ALT_ROOT, GROUP_ROOT, ESC_ROOT, NEWKEYS_ROOT]) fs.rmSync(r, { recursive: true, force: true });
 }
 console.log(`\n${failures ? `FAILED: ${failures} case(s)` : "ALL PASSED"}`);
 process.exit(failures ? 1 : 0);
