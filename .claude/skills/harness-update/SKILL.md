@@ -8,7 +8,9 @@ check the harness once and bring every related spot up to date in the same turn.
 
 The harness files are `.claude/`, `docs/`, and `README.md`. Skip files in
 `docs/requirements/` other than `README.md`, and the generated constitution files in
-`.claude/context/constitution/`: they are project content, not harness.
+`.claude/context/constitution/`: they are project content, not harness. Also skip the
+logs in `.claude/context/log/` when looking for old forms: a log records the harness as
+it was, so it is never updated to the new form.
 
 ## 1. Make the requested change
 
@@ -44,5 +46,18 @@ name, term, and rule it touched. Then check:
 2. If a generated constitution file is affected, report it, but only change it if the
    user explicitly asks.
 3. Do not commit.
-4. Tell the user: the change they asked for, every other file you updated to keep it in
-   sync (with a short reason), and anything you left for them to decide.
+
+## 4. Write the harness log
+
+Write one new file per change in `.claude/context/log/harness/`, named
+`HHMM_YYYYMMDD_<short-name>.md` (HHMM = 24-hour time, YYYYMMDD = date, short-name = a few
+words in kebab-case, e.g. `1430_20261130_add-harness-mod.md`). Never edit an older log.
+Always keep the folder's `.gitkeep`.
+
+Read the template `.claude/template/log/harness/HHMM_YYYYMMDD_short-name.md`. Keep its lines
+and their order, replace each hint with the real content, and remove the example comment.
+
+## 5. Report
+
+Tell the user: the change they asked for, every other file you updated to keep it in sync
+(with a short reason), the log file you wrote, and anything you left for them to decide.

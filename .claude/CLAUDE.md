@@ -23,15 +23,19 @@ The folder layout follows `docs/BaseHarness.drawio` (the source of truth for str
   context/
     constitution/        # generated: mission.md, techstack.md, roadmap.md (.gitkeep for now)
     log/
-      harness/           # tracks changes to the harness itself (.gitkeep for now)
+      harness/           # one file per harness change (HHMM_YYYYMMDD_<short-name>.md), written by the harness-update skill (.gitkeep always kept)
       event/             # tracks what work is being done, e.g. onboard, a feature (.gitkeep for now)
     features/            # one folder per feature (HHMM_YYYYMMDD_featureName/, e.g. 1645_20261130_product-review/): spec.md, later plan.md and more (.gitkeep for now)
   template/
     constitution/        # templates: mission.md, techstack.md, roadmap.md
     HHMM_YYYYMMDD_featureName/  # feature spec template: spec.md (HHMM = 24-hour time, YYYYMMDD = spec date, featureName = the feature's short name)
+    log/
+      harness/
+        HHMM_YYYYMMDD_short-name.md  # harness log template: placeholder lines, plus a filled-in example in an HTML comment
   commands/
     onboard.md           # /onboard: creates the constitution from the templates
     drift.md             # /drift: finds spots missed when the harness was changed, asks what to fix
+    harness-mod.md       # /harness-mod <changes>: confirms the change with the user, then applies it with the harness-update skill
   skills/
     harness-update/
       SKILL.md           # used on every harness change: re-checks the harness and syncs related spots (e.g. this layout)
@@ -62,9 +66,12 @@ together with the harness.
 
 - `context/constitution/` — non-negotiable project principles (mission, tech stack, roadmap),
   generated from `template/constitution/`; overrides everything else.
-- `context/log/harness/` — record of changes to the harness itself.
+- `context/log/harness/` — record of changes to the harness itself: one file per change,
+  `HHMM_YYYYMMDD_<short-name>.md`, written by the `harness-update` skill from
+  `template/log/harness/HHMM_YYYYMMDD_short-name.md`. The folder always keeps its `.gitkeep`.
+  Logs are never edited afterwards and keep the old names they recorded.
 - `context/log/event/` — record of the work being done (for example `onboard`, a feature).
-  The log file format and which commands write logs are not decided yet.
+  Its log file format and which commands write it are not decided yet.
 - `context/features/` — one folder per feature (`HHMM_YYYYMMDD_featureName/`, e.g.
   `1645_20261130_product-review/`), holding its `spec.md` and later `plan.md` and other files.
 
