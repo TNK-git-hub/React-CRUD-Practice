@@ -25,9 +25,10 @@ The folder layout follows `docs/BaseHarness.drawio` (the source of truth for str
     log/
       harness/           # tracks changes to the harness itself (.gitkeep for now)
       event/             # tracks what work is being done, e.g. onboard, a feature (.gitkeep for now)
+    features/            # one folder per feature (HHMM_YYYYMMDD_featureName/, e.g. 1645_20261130_product-review/): spec.md, later plan.md and more (.gitkeep for now)
   template/
     constitution/        # templates: mission.md, techstack.md, roadmap.md
-    HHMM_YYYYMMDD_spec/  # feature spec template: spec.md (HHMM = 24-hour time, YYYYMMDD = spec date)
+    HHMM_YYYYMMDD_featureName/  # feature spec template: spec.md (HHMM = 24-hour time, YYYYMMDD = spec date, featureName = the feature's short name)
   commands/
     onboard.md           # /onboard: creates the constitution from the templates
     drift.md             # /drift: finds spots missed when the harness was changed, asks what to fix
@@ -45,10 +46,10 @@ project (a person provides the initial software requirements) and a brownfield p
 written (headings plus a `- ` bullet under each saying what to fill in; `mission.md` and
 `roadmap.md` still use HTML comments until they are converted; the roadmap is a
 phase table with a status column). A feature spec template is written at
-`template/HHMM_YYYYMMDD_spec/spec.md` (sections: context, goals, non-goals, user stories US-n,
+`template/HHMM_YYYYMMDD_featureName/spec.md` (sections: context, goals, non-goals, user stories US-n,
 functional FR-n and non-functional NFR-n requirements, acceptance criteria AC-n in
-Given/When/Then, edge cases). Where the filled-in specs are stored and which command creates them
-are not decided yet. `/onboard` creates the constitution: it detects greenfield (no project code; reads
+Given/When/Then, edge cases). Filled-in specs are stored in
+`context/features/HHMM_YYYYMMDD_featureName/spec.md`; which command creates them is not decided yet. `/onboard` creates the constitution: it detects greenfield (no project code; reads
 `docs/requirements/`) or brownfield (reads all of the existing source code, plus
 `docs/requirements/` if it has files), fills the templates, and
 asks the user with AskUserQuestion when information is missing.
@@ -64,6 +65,8 @@ together with the harness.
 - `context/log/harness/` — record of changes to the harness itself.
 - `context/log/event/` — record of the work being done (for example `onboard`, a feature).
   The log file format and which commands write logs are not decided yet.
+- `context/features/` — one folder per feature (`HHMM_YYYYMMDD_featureName/`, e.g.
+  `1645_20261130_product-review/`), holding its `spec.md` and later `plan.md` and other files.
 
 Rules:
 - Save new project knowledge here (not in any other location), one fact/topic per file.
