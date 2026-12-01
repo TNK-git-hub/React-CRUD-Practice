@@ -13,8 +13,8 @@ Harness dùng lại được cho Spec-Driven Development (SDD) trong kỹ thuậ
 | Lệnh | Chức năng |
 | --- | --- |
 | `/onboard` | Tạo constitution của dự án (mission, tech stack, roadmap) từ template, cho dự án mới (greenfield) hoặc dự án có sẵn (brownfield). |
-| `/harness-mod <thay đổi>` | Sửa harness theo mô tả, xác nhận với người dùng trước, rồi áp dụng bằng skill `harness-update`. |
-| `/drift` | Tìm những chỗ bị sót khi harness vừa được sửa (đường dẫn, tên, quy tắc cũ), hỏi chỗ nào cần sửa, rồi sửa bằng skill `harness-update`. |
+| `/harness-mod <thay đổi>` | Sửa harness theo mô tả: hỏi một vòng Q&A, rồi một vòng kiểm tra mâu thuẫn (hỏi thêm một lần nếu cần), hiện kế hoạch từng bước để người dùng Duyệt/Sửa lại/Huỷ, rồi áp dụng bằng skill `harness-update`. |
+| `/drift` | Tìm những chỗ bị sót khi harness vừa được sửa (đường dẫn, tên, quy tắc cũ), hỏi chỗ nào cần sửa, kiểm tra mâu thuẫn, hiện kế hoạch để Duyệt/Sửa lại/Huỷ, rồi sửa bằng skill `harness-update`. |
 
 **Skill (`.claude/skills/`)**
 
@@ -33,8 +33,9 @@ flowchart TD
 
     H["Sửa harness"] --> M["/harness-mod &lt;thay đổi&gt;"]
     H --> D["/drift"]
-    M --> U["Skill harness-update"]
-    D --> U
+    M --> P["Q&amp;A, kiểm tra mâu thuẫn, kế hoạch:<br/>Duyệt / Sửa lại / Huỷ"]
+    D --> P
+    P -->|Duyệt| U["Skill harness-update"]
     U --> L["Harness log trong context/log/harness/"]
 
     classDef undecided stroke-dasharray: 5 5
@@ -88,8 +89,8 @@ A reusable harness for Spec-Driven Development (SDD) in software engineering.
 | Command | What it does |
 | --- | --- |
 | `/onboard` | Creates the project constitution (mission, tech stack, roadmap) from the templates, for a new (greenfield) or an existing (brownfield) project. |
-| `/harness-mod <changes>` | Changes the harness as described, confirms with the user first, then applies it with the `harness-update` skill. |
-| `/drift` | Finds spots missed when the harness was last changed (stale paths, names, rules), asks which to fix, then fixes them with the `harness-update` skill. |
+| `/harness-mod <changes>` | Changes the harness as described: a Q&A round, then a conflict-check round (one follow-up if needed), shows a step-by-step plan to Approve/Revise/Cancel, then applies it with the `harness-update` skill. |
+| `/drift` | Finds spots missed when the harness was last changed (stale paths, names, rules), asks which to fix, checks for conflicts, shows a plan to Approve/Revise/Cancel, then fixes them with the `harness-update` skill. |
 
 **Skills (`.claude/skills/`)**
 
@@ -108,8 +109,9 @@ flowchart TD
 
     H["Change the harness"] --> M["/harness-mod &lt;changes&gt;"]
     H --> D["/drift"]
-    M --> U["harness-update skill"]
-    D --> U
+    M --> P["Q&amp;A, conflict check, plan:<br/>Approve / Revise / Cancel"]
+    D --> P
+    P -->|Approve| U["harness-update skill"]
     U --> L["Harness log in context/log/harness/"]
 
     classDef undecided stroke-dasharray: 5 5

@@ -35,8 +35,8 @@ The folder layout follows `docs/BaseHarness.drawio` (the source of truth for str
         HHMMPGGMM_YYYYMMDD_short-name.md  # harness log template: placeholder lines, plus a filled-in example in an HTML comment
   commands/
     onboard.md           # /onboard: creates the constitution from the templates
-    drift.md             # /drift: finds spots missed when the harness was changed, asks what to fix, applies the chosen fixes with the harness-update skill
-    harness-mod.md       # /harness-mod <changes>: confirms the change with the user, then applies it with the harness-update skill
+    drift.md             # /drift: finds spots missed when the harness was changed, asks what to fix (Q&A round, then a conflict-check round), shows a plan for Approve/Revise/Cancel, applies the approved fixes with the harness-update skill
+    harness-mod.md       # /harness-mod <changes>: Q&A round, then a conflict-check round (one follow-up), shows a step-by-step plan for Approve/Revise/Cancel, applies the approved plan with the harness-update skill
   skills/
     harness-update/
       SKILL.md           # used on every harness change: re-checks the harness, syncs related spots (e.g. this layout), and writes the harness log
