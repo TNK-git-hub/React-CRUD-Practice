@@ -40,7 +40,7 @@ Before writing frontend code, read `frontend/AGENTS.md`: this Next.js version di
 - Never edit, delete or skip the reproduction test to make it pass; never edit `specs/`.
 
 ## Branches
-- Base branch: `harness-base`. Change branches (`NNN-<name>`) start from it and their PRs merge into it. The skills and agents of the spec harness read the base branch name from this line; no other file hard-codes it.
+- Base branch: `todo-base`. Change branches (`NNN-<name>`) start from it and their PRs merge into it. The skills and agents of the spec harness read the base branch name from this line; no other file hard-codes it.
 
 ## Spec (spec harness: `.claude/CLAUDE.md`)
 - The spec harness (writes spec, plan, tasks) is part of the repo: rules in `.claude/CLAUDE.md`, principles in `.specify/memory/constitution.md`, agents `spec-writer` + `planner`, skills `speckit-*`, `spec-bootstrap`, `spec-edge-cases`, `spec-archive`. Specs are written in English. The machine needs Python 3.9+ with PyYAML.
