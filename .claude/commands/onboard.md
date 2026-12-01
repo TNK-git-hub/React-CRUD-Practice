@@ -14,13 +14,14 @@ or stop. Do not overwrite without an answer.
 
 ## 2. Decide the project type
 
-The harness files are `.claude/`, `docs/`, and `README.md`. Any other
-tracked or untracked file is project code.
+The harness files are `.claude/` (including `.claude/README.md`) and `docs/`. Any other
+tracked or untracked file is project code, including `README.md` at the repository root.
 
 - **Brownfield** (an existing customer repository): there is project code.
   Read all of the project's source code (list it with `git ls-files` plus untracked
   files). Skip only generated or third-party files: dependency folders, build output,
-  vendored libraries, lock files, and binaries. Also read `README.md` if there is any context.
+  vendored libraries, lock files, and binaries. Also read the project's own `README.md` at the
+  repository root, if there is one (not `.claude/README.md`, which is the harness overview).
 - **Greenfield** (a new project): there is no project code.
   Read every file in `docs/requirements/` except `README.md`. If there are none, tell the
   user to put the customer's requirements there, and stop.

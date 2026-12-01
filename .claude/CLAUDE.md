@@ -17,6 +17,7 @@ The folder layout follows `docs/BaseHarness.drawio` (the source of truth for str
 ```
 .claude/
   CLAUDE.md
+  README.md              # harness overview, Vietnamese then English: tables of commands and skills, current flow as a Mermaid diagram, folder structure
   settings.json          # project permissions: denies reading .env files (common names, any folder); runs hooks/protect-env.sh
   hooks/
     protect-env.sh       # PreToolUse hook on Read: blocks .env and every .env.* except .env.example (needs jq)

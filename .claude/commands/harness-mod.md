@@ -17,8 +17,9 @@ stop.
 
 ## 2. Understand the change and confirm it
 
-1. Read the harness files the change touches (the harness files are `.claude/`, `docs/`,
-   and `README.md`).
+1. Read the harness files the change touches (the harness files are `.claude/`,
+   including `.claude/README.md`, and `docs/`; `README.md` at the repository root belongs to
+   the project, not the harness).
 2. Ask the user with AskUserQuestion at least once, even when the change looks clear:
    - confirm your understanding: which files you will add, change, move, or delete, and how;
    - for every point that is not decided (a name, a location, a format), offer the options

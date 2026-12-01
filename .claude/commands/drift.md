@@ -25,8 +25,9 @@ the user with AskUserQuestion before going on.
 
 ## 2. Search for spots that were missed
 
-The harness files are `.claude/`, `docs/`, and `README.md`. Search all of
-them, not only the files that changed:
+The harness files are `.claude/` (including `.claude/README.md`) and `docs/`; `README.md`
+at the repository root belongs to the project, not the harness. Search all of them, not
+only the files that changed:
 
 1. **Old references.** Search for every old form from step 1 (paths, names, terms, also
    without the leading `.claude/`). Each hit that still uses the old form is a finding.
@@ -37,7 +38,10 @@ them, not only the files that changed:
    skill in `.claude/skills/` must be listed there.
 4. **Diagram.** In `docs/BaseHarness.drawio`, read the `value` labels of the cells. Folder,
    file, and command names in the diagram must match the real ones.
-5. **Rules that disagree.** Two files must not give different answers to the same
+5. **README.** In `.claude/README.md`, the commands and skills tables, the Mermaid flow,
+   and the folder tree, in both the Vietnamese and the English version, must match the
+   real files and `.claude/CLAUDE.md`.
+6. **Rules that disagree.** Two files must not give different answers to the same
    question (for example, `CLAUDE.md` and a command naming different folders for the
    same thing).
 

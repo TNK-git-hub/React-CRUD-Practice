@@ -1,12 +1,13 @@
 ---
 name: harness-update
-description: Use whenever the user asks to add, change, move, rename, or remove anything in the harness (files under .claude/, docs/, README.md). After making the change, check the whole harness once and update every spot that must stay in sync, such as the structure in .claude/CLAUDE.md. Then write one harness log in .claude/context/log/harness/.
+description: Use whenever the user asks to add, change, move, rename, or remove anything in the harness (files under .claude/ and docs/). After making the change, check the whole harness once and update every spot that must stay in sync, such as the structure in .claude/CLAUDE.md. Then write one harness log in .claude/context/log/harness/.
 ---
 
 Every change to the harness must leave it consistent. After the change the user asked for,
 check the harness once and bring every related spot up to date in the same turn.
 
-The harness files are `.claude/`, `docs/`, and `README.md`. Skip files in
+The harness files are `.claude/` (including `.claude/README.md`) and `docs/`; `README.md`
+at the repository root belongs to the project, not the harness. Skip files in
 `docs/requirements/` other than `README.md`, and the generated constitution files in
 `.claude/context/constitution/`: they are project content, not harness. Also skip the
 logs in `.claude/context/log/` when looking for old forms: a log records the harness as
@@ -37,7 +38,10 @@ name, term, and rule it touched. Then check:
 6. **Diagram.** In `docs/BaseHarness.drawio`, folder, file, and command names in the cell
    `value` labels must match the real ones. Change only the `value` text. If the change
    needs a new shape or a new arrow, tell the user instead of drawing it.
-7. **Rules that disagree.** Two files must not give different answers to the same question.
+7. **README.** In `.claude/README.md`, the commands and skills tables, the Mermaid flow,
+   and the folder tree, in both the Vietnamese and the English version, must match the
+   real files and `.claude/CLAUDE.md`.
+8. **Rules that disagree.** Two files must not give different answers to the same question.
 
 ## 3. Apply the fixes
 

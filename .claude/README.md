@@ -1,0 +1,153 @@
+# Base Harness
+
+[Tiếng Việt](#tiếng-việt) · [English](#english)
+
+## Tiếng Việt
+
+Harness dùng lại được cho Spec-Driven Development (SDD) trong kỹ thuật phần mềm.
+
+### 1. Lệnh và skill
+
+**Lệnh (`.claude/commands/`)**
+
+| Lệnh | Chức năng |
+| --- | --- |
+| `/onboard` | Tạo constitution của dự án (mission, tech stack, roadmap) từ template, cho dự án mới (greenfield) hoặc dự án có sẵn (brownfield). |
+| `/harness-mod <thay đổi>` | Sửa harness theo mô tả, xác nhận với người dùng trước, rồi áp dụng bằng skill `harness-update`. |
+| `/drift` | Tìm những chỗ bị sót khi harness vừa được sửa (đường dẫn, tên, quy tắc cũ), hỏi chỗ nào cần sửa, rồi sửa bằng skill `harness-update`. |
+
+**Skill (`.claude/skills/`)**
+
+| Skill | Chức năng |
+| --- | --- |
+| `harness-update` | Dùng cho mọi thay đổi harness: thực hiện thay đổi, kiểm tra lại toàn bộ harness để đồng bộ các chỗ liên quan, rồi ghi một harness log trong `.claude/context/log/harness/`. |
+
+### 2. Luồng làm việc hiện tại
+
+```mermaid
+flowchart TD
+    G["Greenfield: yêu cầu trong docs/requirements/"] --> O["/onboard"]
+    B["Brownfield: repo có sẵn của khách"] --> O
+    O --> C["Constitution: mission.md, techstack.md, roadmap.md"]
+    C --> F["Feature: spec.md trong context/features/<br/>(lệnh chưa quyết định)"]
+
+    H["Sửa harness"] --> M["/harness-mod &lt;thay đổi&gt;"]
+    H --> D["/drift"]
+    M --> U["Skill harness-update"]
+    D --> U
+    U --> L["Harness log trong context/log/harness/"]
+
+    classDef undecided stroke-dasharray: 5 5
+    class F undecided
+```
+
+### 3. Cấu trúc thư mục
+
+```
+.claude/
+├── CLAUDE.md           # hướng dẫn chung cho Claude, cấu trúc và quy tắc của harness
+├── README.md           # file này: tổng quan harness
+├── settings.json       # quyền của dự án: chặn đọc file .env; chạy hooks/protect-env.sh
+├── hooks/
+│   └── protect-env.sh  # chặn đọc .env và mọi .env.* trừ .env.example
+├── context/
+│   ├── constitution/   # sinh ra bởi /onboard: mission.md, techstack.md, roadmap.md
+│   ├── log/
+│   │   ├── harness/    # một file cho mỗi lần sửa harness (HHMMPGGMM_YYYYMMDD_<short-name>.md)
+│   │   └── event/      # ghi lại công việc đang làm (định dạng chưa quyết định)
+│   └── features/       # một thư mục cho mỗi feature (HHMMPGGMM_YYYYMMDD_featureName/): spec.md, sau này plan.md
+├── template/
+│   ├── constitution/   # template: mission.md, techstack.md, roadmap.md
+│   ├── HHMMPGGMM_YYYYMMDD_featureName/
+│   │   └── spec.md     # template spec của feature
+│   └── log/
+│       └── harness/
+│           └── HHMMPGGMM_YYYYMMDD_short-name.md  # template harness log
+├── commands/
+│   ├── onboard.md      # /onboard
+│   ├── drift.md        # /drift
+│   └── harness-mod.md  # /harness-mod
+└── skills/
+    └── harness-update/
+        └── SKILL.md    # skill harness-update
+docs/
+├── BaseHarness.drawio  # sơ đồ cấu trúc và luồng làm việc
+└── requirements/       # dev đặt yêu cầu của khách vào đây
+```
+
+Tên có thời gian dùng dạng `HHMMPGGMM_YYYYMMDD_`: giờ phút địa phương, P/M = cộng/trừ GMT, độ lệch GMT 4 chữ số, ngày. Ví dụ `1645P0700_20261130_` (GMT+7).
+
+## English
+
+A reusable harness for Spec-Driven Development (SDD) in software engineering.
+
+### 1. Commands and skills
+
+**Commands (`.claude/commands/`)**
+
+| Command | What it does |
+| --- | --- |
+| `/onboard` | Creates the project constitution (mission, tech stack, roadmap) from the templates, for a new (greenfield) or an existing (brownfield) project. |
+| `/harness-mod <changes>` | Changes the harness as described, confirms with the user first, then applies it with the `harness-update` skill. |
+| `/drift` | Finds spots missed when the harness was last changed (stale paths, names, rules), asks which to fix, then fixes them with the `harness-update` skill. |
+
+**Skills (`.claude/skills/`)**
+
+| Skill | What it does |
+| --- | --- |
+| `harness-update` | Used on every harness change: makes the change, re-checks the whole harness to sync related spots, then writes one harness log in `.claude/context/log/harness/`. |
+
+### 2. Current flow
+
+```mermaid
+flowchart TD
+    G["Greenfield: requirements in docs/requirements/"] --> O["/onboard"]
+    B["Brownfield: the customer's existing repo"] --> O
+    O --> C["Constitution: mission.md, techstack.md, roadmap.md"]
+    C --> F["Feature: spec.md in context/features/<br/>(command not decided yet)"]
+
+    H["Change the harness"] --> M["/harness-mod &lt;changes&gt;"]
+    H --> D["/drift"]
+    M --> U["harness-update skill"]
+    D --> U
+    U --> L["Harness log in context/log/harness/"]
+
+    classDef undecided stroke-dasharray: 5 5
+    class F undecided
+```
+
+### 3. Folder structure
+
+```
+.claude/
+├── CLAUDE.md           # main instructions for Claude: harness layout and rules
+├── README.md           # this file: harness overview
+├── settings.json       # project permissions: denies reading .env files; runs hooks/protect-env.sh
+├── hooks/
+│   └── protect-env.sh  # blocks reading .env and every .env.* except .env.example
+├── context/
+│   ├── constitution/   # generated by /onboard: mission.md, techstack.md, roadmap.md
+│   ├── log/
+│   │   ├── harness/    # one file per harness change (HHMMPGGMM_YYYYMMDD_<short-name>.md)
+│   │   └── event/      # record of the work being done (format not decided yet)
+│   └── features/       # one folder per feature (HHMMPGGMM_YYYYMMDD_featureName/): spec.md, later plan.md
+├── template/
+│   ├── constitution/   # templates: mission.md, techstack.md, roadmap.md
+│   ├── HHMMPGGMM_YYYYMMDD_featureName/
+│   │   └── spec.md     # feature spec template
+│   └── log/
+│       └── harness/
+│           └── HHMMPGGMM_YYYYMMDD_short-name.md  # harness log template
+├── commands/
+│   ├── onboard.md      # /onboard
+│   ├── drift.md        # /drift
+│   └── harness-mod.md  # /harness-mod
+└── skills/
+    └── harness-update/
+        └── SKILL.md    # harness-update skill
+docs/
+├── BaseHarness.drawio  # structure and workflow diagram
+└── requirements/       # the developer puts the customer's requirements here
+```
+
+Time-stamped names use `HHMMPGGMM_YYYYMMDD_`: local hour and minute, P/M = plus/minus GMT, the 4-digit GMT offset, then the date. E.g. `1645P0700_20261130_` (GMT+7).
