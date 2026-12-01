@@ -52,8 +52,9 @@ Create `k8s/agents/tasks/<job-id>.md` from the sample `k8s/agents/tasks/EXAMPLE.
 - Read the last line: `RESULT: SUCCESS pr=<url>` or `RESULT: FAILED reason=...`. On failure read the log in `k8s/agents/logs/<job-id>-*.log` (the `==> ... =====` lines show the step it was in, the last `==>` line shows the step that broke).
 - `FAILED reason=review not approved ... pr=<url>`: a draft PR was opened with the review report (hidden tests still run on the draft PR). Tell the user; do not dispatch again yourself.
 - The `PRIVATE:` line (hidden tests, run on the local machine), of the form
-  `PRIVATE: PASS|FAIL (backend: files N, load errors N, tests N fail / N pass, type errors N; frontend: ...)` or `PRIVATE: SKIPPED (<reason>)`:
-  - `PASS` (every package: load errors 0, tests 0 fail, type errors 0) → go on to step 4.
+  `PRIVATE: PASS|FAIL (backend: files N, load errors N, tests N fail / N pass, type errors N; frontend: ...)` or `PRIVATE: SKIPPED (<reason>)`.
+  When the runner saw fewer hidden test files than the folder holds, a package reads `files N of M expected, K NOT RUN, ...`: that is a FAIL, not a pass (usually a runner config that excludes the folder).
+  - `PASS` (every package: every hidden test file run, load errors 0, tests 0 fail, type errors 0) → go on to step 4.
   - `SKIPPED` → **not a pass**: tell the user the reason in brackets (no hidden tests yet, the PR branch could not be read, pnpm install failed...). Still do step 4, but do not report the task as passed until the user decides.
   - `FAIL`, even when only `type errors` > 0 → **not a pass**: tell the user, with the log path. **Do not read that log, and do not put its content or test names into a fix task**: showing hidden tests to an agent defeats their purpose (catching code tailored to the public tests).
 
