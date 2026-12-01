@@ -62,14 +62,21 @@ flowchart TD
 │   └── log/
 │       ├── harness/    # một file cho mỗi lần sửa harness (YYYYMMDD_HHMMPGGMM_<short-name>.md)
 │       └── event/      # ghi lại công việc đang làm (định dạng chưa quyết định)
-├── template/
-│   ├── constitution/   # template: mission.md, techstack.md, roadmap.md
-│   ├── features/
-│   │   └── YYYYMMDD_HHMMPGGMM_featureName/
-│   │       └── spec.md # template spec của feature
-│   └── log/
-│       └── harness/
-│           └── YYYYMMDD_HHMMPGGMM_short-name.md  # template harness log
+├── template/           # mirror đường dẫn của những gì harness sinh ra: file ở X có template ở template/X
+│   ├── context/
+│   │   ├── constitution/   # template: mission.md, techstack.md, roadmap.md
+│   │   └── features/
+│   │       └── YYYYMMDD_HHMMPGGMM_featureName/
+│   │           └── spec.md # template spec của feature
+│   ├── change-summary/
+│   │   ├── harness.jsonl   # một dòng mẫu theo định dạng của change-summary/harness.jsonl
+│   │   ├── features.jsonl  # rỗng (định dạng chưa quyết định)
+│   │   └── event.jsonl     # rỗng (định dạng chưa quyết định)
+│   └── archive/
+│       └── log/
+│           ├── harness/
+│           │   └── YYYYMMDD_HHMMPGGMM_short-name.md  # template harness log
+│           └── event/      # chỉ có .gitkeep (định dạng chưa quyết định)
 ├── commands/
 │   ├── onboard.md      # /onboard
 │   ├── drift.md        # /drift
@@ -143,14 +150,21 @@ flowchart TD
 │   └── log/
 │       ├── harness/    # one file per harness change (YYYYMMDD_HHMMPGGMM_<short-name>.md)
 │       └── event/      # record of the work being done (format not decided yet)
-├── template/
-│   ├── constitution/   # templates: mission.md, techstack.md, roadmap.md
-│   ├── features/
-│   │   └── YYYYMMDD_HHMMPGGMM_featureName/
-│   │       └── spec.md # feature spec template
-│   └── log/
-│       └── harness/
-│           └── YYYYMMDD_HHMMPGGMM_short-name.md  # harness log template
+├── template/           # mirrors the paths of what the harness generates: a file at X has its template at template/X
+│   ├── context/
+│   │   ├── constitution/   # templates: mission.md, techstack.md, roadmap.md
+│   │   └── features/
+│   │       └── YYYYMMDD_HHMMPGGMM_featureName/
+│   │           └── spec.md # feature spec template
+│   ├── change-summary/
+│   │   ├── harness.jsonl   # one placeholder line in the format of change-summary/harness.jsonl
+│   │   ├── features.jsonl  # empty (format not decided yet)
+│   │   └── event.jsonl     # empty (format not decided yet)
+│   └── archive/
+│       └── log/
+│           ├── harness/
+│           │   └── YYYYMMDD_HHMMPGGMM_short-name.md  # harness log template
+│           └── event/      # .gitkeep only (format not decided yet)
 ├── commands/
 │   ├── onboard.md      # /onboard
 │   ├── drift.md        # /drift

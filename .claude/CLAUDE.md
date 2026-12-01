@@ -34,13 +34,20 @@ the README to match this file, never the other way round:
     log/
       harness/           # one file per harness change (YYYYMMDD_HHMMPGGMM_<short-name>.md), written by the harness-update skill, also when /drift applies fixes (.gitkeep always kept)
       event/             # tracks what work is being done, e.g. onboard, a feature (.gitkeep for now)
-  template/
-    constitution/        # templates: mission.md, techstack.md, roadmap.md
-    features/
-      YYYYMMDD_HHMMPGGMM_featureName/  # feature spec template: spec.md (name form: see "Context" below; YYYYMMDD = spec date, featureName = the feature's short name)
-    log/
-      harness/
-        YYYYMMDD_HHMMPGGMM_short-name.md  # harness log template: placeholder lines, plus a filled-in example in an HTML comment
+  template/              # mirrors the paths of what the harness generates: a file generated at X has its template at template/X
+    context/
+      constitution/      # templates: mission.md, techstack.md, roadmap.md
+      features/
+        YYYYMMDD_HHMMPGGMM_featureName/  # feature spec template: spec.md (name form: see "Context" below; YYYYMMDD = spec date, featureName = the feature's short name)
+    change-summary/
+      harness.jsonl      # one placeholder line in the format of change-summary/harness.jsonl
+      features.jsonl     # empty; format not decided yet
+      event.jsonl        # empty; format not decided yet
+    archive/
+      log/
+        harness/
+          YYYYMMDD_HHMMPGGMM_short-name.md  # harness log template: placeholder lines, plus a filled-in example in an HTML comment
+        event/           # .gitkeep only; log format not decided yet
   commands/
     onboard.md           # /onboard: creates the constitution from the templates
     drift.md             # /drift: finds spots missed when the harness was changed, asks what to fix (Q&A round, then a conflict-check round), shows a plan for Approve/Revise/Cancel, applies the approved fixes with the harness-update skill
@@ -58,11 +65,11 @@ project (a person provides the initial software requirements) and a brownfield p
 written (headings plus a `- ` bullet under each saying what to fill in; `mission.md` and
 `roadmap.md` still use HTML comments until they are converted; the roadmap is a
 phase table with a status column). A feature spec template is written at
-`template/features/YYYYMMDD_HHMMPGGMM_featureName/spec.md` (sections: context, goals, non-goals, user stories US-n,
+`template/context/features/YYYYMMDD_HHMMPGGMM_featureName/spec.md` (sections: context, goals, non-goals, user stories US-n,
 functional FR-n and non-functional NFR-n requirements, acceptance criteria AC-n in
 Given/When/Then, edge cases). Filled-in specs are stored in
 `context/features/YYYYMMDD_HHMMPGGMM_featureName/spec.md`; which command creates them is not decided yet. A harness log template is written at
-`template/log/harness/YYYYMMDD_HHMMPGGMM_short-name.md` (placeholder lines plus a filled-in
+`template/archive/log/harness/YYYYMMDD_HHMMPGGMM_short-name.md` (placeholder lines plus a filled-in
 example in an HTML comment). `/onboard` creates the constitution: it detects greenfield (no project code, a root `README.md`
 alone does not count; reads `docs/requirements/` and the root `README.md`) or brownfield (reads all of the existing source code, plus
 `docs/requirements/` if it has files and the root `README.md` if there is one), fills the templates, and
@@ -85,18 +92,19 @@ taken from the system clock (`date +"%Y%m%d %H%M %z"`). E.g. `20261130_1645P0700
 `20261130_1645M0500_` (GMT-5), `20261130_1645P0530_` (GMT+5:30), `20261130_1645P0000_` (GMT+0).
 
 - `context/constitution/` — non-negotiable project principles (mission, tech stack, roadmap),
-  generated from `template/constitution/`; overrides everything else.
+  generated from `template/context/constitution/`; overrides everything else.
 - `context/features/` — one folder per feature (`YYYYMMDD_HHMMPGGMM_featureName/`, e.g.
   `20261130_1645P0700_product-review/`), holding its `spec.md` and later `plan.md` and other files.
 - `change-summary/harness.jsonl` — one line per harness change, oldest first:
   `{"timestamp":"YYYYMMDD_HHMMPGGMM","name":"<short-name>","changed":["<one item per file>", ...]}`;
   `changed` repeats the log's `Changed:` line split per file. Appended by the `harness-update`
-  skill right after it writes the log; old lines are never edited.
+  skill right after it writes the log, in the form of `template/change-summary/harness.jsonl`
+  (compact JSON, no spaces); old lines are never edited.
 - `change-summary/features.jsonl`, `change-summary/event.jsonl` — empty; their format and
   which commands write them are not decided yet.
 - `archive/log/harness/` — record of changes to the harness itself: one file per change,
   `YYYYMMDD_HHMMPGGMM_<short-name>.md`, written by the `harness-update` skill (also when `/drift` applies fixes through it) from
-  `template/log/harness/YYYYMMDD_HHMMPGGMM_short-name.md`. The folder always keeps its `.gitkeep`.
+  `template/archive/log/harness/YYYYMMDD_HHMMPGGMM_short-name.md`. The folder always keeps its `.gitkeep`.
   Logs are never edited afterwards and keep the old names they recorded.
 - `archive/log/event/` — record of the work being done (for example `onboard`, a feature).
   Its log file format and which commands write it are not decided yet.
@@ -117,3 +125,7 @@ Rules:
 - On every change to the harness, follow the `harness-update` skill: after the change, check
   the whole harness once, update every spot that must stay in sync, then write the harness log
   and its line in `change-summary/harness.jsonl`.
+- `.claude/template/` mirrors what the harness generates in `context/`, `change-summary/`,
+  and `archive/`: a file generated at `X` has its template at `template/X`. Every harness
+  change (`harness-update`) and every `/drift` run checks this and adds a missing template;
+  parts whose format is not decided yet are an empty file or a folder with only `.gitkeep`.

@@ -39,7 +39,13 @@ only the files that changed:
 4. **README.** In `.claude/README.md`, the commands and skills tables, the Mermaid flow,
    and the folder tree, in both the Vietnamese and the English version, must match the
    real files and `.claude/CLAUDE.md` (fix the README, never `.claude/CLAUDE.md`).
-5. **Rules that disagree.** Two files must not give different answers to the same
+5. **Templates.** `.claude/template/` must mirror what the harness generates in
+   `.claude/context/`, `.claude/change-summary/`, and `.claude/archive/`: a file generated
+   at `X` has its template at `template/X` (time-stamped names use the
+   `YYYYMMDD_HHMMPGGMM_` placeholder). A missing template is a finding (the fix adds it);
+   so is a template that no longer matches anything generated. A part whose format is not
+   decided yet is an empty file or a folder with only `.gitkeep`, not a missing template.
+6. **Rules that disagree.** Two files must not give different answers to the same
    question (for example, `CLAUDE.md` and a command naming different folders for the
    same thing).
 

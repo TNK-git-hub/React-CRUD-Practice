@@ -4,7 +4,7 @@ allowed-tools: Read, Write, Glob, Grep, Bash(git ls-files:*), AskUserQuestion
 ---
 
 Create the project constitution in `.claude/context/constitution/` from the templates in
-`.claude/template/constitution/`.
+`.claude/template/context/constitution/`.
 
 ## 1. Check for an existing constitution
 
