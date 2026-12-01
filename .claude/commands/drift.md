@@ -83,9 +83,9 @@ If there are none, say so and stop.
 1. If the user approved a plan with fixes, invoke the `harness-update` skill with them.
    Apply only those fixes, leaving out the open points, with the smallest edit that
    fixes each one. The skill then re-checks the harness once and writes one harness log
-   for the fixes.
+   for the fixes and appends its line to `change-summary/harness.jsonl`.
 2. If no fix was chosen, or the user cancelled, change nothing and write no log.
 3. Do not commit.
 4. Tell the user: what you fixed, what was skipped, every finding where the user said
    the change itself was wrong, so they can revert or redo that change, the open points
-   from the plan, and the log file the skill wrote.
+   from the plan, and the log file the skill wrote and its summary line.

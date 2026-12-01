@@ -47,7 +47,7 @@ the README to match this file, never the other way round:
     harness-mod.md       # /harness-mod <changes>: Q&A round, then a conflict-check round (one follow-up), shows a step-by-step plan for Approve/Revise/Cancel, applies the approved plan with the harness-update skill
   skills/
     harness-update/
-      SKILL.md           # used on every harness change: re-checks the harness, syncs related spots (e.g. this layout), and writes the harness log
+      SKILL.md           # used on every harness change: re-checks the harness, syncs related spots (e.g. this layout), and writes the harness log and its line in change-summary/harness.jsonl
 docs/
   requirements/          # the developer puts the customer's requirements here
 ```

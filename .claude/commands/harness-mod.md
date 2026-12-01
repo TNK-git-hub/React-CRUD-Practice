@@ -47,11 +47,11 @@ Do not edit any file before the user has approved the plan in step 2.5.
 ## 3. Apply the change with the harness-update skill
 
 Invoke the `harness-update` skill with the approved plan, leaving out the open points. It makes the change, then
-checks the whole harness once, updates every spot that must stay in sync, and writes the
-harness log.
+checks the whole harness once, updates every spot that must stay in sync, writes the
+harness log, and appends its line to `change-summary/harness.jsonl`.
 
 ## 4. Report
 
 Tell the user: the change you made, every other file you updated to keep it in sync (with
-a short reason), the log file written, and anything left for them to decide (including
+a short reason), the log file written and its summary line, and anything left for them to decide (including
 the open points from the plan). Do not commit.
