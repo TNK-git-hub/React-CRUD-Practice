@@ -1,6 +1,6 @@
 ---
 name: harness-update
-description: Use whenever the user asks to add, change, move, rename, or remove anything in the harness (files under .claude/ and docs/). After making the change, check the whole harness once and update every spot that must stay in sync, such as the structure in .claude/CLAUDE.md. Then write one harness log in .claude/context/log/harness/.
+description: Use whenever the user asks to add, change, move, rename, or remove anything in the harness (files under .claude/ and docs/). After making the change, check the whole harness once and update every spot that must stay in sync, such as the structure in .claude/CLAUDE.md. Then write one harness log in .claude/archive/log/harness/ and append its line to .claude/change-summary/harness.jsonl.
 ---
 
 Every change to the harness must leave it consistent. After the change the user asked for,
@@ -10,8 +10,8 @@ The harness files are `.claude/` (including `.claude/README.md`) and `docs/`; `R
 at the repository root belongs to the project, not the harness. Skip files in
 `docs/requirements/` other than `README.md`, and the generated constitution files in
 `.claude/context/constitution/`: they are project content, not harness. Also skip the
-logs in `.claude/context/log/` when looking for old forms: a log records the harness as
-it was, so it is never updated to the new form.
+logs in `.claude/archive/log/` and the lines in `.claude/change-summary/` when looking for
+old forms: they record the harness as it was, so they are never updated to the new form.
 
 ## 1. Make the requested change
 
@@ -53,7 +53,7 @@ name, term, and rule it touched. Then check:
 
 ## 4. Write the harness log
 
-Write one new file per change in `.claude/context/log/harness/`, named
+Write one new file per change in `.claude/archive/log/harness/`, named
 `YYYYMMDD_HHMMPGGMM_<short-name>.md` (YYYYMMDD = date; HHMM = 24-hour local time; P or M =
 plus or minus GMT; GGMM = the offset from GMT as 4 digits, hours then minutes;
 short-name = a few words in kebab-case, e.g. `20261130_1430P0700_add-harness-mod.md` for
@@ -65,7 +65,15 @@ Never edit an older log. Always keep the folder's `.gitkeep`.
 Read the template `.claude/template/log/harness/YYYYMMDD_HHMMPGGMM_short-name.md`. Keep its lines
 and their order, replace each hint with the real content, and remove the example comment.
 
+Then append one line to `.claude/change-summary/harness.jsonl` (one JSON object, no line
+breaks inside it):
+`{"timestamp":"YYYYMMDD_HHMMPGGMM","name":"<short-name>","changed":["<item>", ...]}`, where
+`timestamp` and `name` are the parts of the log's file name, and `changed` holds the items
+of the log's `Changed:` line, one per file, as written there. Never edit or reorder
+existing lines.
+
 ## 5. Report
 
 Tell the user: the change they asked for, every other file you updated to keep it in sync
-(with a short reason), the log file you wrote, and anything you left for them to decide.
+(with a short reason), the log file you wrote and its summary line, and anything you left for
+them to decide.

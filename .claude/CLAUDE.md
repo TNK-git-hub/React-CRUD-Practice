@@ -25,10 +25,15 @@ the README to match this file, never the other way round:
     protect-env.sh       # PreToolUse hook on Read: blocks .env and every .env.* except .env.example (needs jq)
   context/
     constitution/        # generated: mission.md, techstack.md, roadmap.md (.gitkeep for now)
+    features/            # one folder per feature (YYYYMMDD_HHMMPGGMM_featureName/, e.g. 20261130_1645P0700_product-review/): spec.md, later plan.md and more (.gitkeep for now)
+  change-summary/        # short history, read first; one JSON object per line, old lines never edited
+    harness.jsonl        # one line per harness change: {"timestamp","name","changed":[...]}, appended by the harness-update skill
+    features.jsonl       # empty; format and writer not decided yet
+    event.jsonl          # empty; format and writer not decided yet
+  archive/               # detailed history; open only the entry you need, never read it all
     log/
       harness/           # one file per harness change (YYYYMMDD_HHMMPGGMM_<short-name>.md), written by the harness-update skill, also when /drift applies fixes (.gitkeep always kept)
       event/             # tracks what work is being done, e.g. onboard, a feature (.gitkeep for now)
-    features/            # one folder per feature (YYYYMMDD_HHMMPGGMM_featureName/, e.g. 20261130_1645P0700_product-review/): spec.md, later plan.md and more (.gitkeep for now)
   template/
     constitution/        # templates: mission.md, techstack.md, roadmap.md
     features/
@@ -65,9 +70,14 @@ asks the user with AskUserQuestion when information is missing.
 
 ## Context
 
-`.claude/context/` is the single place where all of Claude's project context is stored,
-including the constitution. It lives in the repository, so it is versioned and reused
-together with the harness.
+Claude's project context lives in three places inside `.claude/`, all in the repository,
+so they are versioned and reused together with the harness:
+
+- `.claude/context/` — the working context, including the constitution: read it as needed.
+- `.claude/change-summary/` — the short history of changes: read it first when you need
+  to know what changed.
+- `.claude/archive/` — the detailed history: never read it all; open only the one entry
+  whose details you need (its file name is the summary line's `timestamp` + `_` + `name`).
 
 Time-stamped names use `YYYYMMDD_HHMMPGGMM_`: YYYYMMDD = date, HHMM = 24-hour local time,
 P or M = plus or minus GMT, GGMM = the offset from GMT as 4 digits (hours, minutes), all
@@ -76,17 +86,24 @@ taken from the system clock (`date +"%Y%m%d %H%M %z"`). E.g. `20261130_1645P0700
 
 - `context/constitution/` — non-negotiable project principles (mission, tech stack, roadmap),
   generated from `template/constitution/`; overrides everything else.
-- `context/log/harness/` — record of changes to the harness itself: one file per change,
+- `context/features/` — one folder per feature (`YYYYMMDD_HHMMPGGMM_featureName/`, e.g.
+  `20261130_1645P0700_product-review/`), holding its `spec.md` and later `plan.md` and other files.
+- `change-summary/harness.jsonl` — one line per harness change, oldest first:
+  `{"timestamp":"YYYYMMDD_HHMMPGGMM","name":"<short-name>","changed":["<one item per file>", ...]}`;
+  `changed` repeats the log's `Changed:` line split per file. Appended by the `harness-update`
+  skill right after it writes the log; old lines are never edited.
+- `change-summary/features.jsonl`, `change-summary/event.jsonl` — empty; their format and
+  which commands write them are not decided yet.
+- `archive/log/harness/` — record of changes to the harness itself: one file per change,
   `YYYYMMDD_HHMMPGGMM_<short-name>.md`, written by the `harness-update` skill (also when `/drift` applies fixes through it) from
   `template/log/harness/YYYYMMDD_HHMMPGGMM_short-name.md`. The folder always keeps its `.gitkeep`.
   Logs are never edited afterwards and keep the old names they recorded.
-- `context/log/event/` — record of the work being done (for example `onboard`, a feature).
+- `archive/log/event/` — record of the work being done (for example `onboard`, a feature).
   Its log file format and which commands write it are not decided yet.
-- `context/features/` — one folder per feature (`YYYYMMDD_HHMMPGGMM_featureName/`, e.g.
-  `20261130_1645P0700_product-review/`), holding its `spec.md` and later `plan.md` and other files.
 
 Rules:
-- Save new project knowledge here (not in any other location), one fact/topic per file.
+- Save new project knowledge in `.claude/context/` (history goes to `change-summary/` and
+  `archive/` as described above; nowhere else), one fact/topic per file.
 - Update an existing file instead of creating a duplicate; remove context that is wrong.
 - Change the constitution only when the user explicitly asks.
 
@@ -98,4 +115,5 @@ Rules:
   tie the harness to one specific project or technology.
 - Update this file as decisions are made, so it only describes what is actually known.
 - On every change to the harness, follow the `harness-update` skill: after the change, check
-  the whole harness once, update every spot that must stay in sync, then write the harness log.
+  the whole harness once, update every spot that must stay in sync, then write the harness log
+  and its line in `change-summary/harness.jsonl`.
