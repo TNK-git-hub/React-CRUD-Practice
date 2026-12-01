@@ -1,0 +1,1 @@
+{"timestamp":"YYYYMMDD_HHMMPGGMM","session":"<first 8 chars of session_id>","agent":"<orchestrator or subagent type>","action":"<read|write|edit|search|bash|delete|move|spawn|skill|mcp|session-start>","path":"<file or folder, relative to the project>","command":"<only for bash, delete, move, spawn, session-start>"}

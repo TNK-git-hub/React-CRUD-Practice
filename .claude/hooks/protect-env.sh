@@ -1,5 +1,5 @@
-#deny reading any .env files except .env.example
 #!/bin/sh
+#deny reading any .env files except .env.example
 # PreToolUse hook for Read: block every .env / .env.* file except .env.example.
 # Input: the tool call as JSON on stdin. Needs jq.
 file=$(jq -r '.tool_input.file_path // empty')
