@@ -1,5 +1,6 @@
 #!/bin/sh
-# PostToolUse + SessionStart hook: append one line per agent action to
+# PostToolUse + SessionStart + InstructionsLoaded hook: append one line per agent action
+# (and per instruction file loaded: CLAUDE.md, rules, @ imports) to
 # .claude/change-summary/event.jsonl. Input: the hook event as JSON on stdin. Needs jq.
 # Never blocks the agent: every path ends in exit 0.
 
@@ -16,10 +17,13 @@ mkdir -p "$(dirname "$log")" && touch "$log" || exit 0
 ts=$(date +"%Y%m%d_%H%M%z" | sed -e 's/+\([0-9]\{4\}\)$/P\1/' -e 's/-\([0-9]\{4\}\)$/M\1/')
 
 # --- 4. Build the line with jq ---
-line=$(printf '%s' "$input" | jq -c --arg ts "$ts" --arg root "$project" '
-  # 4a. Make an absolute path relative to the project folder ("." = the project folder itself)
+line=$(printf '%s' "$input" | jq -c --arg ts "$ts" --arg root "$project" --arg home "${HOME:-}" '
+  # 4a. Shorten a path: inside the project -> relative ("." = the project folder itself),
+  #     under the home folder -> "~/...", anything else stays absolute
   def rel: if . == null or . == "" or . == $root then "."
            elif startswith($root + "/") then .[($root | length) + 1:]
+           elif $home != "" and . == $home then "~"
+           elif $home != "" and startswith($home + "/") then "~" + .[($home | length):]
            else . end;
 
   # 4b. First word of a shell command, used to spot rm (delete) and mv (move)
@@ -36,6 +40,8 @@ line=$(printf '%s' "$input" | jq -c --arg ts "$ts" --arg root "$project" '
   # 4d. Map the event or tool to action, path and (only for some actions) command
   | (if .hook_event_name == "SessionStart" then
        {action: "session-start", path: ".", command: (.source // "")}
+     elif .hook_event_name == "InstructionsLoaded" then
+       {action: "load", path: (.file_path | rel), command: (.load_reason // "")}
      elif $tool == "Read"  then {action: "read",  path: ($in.file_path | rel)}
      elif $tool == "Write" then {action: "write", path: ($in.file_path | rel)}
      elif $tool == "Edit"  then {action: "edit",  path: ($in.file_path | rel)}

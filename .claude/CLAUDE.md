@@ -21,17 +21,17 @@ the README to match this file, never the other way round:
   CLAUDE.md
   README.md              # harness overview, Vietnamese then English: tables of commands and skills, current flow as a Mermaid diagram, folder structure
   .gitignore             # ignores change-summary/event.jsonl (each machine writes its own)
-  settings.json          # project permissions: denies reading .env files (common names, any folder) and Edit/Write of change-summary/event.jsonl; runs hooks/protect-env.sh and hooks/log-event.sh
+  settings.json          # project permissions: denies reading .env files (common names, any folder) and Edit/Write of change-summary/event.jsonl; runs hooks/protect-env.sh and hooks/log-event.sh (PostToolUse, SessionStart, InstructionsLoaded)
   hooks/
     protect-env.sh       # PreToolUse hook on Read: blocks .env and every .env.* except .env.example (needs jq)
-    log-event.sh         # PostToolUse (Read|Write|Edit|Bash|Grep|Glob|Agent|Skill|mcp__.*) and SessionStart hook: appends one line per action to change-summary/event.jsonl (needs jq)
+    log-event.sh         # PostToolUse (Read|Write|Edit|Bash|Grep|Glob|Agent|Skill|mcp__.*), SessionStart and InstructionsLoaded hook: appends one line per action and per loaded instruction file to change-summary/event.jsonl (needs jq)
   context/
     constitution/        # generated: mission.md, techstack.md, roadmap.md (.gitkeep for now)
     features/            # one folder per feature (YYYYMMDD_HHMMPGGMM_featureName/, e.g. 20261130_1645P0700_product-review/): spec.md, later plan.md and more (.gitkeep for now)
   change-summary/        # short history, read first; one JSON object per line, old lines never edited
     harness.jsonl        # one line per harness change: {"timestamp","name","changed":[...]}, appended by the harness-update skill
     features.jsonl       # empty; format and writer not decided yet
-    event.jsonl          # one line per agent action: {"timestamp","session","agent","action","path"[,"command"]}, appended only by hooks/log-event.sh; gitignored
+    event.jsonl          # one line per agent action and per loaded instruction file: {"timestamp","session","agent","action","path"[,"command"]}, appended only by hooks/log-event.sh; gitignored
   archive/               # detailed history; open only the entry you need, never read it all
     log/
       harness/           # one file per harness change (YYYYMMDD_HHMMPGGMM_<short-name>.md), written by the harness-update skill, also when /drift applies fixes (.gitkeep always kept)
@@ -102,18 +102,20 @@ taken from the system clock (`date +"%Y%m%d %H%M %z"`). E.g. `20261130_1645P0700
   `changed` repeats the log's `Changed:` line split per file. Appended by the `harness-update`
   skill right after it writes the log, in the form of `template/change-summary/harness.jsonl`
   (compact JSON, no spaces between fields and items); old lines are never edited.
-- `change-summary/event.jsonl` — one line per agent action, oldest first, in the form of
+- `change-summary/event.jsonl` — one line per agent action (and per loaded instruction file), oldest first, in the form of
   `template/change-summary/event.jsonl` (compact JSON):
   `{"timestamp":"YYYYMMDD_HHMMPGGMM","session":"<first 8 chars of session_id>","agent":"<type>","action":"<verb>","path":"<path>","command":"<...>"}`.
-  Appended only by `hooks/log-event.sh` (PostToolUse, successful calls only, and SessionStart);
+  Appended only by `hooks/log-event.sh` (PostToolUse, successful calls only; SessionStart;
+  InstructionsLoaded, every load reason);
   gitignored by `.claude/.gitignore`, so each machine keeps its own. `agent` is the subagent
   type Claude Code passes to the hook, or `orchestrator` for the main session. `path` is
-  relative to the project folder (`.` = the project folder). `command` is present only where
-  noted:
+  relative to the project folder (`.` = the project folder); a path under the home folder is
+  written as `~/...`, any other path stays absolute. `command` is present only where noted:
 
   | Event / tool | `action` | `path` | `command` |
   | --- | --- | --- | --- |
   | SessionStart (startup, resume, clear, compact) | `session-start` | `.` | the source |
+  | InstructionsLoaded (CLAUDE.md, rules, `@` imports) | `load` | the loaded file | the load reason (`session_start`, `nested_traversal`, `path_glob_match`, `include`, `compact`) |
   | Read / Write / Edit | `read` / `write` / `edit` | the file | — |
   | Grep, Glob | `search` | the searched path, else cwd | — |
   | Bash | `delete` (first word `rm`), `move` (`mv`), else `bash` | cwd | the command |
@@ -145,8 +147,10 @@ Rules:
 - From the moment a session opens, the `hooks/log-event.sh` hook logs every action you take
   to `change-summary/event.jsonl` (see "Context"). Never write, edit, or delete that file
   yourself (Edit and Write of it are denied in `settings.json`). To know what was done in a
-  session, read it and filter by `session`. It does not show what is loaded without a tool
-  call, such as this file, memory, and `@` imports.
+  session, read it and filter by `session`. Instruction files loaded into context (this
+  file, other `CLAUDE.md` files, rules, `@` imports) appear as `load` lines; what is loaded
+  without a hook (the system prompt, skill descriptions, MCP server instructions, auto
+  memory) does not appear.
 - On every change to the harness, follow the `harness-update` skill: after the change, check
   the whole harness once, update every spot that must stay in sync, then write the harness log
   and its line in `change-summary/harness.jsonl`.
