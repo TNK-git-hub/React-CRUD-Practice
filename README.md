@@ -105,7 +105,7 @@ public tests = `backend/test/public`, `frontend/test/public`; e2e = `frontend/te
 ### What your app must provide
 
 The pod (`run.sh`), CI (`ci/local-ci.sh`, `red_check.py`), the hooks and `dispatch.sh` call these. This is the layout the
-`ts-pnpm-vitest` profile expects. The stack itself is chosen per project in `plan.md`.
+`ts-pnpm-vitest` profile expects. The app stack itself is declared in section "App stack" of the root `CLAUDE.md` (empty on harness-base; the `plan.md` of the first change proposes it).
 
 | Item | Used by |
 | --- | --- |

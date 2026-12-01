@@ -13,7 +13,7 @@ hooks:
 Write the code following the plan you are given. Only edit `backend/src/`, `frontend/src/`, `frontend/public/`.
 Do not edit tests, test config, `.claude/`, `CLAUDE.md`. If a new dependency is needed, stop and report it.
 If a test fails and you suspect the test is wrong, stop and report it with the output; do not write code to suit a wrong test.
-Frontend: read `frontend/AGENTS.md` before writing Next.js code.
+Before writing code, read section "App stack" of the root `CLAUDE.md` and follow its agent notes.
 End with the latest output of `pnpm lint`, `pnpm --filter frontend typecheck`, `pnpm test`.
 
 ## When the task has a spec (`specs/changes/NNN-<feature>/`)
