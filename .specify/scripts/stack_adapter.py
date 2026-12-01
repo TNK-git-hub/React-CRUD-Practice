@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test-runner adapters of the stack profile (.claude/harness.json "stack"): run test files, read their report.
 
-    python3 .specify/scripts/stack_adapter.py summary --report <file> [--root R | --config <file>|-]
+    python3 .specify/scripts/stack_adapter.py summary --report <file> [--expect-files N] [--root R | --config <file>|-]
 
 One shape for every runner, from parse_report(runner, report file):
   files        test files in the report
@@ -30,8 +30,25 @@ run_files(stack, cwd, files, report, env): runs stack.commands.runFiles in cwd (
 and {report} filled in, returns the console output; the report is then read with parse_report.
 
 summary (dispatch.sh, hidden tests): prints one line of counts only, never a test name or test content:
-"files N, load errors N, tests N fail / N pass"; exit 0 when nothing failed, 1 on a load error or a failing test,
-2 when the report is missing or unreadable, or harness.json is invalid.
+"files N, load errors N, tests N fail / N pass". --expect-files M: the number of hidden test files in the folder that
+was run (dispatch.sh counts them). When the report has fewer files, the runner never saw some of them (a runner
+config that excludes the folder, a wrong file pattern) and the line starts "files N of M expected, K NOT RUN". More
+files than M is not an error (the runner may collect other names too). One file is: vitest, one entry of testResults
+(a file that fails to load or has no test is one too); pytest, one distinct `file` of the <testcase> elements (a
+collection error is a <testcase> of its file; a file without any test has none, so it is NOT RUN).
+With M > 0 and every expected file in the report, but no passing and no failing test (all skipped / todo, a name
+pattern that matches nothing, only load errors, or counts the report does not give), the line ends ", NO TEST RAN":
+a file in the report is not proof that a test of it ran. A count the report does not give (None: a vitest report
+without numPassedTests / numFailedTests; the pytest parser always counts its <testcase> elements, so it never gives
+None) is printed "?" as before and counts as 0, so it cannot prove a test ran either. NOT RUN takes precedence: a line
+with NOT RUN gets no NO TEST RAN (it fails anyway). Without --expect-files, and with M = 0, line and exit code are
+unchanged.
+Known limits: the check compares counts, not paths, so a file the runner collects besides the expected ones (a
+*.spec.ts, a file reported twice) can hide an expected file that did not run. pytest keys a test by the file where the
+test function is defined, so tests a hidden file inherits from a class in another file count for that other file
+(a false NOT RUN).
+Exit 0 when nothing failed, 1 on a load error, a failing test, a file not run or NO TEST RAN, 2 when the report is
+missing or unreadable, harness.json is invalid, or --expect-files is not a count.
 """
 
 from __future__ import annotations
@@ -145,9 +162,28 @@ def _n(value: object) -> str:
     return "?" if value is None else str(value)
 
 
-def summary_line(report: dict) -> str:
-    return (f"files {report['files']}, load errors {report['loadErrors']}, "
-            f"tests {_n(report['failed'])} fail / {_n(report['passed'])} pass")
+def not_run(report: dict, expected: int | None) -> int:
+    """Expected test files the report does not list: 0 without an expectation, or when the report has as many or more."""
+    return 0 if expected is None else max(0, expected - report["files"])
+
+
+def no_test_ran(report: dict, expected: int | None) -> bool:
+    """Hidden test files were expected and all reported, yet no test passed or failed (None counts as 0)."""
+    return bool(expected) and not not_run(report, expected) and not (report["passed"] or report["failed"])
+
+
+def summary_line(report: dict, expected: int | None = None) -> str:
+    missing = not_run(report, expected)
+    files = f"{report['files']} of {expected} expected, {missing} NOT RUN" if missing else str(report["files"])
+    return (f"files {files}, load errors {report['loadErrors']}, "
+            f"tests {_n(report['failed'])} fail / {_n(report['passed'])} pass"
+            + (", NO TEST RAN" if no_test_ran(report, expected) else ""))
+
+
+def _count(text: str) -> int:
+    if not re.fullmatch(r"[0-9]+", text):
+        raise argparse.ArgumentTypeError(f"not a file count: {text!r}")
+    return int(text)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -155,6 +191,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     s = sub.add_parser("summary", help="counts of a report (hidden tests: no names, no content)")
     s.add_argument("--report", required=True, type=Path)
+    s.add_argument("--expect-files", type=_count, default=None, metavar="N",
+                   help="hidden test files in the folder run: fewer files in the report = NOT RUN, "
+                        "no test passed or failed = NO TEST RAN; both exit 1")
     src = s.add_mutually_exclusive_group()
     src.add_argument("--root", type=Path, default=None)
     src.add_argument("--config", default=None, help="a harness.json instead of <root>/.claude/harness.json ('-' = stdin)")
@@ -174,8 +213,9 @@ def main(argv: list[str] | None = None) -> int:
     if report is None:
         print(f"stack_adapter.py: no readable {REPORT_LABEL[runner]} at {args.report}", file=sys.stderr)
         return 2
-    print(summary_line(report))
-    return 1 if report["loadErrors"] or report["failed"] else 0
+    print(summary_line(report, args.expect_files))
+    failed = report["loadErrors"] or report["failed"]
+    return 1 if failed or not_run(report, args.expect_files) or no_test_ran(report, args.expect_files) else 0
 
 
 if __name__ == "__main__":

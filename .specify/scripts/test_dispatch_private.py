@@ -49,6 +49,11 @@ VITEST_REPORT = {"numFailedTests": 1, "numPassedTests": 2, "testResults": [
 ]}
 
 
+def vitest_passing(n: int) -> str:
+    return json.dumps({"numFailedTests": 0, "numPassedTests": n, "testResults": [
+        {"status": "passed", "assertionResults": [{"status": "passed"}]} for _ in range(n)]})
+
+
 def block(name: str) -> str:
     text = DISPATCH.read_text(encoding="utf-8")
     m = re.search(rf"^# >>> {name}\b.*?$(.*?)^# <<< {name}$", text, re.S | re.M)
@@ -159,6 +164,102 @@ class PrivatePackageTest(unittest.TestCase):
         self.assertEqual(self.calls(), [])  # no pnpm, no typecheck (privateTypecheck null)
         self.assertEqual(tsa.files_written(self.wt / "api"), [])
 
+    # ---- F1: private_package counts the hidden test files of the folder; a report with fewer is NOT RUN ----
+    def add_hidden(self, *rels: str, pkg: str = "backend") -> None:
+        for rel in rels:
+            p = self.wt / pkg / "test/hidden" / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("// hidden\n")
+
+    def test_ts_zero_of_n_files_fails(self) -> None:
+        # the Vitest config excludes the folder: --passWithNoTests writes an empty report
+        self.add_hidden("ABC-001.test.ts", "ABC-002.test.ts", "ABC-003.test.tsx")
+        self.assertEqual(self.run_block(env={"FAKE_REPORT": vitest_passing(0)}),
+                         (1, "files 0 of 3 expected, 3 NOT RUN, load errors 0, tests 0 fail / 0 pass, type errors 0"))
+
+    def test_ts_fewer_files_than_expected_fails(self) -> None:
+        self.add_hidden("ABC-001.test.ts", "ABC-002.test.ts", "ABC-003.test.ts")
+        self.assertEqual(self.run_block(env={"FAKE_REPORT": vitest_passing(2)}),
+                         (1, "files 2 of 3 expected, 1 NOT RUN, load errors 0, tests 0 fail / 2 pass, type errors 0"))
+
+    def test_ts_exact_match_passes_with_the_line_as_before(self) -> None:
+        self.add_hidden("ABC-001.test.ts", "ABC-002.test.ts")
+        self.assertEqual(self.run_block(env={"FAKE_REPORT": vitest_passing(2)}),
+                         (0, "files 2, load errors 0, tests 0 fail / 2 pass, type errors 0"))
+
+    def test_only_test_files_outside_stale_are_expected(self) -> None:
+        # stack.testFile decides (not *.spec.ts, not helpers); sub folders count; _stale/ never does
+        self.add_hidden("ABC-001.test.ts", "nested/ABC-002.test.tsx", "helper.ts", "fixtures/data.json",
+                        "ABC-009.spec.ts", "_stale/ABC-004.test.ts")
+        self.assertEqual(self.run_block(env={"FAKE_REPORT": vitest_passing(2)})[0], 0)
+        self.assertEqual(self.run_block(env={"FAKE_REPORT": vitest_passing(1)}),
+                         (1, "files 1 of 2 expected, 1 NOT RUN, load errors 0, tests 0 fail / 1 pass, type errors 0"))
+
+    def test_folder_without_test_files_still_passes(self) -> None:
+        # this package has no hidden test file (the other one may): nothing expected, a pass as before
+        self.add_hidden("helper.ts", "_stale/ABC-004.test.ts")
+        self.assertEqual(self.run_block(env={"FAKE_REPORT": vitest_passing(0)}),
+                         (0, "files 0, load errors 0, tests 0 fail / 0 pass, type errors 0"))
+
+    def test_not_run_line_has_counts_only(self) -> None:
+        self.add_hidden("ABC-001-secret.test.ts", "ABC-002-secret.test.ts")
+        _, out = self.run_block(env={"FAKE_REPORT": vitest_passing(0)})
+        self.assertNotIn("secret", out)
+        self.assertNotIn("ABC-00", out)
+
+    def test_pytest_profile_folder_ignored_by_the_config(self) -> None:
+        tsa.require_pytest(self)
+        self.set_stack(json.loads((REPO / ".claude/stacks/python-pytest.json").read_text()))
+        tsa.write_project(self.wt / "api")
+        (self.wt / "api/pyproject.toml").write_text(tsa.PYPROJECT.replace(
+            # pytest makes an --ignore-glob absolute against the folder it runs in (the package), so no leading */
+            'addopts = "--strict-markers"', 'addopts = "--strict-markers --ignore-glob=test/hidden/*"'))
+        hidden = self.wt / "api/test/hidden"
+        hidden.mkdir(parents=True)
+        (hidden / "abc_003_test.py").write_text(tsa.TEST_BODIES["pass"])
+        (hidden / "abc_004_test.py").write_text(tsa.TEST_BODIES["assertion"])
+        self.env = tsa.python3_shim(self.tmp) | {"FAKE_LOG": str(self.log)}
+        self.assertEqual(self.run_block("api"),
+                         (1, "files 0 of 2 expected, 2 NOT RUN, load errors 0, tests 0 fail / 0 pass"))
+
+    # ---- F1 follow-up: every file reported but no test ran; a count that is not an integer fails closed ----
+    def test_ts_all_skipped_is_no_test_ran(self) -> None:
+        # it.skip / describe.skipIf / a testNamePattern: the files are in the report, no test passed or failed
+        self.add_hidden("ABC-001.test.ts", "ABC-002.test.ts")
+        skipped = {"numFailedTests": 0, "numPassedTests": 0, "numPendingTests": 2, "testResults": [
+            {"status": "skipped", "assertionResults": [{"status": "skipped"}]} for _ in range(2)]}
+        self.assertEqual(self.run_block(env={"FAKE_REPORT": json.dumps(skipped)}),
+                         (1, "files 2, load errors 0, tests 0 fail / 0 pass, NO TEST RAN, type errors 0"))
+
+    def fake_grep(self, out: str) -> dict:
+        """A `grep` that, for the count (`grep -cE -- <regex>`), prints `out` and exits 2; any other call is real grep."""
+        real = shutil.which("grep")
+        bin_dir = self.tmp / "grepbin"
+        bin_dir.mkdir(exist_ok=True)
+        (bin_dir / "grep").write_text(
+            f'#!/bin/sh\nif [ "$1" = "-cE" ]; then printf "$FAKE_GREP_OUT"; exit 2; fi\nexec "{real}" "$@"\n')
+        (bin_dir / "grep").chmod(0o755)
+        return {"PATH": f"{bin_dir}{os.pathsep}{self.env['PATH']}", "FAKE_GREP_OUT": out}
+
+    def test_count_not_an_integer_fails_closed(self) -> None:
+        # before: "${expect:-0}" turned an empty count into "nothing expected" and the package could PASS
+        self.add_hidden("ABC-001-secret.test.ts")
+        for out in ("", "x", "1\\n2", "-1"):
+            with self.subTest(out=out):
+                env = self.fake_grep(out) | {"FAKE_REPORT": vitest_passing(1)}
+                self.assertEqual(self.run_block(env=env), (1, "hidden test files could not be counted"))
+                self.assertEqual(self.calls(), [])  # neither the runner nor the typecheck ran
+        self.assertNotIn("secret", self.plog.read_text())
+
+    def test_test_file_regex_starting_with_a_dash(self) -> None:
+        # `grep -cE -- <regex>`: a regex that starts with "-" is the pattern, not an option of grep
+        stack = json.loads((REPO / ".claude/stacks/ts-pnpm-vitest.json").read_text())
+        stack["testFile"] = r"-x\.test\.ts$"
+        self.set_stack(stack)
+        self.add_hidden("ABC-001-x.test.ts", "ABC-002-x.test.ts", "ABC-003.test.ts")
+        self.assertEqual(self.run_block(env={"FAKE_REPORT": vitest_passing(1)}),
+                         (1, "files 1 of 2 expected, 1 NOT RUN, load errors 0, tests 0 fail / 1 pass, type errors 0"))
+
 
 class RunPrivateSourceTest(unittest.TestCase):
     """What run_private takes from the profile (read from the script: it needs git, gh and a PR to run)."""
@@ -171,6 +272,52 @@ class RunPrivateSourceTest(unittest.TestCase):
         self.assertIn('private_package "$ROOT" "$wt" "$pkg" "$sub" "$plog"', body)
         for old in ("pnpm install", "vitest run", "typecheck:private", "*.test.ts"):
             self.assertNotIn(old, body)
+
+
+class RunPrivateNoHiddenFilesTest(unittest.TestCase):
+    """run_private with no hidden test file on this machine: SKIPPED before any git / gh call, never PASS or FAIL."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name).resolve()
+        self.root = self.tmp / "root"
+        for rel in (".claude/harness.json", ".specify/scripts/harness_config.py"):
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(REPO / rel, self.root / rel)
+        cfg = json.loads((self.root / ".claude/harness.json").read_text())
+        cfg["areas"]["testPrivate"] = [f"{p}/test/hidden" for p in cfg["packages"]]
+        (self.root / ".claude/harness.json").write_text(json.dumps(cfg))
+        self.folders = cfg["areas"]["testPrivate"]
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        self.log = self.tmp / "calls.log"
+        for prog in ("gh", "git"):
+            (bin_dir / prog).write_text(f'#!/bin/sh\necho "{prog} $*" >> "{self.log}"\nexit 1\n')
+            (bin_dir / prog).chmod(0o755)
+        self.env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"}
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def run_private(self) -> str:
+        body = re.search(r"^run_private\(\) \{$.*?^\}$", DISPATCH.read_text(encoding="utf-8"), re.S | re.M).group(0)
+        script = (f'set -euo pipefail\nROOT="$1"; DIR="$1/k8s/agents"; JOB_ID=t\n{body}\n'
+                  'run_private "$2" || echo "PRIVATE: SKIPPED (error while running hidden tests)"\n')
+        r = subprocess.run([BASH, "-c", script, "x", str(self.root), "https://example.invalid/pull/1"],
+                           env=self.env, capture_output=True, text=True)
+        return r.stdout.strip()
+
+    def test_no_hidden_folder(self) -> None:
+        self.assertEqual(self.run_private(), "PRIVATE: SKIPPED (no hidden tests on this machine)")
+        self.assertFalse(self.log.exists())
+
+    def test_only_stale_and_helper_files(self) -> None:
+        for d in self.folders:
+            (self.root / d / "_stale").mkdir(parents=True)
+            (self.root / d / "_stale/ABC-001.test.ts").write_text("// quarantined\n")
+            (self.root / d / "helper.ts").write_text("// not a test file\n")
+        self.assertEqual(self.run_private(), "PRIVATE: SKIPPED (no hidden tests on this machine)")
+        self.assertFalse(self.log.exists())
 
 
 if __name__ == "__main__":

@@ -253,19 +253,31 @@ fi
 # stack_adapter.py summary) plus ", type errors N"; returns 1 when a test failed, a file did not load, the report is
 # missing or the typecheck failed. "load error" (vitest) = a file with no test result at all (syntax error, import of a
 # module that cannot be found, an error at the top level); pytest: every error of the JUnit report.
+# It also counts the hidden test files of the folder (names matching stack.testFile, _stale/ left out) and passes the
+# count to the summary: a report with fewer files fails ("files 0 of 3 expected, 3 NOT RUN"), so a runner config that
+# never sees the folder is not a PASS; a report with every file but no test passed or failed ends ", NO TEST RAN" and
+# fails too. A count that is not a plain integer fails the package before anything runs (fail closed).
 private_package() {
-  local root="$1" wt="$2" pkg="$3" sub="$4" plog="$5" runner ext report out sum ok=0 tlog nerr pattern a
+  local root="$1" wt="$2" pkg="$3" sub="$4" plog="$5" runner ext report out sum ok=0 tlog nerr pattern a test_file_re expect
   local hc=(python3 "$root/.specify/scripts/harness_config.py") cmd=() tc=()
   runner="$("${hc[@]}" get stack.runner --root "$root")" || { echo "harness.json missing or invalid"; return 1; }
   ext=json; [[ "$runner" == pytest ]] && ext=xml
   report="$wt/private-$pkg.$ext"
+  test_file_re="$("${hc[@]}" get testFile --regex --root "$root")" || { echo "harness.json missing or invalid"; return 1; }
+  # hidden test files the runner must report: names matching stack.testFile (copy_private_tests left out _stale/ already)
+  expect="$(find "$wt/$pkg/$sub" -path "$wt/$pkg/$sub/_stale" -prune -o -type f -print 2>/dev/null | sed 's#.*/##' \
+    | grep -cE -- "$test_file_re" || true)"
+  if [[ ! "$expect" =~ ^[0-9]+$ ]]; then
+    echo "## $pkg: hidden test files could not be counted, nothing run" >> "$plog"
+    echo "hidden test files could not be counted"; return 1
+  fi
   out="$("${hc[@]}" argv private --set "dir=$sub" --set "report=$report" --root "$root")" \
     || { echo "harness.json missing or invalid"; return 1; }
   while IFS= read -r a; do cmd+=("$a"); done <<<"$out"
   echo "## $pkg: $runner" >> "$plog"
   (cd "$wt/$pkg" && "${cmd[@]}") >> "$plog" 2>&1 || true
   if [[ -s "$report" ]]; then
-    sum="$(python3 "$root/.specify/scripts/stack_adapter.py" summary --report "$report" --root "$root" 2>>"$plog")" || ok=1
+    sum="$(python3 "$root/.specify/scripts/stack_adapter.py" summary --report "$report" --expect-files "$expect" --root "$root" 2>>"$plog")" || ok=1
   else
     sum="no $runner report ($runner crashed)"; ok=1
   fi

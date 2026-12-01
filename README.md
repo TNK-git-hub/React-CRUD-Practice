@@ -116,8 +116,9 @@ The pod (`run.sh`), CI (`ci/local-ci.sh`, `red_check.py`), the hooks and `dispat
 | `frontend` scripts `lint`, `typecheck`, `typecheck:test`, `build`; `backend` scripts `typecheck:test`, `build`; `test` in both | `ci/local-ci.sh`, code-gate, the agents' allowed commands |
 | `typecheck:private` in each package (type check of `test/private`); optionally `test:private` | `dispatch.sh` hidden tests; you, by hand |
 | Vitest in each package (`pnpm exec vitest run`, JSON reporter) | RED gate, red-check, hidden tests |
-| A Vitest config that **excludes `test/private`** | `pnpm test` runs everything else: without the exclusion the gates would run hidden tests |
+| Each package's `test` script leaves out `test/private` (e.g. `vitest run --exclude 'test/private/**'`); the **Vitest config must NOT exclude it**; so **every other tool that reads that config must ignore `test/private` itself** (Stryker: see below) | the gates run `pnpm test`, which must not run hidden tests; the hidden-test run (`pnpm exec vitest run test/private`) uses the same Vitest config, so a config that excludes the folder sees 0 files (`dispatch.sh`: `files 0 of N expected, N NOT RUN`, a FAIL). A tool that reads the config without the `test` script's exclusion runs the hidden tests whenever the folder exists, i.e. on your machine |
 | Stryker in each package (`pnpm exec stryker run --mutate …`) | pod REVIEW (mutation score ≥ `MUTATION_MIN`) |
+| `stryker.config.mjs` in each package names its runner: `plugins: ['@stryker-mutator/vitest-runner']`, and ignores the hidden tests: `ignorePatterns: ['test/private']` | with pnpm's isolated `node_modules`, Stryker does not find the runner on its own; the name resolves through pnpm's default `hoistPattern`, so do not set `hoist: false` or narrow `hoistPattern`. Stryker's Vitest runner reads the Vitest config, not the `test` script: without `ignorePatterns` a local run (the `mutation-testing` skill) executes the hidden tests and prints their names into its output and into `reports/mutation/*.json`, which agents read |
 | ESLint in `frontend` (`pnpm exec eslint --quiet <file>`) | `lint-changed.mjs` |
 | Test files `*.test.ts` / `*.test.tsx` in `<package>/test/public/`, each test name starting with a scenario ID | RED gate, scenario gate, red-check, `spec_check --stage archive` |
 
@@ -277,7 +278,7 @@ ci/                           local-ci.sh (the pipeline of `pnpm ci:local`)
 | `python3 .specify/scripts/next_change.py [--name <kebab-name>] [--json]` | next change number |
 | `python3 .specify/scripts/harness_config.py get <key> [--regex\|--list\|--json\|--count]` | read the areas / the stack profile |
 | `python3 .specify/scripts/harness_config.py argv <command> [--index N] [--set NAME=VALUE]... [--files F...]` | argv of a profile command |
-| `python3 .specify/scripts/stack_adapter.py summary --report <file>` | counts of a test report |
+| `python3 .specify/scripts/stack_adapter.py summary --report <file> [--expect-files N]` | counts of a test report; fewer files than N: `NOT RUN`, exit 1 |
 | `python3 .claude/skills/spec-archive/scripts/change.py status\|sync\|archive --change <c> [--dry-run]` | main session only, through `/spec-archive` |
 | `bash k8s/agents/dispatch.sh <job-id> <task-file\|-> --title "<t>" [--mode full\|code-only] [--base <b>] [--change NNN-x [--tasks T001,T002] \| --bug <id>] [--no-wait] [--no-private] [--dry-run]` | last line `RESULT: …` |
 | `bash k8s/agents/collect.sh <job-id> [--log <file>] [--base <b>] [--dry-run]` | normally called by `dispatch.sh` |
@@ -332,7 +333,7 @@ as harness files.
 | `approval.py verify` exits 1 | the gate is missing or a file changed since the approval (it prints a diff against `.approved/`): review, then approve again in your own terminal |
 | `approval.py verify` exits 2 | a file or heading the gate hashes is missing, or `approval.json` is broken |
 | `PRIVATE: SKIPPED (…)` | the reason is in brackets: no hidden tests on this machine, the PR branch cannot be read, the install failed, or `harness.json` is invalid. Not a pass |
-| `PRIVATE: FAIL (…)` | the log is `k8s/agents/logs/<job-id>-private-<time>.log`, **for you only**: never pass it to an agent; decide yourself |
+| `PRIVATE: FAIL (…)` | the log is `k8s/agents/logs/<job-id>-private-<time>.log`, **for you only**: never pass it to an agent; decide yourself. `files N of M expected, K NOT RUN`: the runner never saw K hidden test files, usually because the runner config excludes the folder (see [What your app must provide](#what-your-app-must-provide)). `…, NO TEST RAN`: every hidden test file was reported but no test passed or failed (all skipped, or the report gives no counts). Known limits: the check compares counts, not paths, so an extra file the runner collects (a `*.spec.ts`, a file reported twice) can hide a missing one; pytest keys a test by the file where the test function is defined, so tests inherited from a class in another file can give a false NOT RUN |
 | red-check FAIL | the branch history is not test commit (failing) → code: see the printed reason, rebuild the commits in that order |
 | Pod `RESULT: FAILED reason=…` | full log in `k8s/agents/logs/<job-id>-<time>.log`; the pod stays 10 minutes (`kubectl logs job/agent-<job-id>`); with `artifact=ready` a draft PR is opened |
 | `CHECKS: TIMEOUT` | look at the run in the Actions tab (queued or stuck) |
