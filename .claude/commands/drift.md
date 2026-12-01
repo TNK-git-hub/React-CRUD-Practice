@@ -36,12 +36,10 @@ only the files that changed:
 3. **Folder trees and lists.** The layout in `.claude/CLAUDE.md` must match the real
    files under `.claude/` and `docs/`. Every command in `.claude/commands/` and every
    skill in `.claude/skills/` must be listed there.
-4. **Diagram.** In `docs/BaseHarness.drawio`, read the `value` labels of the cells. Folder,
-   file, and command names in the diagram must match the real ones.
-5. **README.** In `.claude/README.md`, the commands and skills tables, the Mermaid flow,
+4. **README.** In `.claude/README.md`, the commands and skills tables, the Mermaid flow,
    and the folder tree, in both the Vietnamese and the English version, must match the
-   real files and `.claude/CLAUDE.md`.
-6. **Rules that disagree.** Two files must not give different answers to the same
+   real files and `.claude/CLAUDE.md` (fix the README, never `.claude/CLAUDE.md`).
+5. **Rules that disagree.** Two files must not give different answers to the same
    question (for example, `CLAUDE.md` and a command naming different folders for the
    same thing).
 
@@ -83,8 +81,8 @@ If there are none, say so and stop.
 
 1. If the user approved a plan with fixes, invoke the `harness-update` skill with them.
    Apply only those fixes, leaving out the open points, with the smallest edit that
-   fixes each one; in the `.drawio` file, change only the `value` text of the cell. The skill then re-checks the harness once and writes
-   one harness log for the fixes.
+   fixes each one. The skill then re-checks the harness once and writes one harness log
+   for the fixes.
 2. If no fix was chosen, or the user cancelled, change nothing and write no log.
 3. Do not commit.
 4. Tell the user: what you fixed, what was skipped, every finding where the user said

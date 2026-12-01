@@ -13,5 +13,5 @@ Example of a filled-in log (remove this comment in the real log):
 - Request: add a `/harness-mod <changes>` command that stops when the argument is empty, always confirms with AskUserQuestion, and uses the `harness-update` skill; make `harness-update` write one log file per harness change.
 - Changed: `.claude/commands/harness-mod.md` (new), `.claude/skills/harness-update/SKILL.md` (new step 4: write the harness log; report names the log)
 - Synced: `.claude/CLAUDE.md` (layout lists `harness-mod.md`; `log/harness/` described as decided), `.claude/commands/drift.md` and `harness-update` (skip logs when searching for old forms, since logs keep old names)
-- Open: `docs/BaseHarness.drawio` has no `/harness-mod` cell (diagram left as is by the user); `context/log/event/` format still undecided; `/drift` applies fixes without writing a harness log
+- Open: `context/log/event/` format still undecided
 -->

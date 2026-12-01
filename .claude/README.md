@@ -73,7 +73,6 @@ flowchart TD
     └── harness-update/
         └── SKILL.md    # skill harness-update
 docs/
-├── BaseHarness.drawio  # sơ đồ cấu trúc và luồng làm việc
 └── requirements/       # dev đặt yêu cầu của khách vào đây
 ```
 
@@ -150,7 +149,6 @@ flowchart TD
     └── harness-update/
         └── SKILL.md    # harness-update skill
 docs/
-├── BaseHarness.drawio  # structure and workflow diagram
 └── requirements/       # the developer puts the customer's requirements here
 ```
 

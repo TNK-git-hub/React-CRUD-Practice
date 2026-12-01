@@ -38,13 +38,10 @@ name, term, and rule it touched. Then check:
    `@` imports) must point to a real file or folder.
 5. **Commands and skills.** Any command or skill that reads, writes, or names what changed
    (for example `/onboard`, `/drift`, this skill) must still be correct.
-6. **Diagram.** In `docs/BaseHarness.drawio`, folder, file, and command names in the cell
-   `value` labels must match the real ones. Change only the `value` text. If the change
-   needs a new shape or a new arrow, tell the user instead of drawing it.
-7. **README.** In `.claude/README.md`, the commands and skills tables, the Mermaid flow,
+6. **README.** In `.claude/README.md`, the commands and skills tables, the Mermaid flow,
    and the folder tree, in both the Vietnamese and the English version, must match the
-   real files and `.claude/CLAUDE.md`.
-8. **Rules that disagree.** Two files must not give different answers to the same question.
+   real files and `.claude/CLAUDE.md` (fix the README, never `.claude/CLAUDE.md`).
+7. **Rules that disagree.** Two files must not give different answers to the same question.
 
 ## 3. Apply the fixes
 

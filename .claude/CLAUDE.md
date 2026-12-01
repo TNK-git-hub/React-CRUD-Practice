@@ -12,7 +12,9 @@ and traceable to that spec.
 
 ## Current state
 
-The folder layout follows `docs/BaseHarness.drawio` (the source of truth for structure):
+The folder layout below is the source of truth for structure. `.claude/README.md` repeats
+it, with the commands, skills, and flow, for people to read; when the two differ, update
+the README to match this file, never the other way round:
 
 ```
 .claude/
@@ -42,11 +44,10 @@ The folder layout follows `docs/BaseHarness.drawio` (the source of truth for str
     harness-update/
       SKILL.md           # used on every harness change: re-checks the harness, syncs related spots (e.g. this layout), and writes the harness log
 docs/
-  BaseHarness.drawio     # structure and workflow diagram
   requirements/          # the developer puts the customer's requirements here
 ```
 
-The workflow is still being defined. The diagram names two entry cases: a greenfield
+The workflow is still being defined. The workflow has two entry cases: a greenfield
 project (a person provides the initial software requirements) and a brownfield project
 (a person provides the customer's existing repository). The constitution templates are
 written (headings plus a `- ` bullet under each saying what to fill in; `mission.md` and
