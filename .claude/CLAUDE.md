@@ -47,7 +47,7 @@ docs/
   requirements/          # the developer puts the customer's requirements here
 ```
 
-The workflow is still being defined. The workflow has two entry cases: a greenfield
+The workflow is still being defined. It has two entry cases: a greenfield
 project (a person provides the initial software requirements) and a brownfield project
 (a person provides the customer's existing repository). The constitution templates are
 written (headings plus a `- ` bullet under each saying what to fill in; `mission.md` and
