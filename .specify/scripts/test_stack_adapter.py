@@ -385,5 +385,227 @@ class RequirePytestTest(unittest.TestCase):
         self.assertIn("HARNESS_REQUIRE_PYTEST=1 but pytest is not installed", r.stdout + r.stderr)
 
 
+# ---- summary --expect-files: hidden test files the runner never saw (F1) ----
+def vitest_passing(n: int) -> dict:
+    return {"numFailedTests": 0, "numPassedTests": n,
+            "testResults": [{"status": "passed", "assertionResults": [{"status": "passed"}]} for _ in range(n)]}
+
+
+class ExpectFilesTest(unittest.TestCase):
+    """summary --expect-files N: fewer files in the report than hidden test files in the folder = NOT RUN, exit 1."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def cli(self, report: str, *opts: str, stack: dict | None = None, name: str = "r.json") -> tuple[int, str, str]:
+        p = self.tmp / name
+        p.write_text(report)
+        cfg = hc.load(REPO)
+        if stack is not None:
+            cfg["stack"] = stack
+        conf = self.tmp / "harness.json"
+        conf.write_text(json.dumps(cfg))
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = sa.main(["summary", "--report", str(p), "--config", str(conf), *opts])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_zero_of_n_files_is_not_run(self) -> None:
+        # F1: a Vitest config that excludes the folder + --passWithNoTests = an empty report that used to pass
+        self.assertEqual(self.cli(json.dumps(vitest_passing(0)), "--expect-files", "3")[:2],
+                         (1, "files 0 of 3 expected, 3 NOT RUN, load errors 0, tests 0 fail / 0 pass\n"))
+
+    def test_fewer_files_than_expected_is_not_run(self) -> None:
+        self.assertEqual(self.cli(json.dumps(vitest_passing(2)), "--expect-files", "3")[:2],
+                         (1, "files 2 of 3 expected, 1 NOT RUN, load errors 0, tests 0 fail / 2 pass\n"))
+
+    def test_exact_match_prints_the_line_as_before(self) -> None:
+        self.assertEqual(self.cli(json.dumps(vitest_passing(2)), "--expect-files", "2")[:2],
+                         (0, "files 2, load errors 0, tests 0 fail / 2 pass\n"))
+
+    def test_more_files_than_expected_is_not_an_error(self) -> None:
+        # the runner may also collect a *.spec.ts, which stack.testFile does not count
+        self.assertEqual(self.cli(json.dumps(vitest_passing(3)), "--expect-files", "2")[:2],
+                         (0, "files 3, load errors 0, tests 0 fail / 3 pass\n"))
+
+    def test_nothing_expected_and_nothing_run_passes(self) -> None:
+        self.assertEqual(self.cli(json.dumps(vitest_passing(0)), "--expect-files", "0")[:2],
+                         (0, "files 0, load errors 0, tests 0 fail / 0 pass\n"))
+
+    def test_without_the_option_nothing_changes(self) -> None:
+        self.assertEqual(self.cli(json.dumps(vitest_passing(0)))[:2],
+                         (0, "files 0, load errors 0, tests 0 fail / 0 pass\n"))
+
+    def test_not_run_and_failing_tests_are_both_shown(self) -> None:
+        report = {"numFailedTests": 1, "numPassedTests": 0,
+                  "testResults": [{"status": "failed", "assertionResults": [{"status": "failed"}]}]}
+        self.assertEqual(self.cli(json.dumps(report), "--expect-files", "2")[:2],
+                         (1, "files 1 of 2 expected, 1 NOT RUN, load errors 0, tests 1 fail / 0 pass\n"))
+
+    def test_not_run_line_has_counts_only(self) -> None:
+        report = {"numFailedTests": 0, "numPassedTests": 1, "testResults": [
+            {"name": "/wt/backend/test/hidden/ABC-001-secret.test.ts", "status": "passed",
+             "assertionResults": [{"status": "passed", "fullName": "ABC-001-S1 secret scenario"}]}]}
+        _, out, err = self.cli(json.dumps(report), "--expect-files", "2")
+        self.assertNotIn("secret", out + err)
+        self.assertNotIn("ABC-001", out + err)
+
+    def test_pytest_files_are_distinct_testcase_files(self) -> None:
+        # JUNIT: 7 distinct files (e_test.py, g_test.py have 2 testcases each); collection errors are files too
+        self.assertEqual(self.cli(JUNIT, "--expect-files", "7", stack=PY_STACK, name="r.xml")[:2],
+                         (1, "files 7, load errors 5, tests 1 fail / 2 pass\n"))
+        self.assertEqual(self.cli(JUNIT, "--expect-files", "9", stack=PY_STACK, name="r.xml")[:2],
+                         (1, "files 7 of 9 expected, 2 NOT RUN, load errors 5, tests 1 fail / 2 pass\n"))
+
+    def test_pytest_empty_report_is_not_run(self) -> None:
+        empty = '<testsuites><testsuite name="pytest" tests="0" /></testsuites>'
+        self.assertEqual(self.cli(empty, "--expect-files", "2", stack=PY_STACK, name="r.xml")[:2],
+                         (1, "files 0 of 2 expected, 2 NOT RUN, load errors 0, tests 0 fail / 0 pass\n"))
+        one = '<testsuites><testsuite><testcase file="test/hidden/a_test.py" name="t"/></testsuite></testsuites>'
+        self.assertEqual(self.cli(one, "--expect-files", "1", stack=PY_STACK, name="r.xml")[:2],
+                         (0, "files 1, load errors 0, tests 0 fail / 1 pass\n"))
+
+    def test_bad_count_is_a_usage_error(self) -> None:
+        for bad in ("-1", "x", "1.5", ""):
+            with self.subTest(bad), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                sa.main(["summary", "--report", str(self.tmp / "r.json"), "--expect-files", bad])
+            self.assertEqual(cm.exception.code, 2)
+
+
+class RealPytestExpectFilesTest(unittest.TestCase):
+    """The python-pytest private argv on a folder pytest never collects: the report has fewer files (F1)."""
+
+    def setUp(self) -> None:
+        require_pytest(self)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name).resolve()
+        self.pkg = self.tmp / "api"
+        write_project(self.pkg)
+        self.env = python3_shim(self.tmp)
+        self.hidden = self.pkg / "test/hidden"
+        self.hidden.mkdir(parents=True)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def summary(self, expected: int) -> tuple[int, str]:
+        report = self.tmp / "private-api.xml"
+        argv = hc.command_argv(PY_STACK, "private", values={"dir": "test/hidden", "report": str(report)})
+        subprocess.run(argv, cwd=self.pkg, env=self.env, capture_output=True, text=True)
+        cfg = hc.load(REPO)
+        cfg["stack"] = PY_STACK
+        conf = self.tmp / "harness.json"
+        conf.write_text(json.dumps(cfg))
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            code = sa.main(["summary", "--report", str(report), "--config", str(conf),
+                            "--expect-files", str(expected)])
+        return code, out.getvalue()
+
+    def test_config_that_ignores_the_folder_is_not_run(self) -> None:
+        (self.hidden / "abc_003_test.py").write_text(TEST_BODIES["pass"])
+        (self.hidden / "abc_004_test.py").write_text(TEST_BODIES["assertion"])
+        (self.pkg / "pyproject.toml").write_text(PYPROJECT.replace(
+            # pytest makes an --ignore-glob absolute against the folder it runs in (the package), so no leading */
+            'addopts = "--strict-markers"', 'addopts = "--strict-markers --ignore-glob=test/hidden/*"'))
+        self.assertEqual(self.summary(2),
+                         (1, "files 0 of 2 expected, 2 NOT RUN, load errors 0, tests 0 fail / 0 pass\n"))
+
+    def test_file_without_any_test_is_not_run(self) -> None:
+        # pytest writes no <testcase> for a *_test.py without tests (vitest fails such a file: not a pass either)
+        (self.hidden / "abc_003_test.py").write_text(TEST_BODIES["pass"])
+        (self.hidden / "abc_004_test.py").write_text("X = 1\n")
+        self.assertEqual(self.summary(2),
+                         (1, "files 1 of 2 expected, 1 NOT RUN, load errors 0, tests 0 fail / 1 pass\n"))
+
+    def test_every_file_reported_passes(self) -> None:
+        (self.hidden / "abc_003_test.py").write_text(TEST_BODIES["pass"])
+        self.assertEqual(self.summary(1), (0, "files 1, load errors 0, tests 0 fail / 1 pass\n"))
+
+
+# ---- summary --expect-files: every file reported but no test passed or failed = NO TEST RAN (F1 follow-up) ----
+def vitest_skipped(n: int) -> dict:
+    return {"numFailedTests": 0, "numPassedTests": 0, "numPendingTests": n,
+            "testResults": [{"status": "skipped", "assertionResults": [{"status": "skipped"}]} for _ in range(n)]}
+
+
+class NoTestRanTest(unittest.TestCase):
+    """summary --expect-files N > 0: every file reported, no test passed or failed = NO TEST RAN, exit 1."""
+
+    setUp, tearDown, cli = ExpectFilesTest.setUp, ExpectFilesTest.tearDown, ExpectFilesTest.cli
+
+    def test_all_skipped_is_no_test_ran(self) -> None:
+        self.assertEqual(self.cli(json.dumps(vitest_skipped(2)), "--expect-files", "2")[:2],
+                         (1, "files 2, load errors 0, tests 0 fail / 0 pass, NO TEST RAN\n"))
+
+    def test_counts_the_report_does_not_give_are_no_test_ran(self) -> None:
+        # vitest report without numPassedTests / numFailedTests: "?" as before, and no proof that a test ran
+        report = {"testResults": [{"status": "passed", "assertionResults": [{"status": "passed"}]}]}
+        self.assertEqual(self.cli(json.dumps(report), "--expect-files", "1")[:2],
+                         (1, "files 1, load errors 0, tests ? fail / ? pass, NO TEST RAN\n"))
+        # without an expectation the same report gives the line and exit code of before
+        self.assertEqual(self.cli(json.dumps(report))[:2], (0, "files 1, load errors 0, tests ? fail / ? pass\n"))
+
+    def test_zero_expected_with_no_test_is_unchanged(self) -> None:
+        for opts in (("--expect-files", "0"), ()):
+            with self.subTest(opts=opts):
+                self.assertEqual(self.cli(json.dumps(vitest_skipped(2)), *opts)[:2],
+                                 (0, "files 2, load errors 0, tests 0 fail / 0 pass\n"))
+
+    def test_one_test_that_ran_is_enough(self) -> None:
+        report = vitest_skipped(2)
+        report["numPassedTests"] = 1
+        self.assertEqual(self.cli(json.dumps(report), "--expect-files", "2")[:2],
+                         (0, "files 2, load errors 0, tests 0 fail / 1 pass\n"))
+        report = vitest_skipped(2) | {"numFailedTests": 1}
+        self.assertEqual(self.cli(json.dumps(report), "--expect-files", "2")[:2],
+                         (1, "files 2, load errors 0, tests 1 fail / 0 pass\n"))
+
+    def test_not_run_takes_precedence(self) -> None:
+        self.assertEqual(self.cli(json.dumps(vitest_skipped(1)), "--expect-files", "2")[:2],
+                         (1, "files 1 of 2 expected, 1 NOT RUN, load errors 0, tests 0 fail / 0 pass\n"))
+
+    def test_only_load_errors_is_no_test_ran(self) -> None:
+        report = {"numFailedTests": 0, "numPassedTests": 0, "testResults": [{"status": "failed", "assertionResults": []}]}
+        self.assertEqual(self.cli(json.dumps(report), "--expect-files", "1")[:2],
+                         (1, "files 1, load errors 1, tests 0 fail / 0 pass, NO TEST RAN\n"))
+
+    def test_pytest_all_skipped_is_no_test_ran(self) -> None:
+        # the pytest parser never gives None: it counts <testcase> elements; a <skipped> one is neither pass nor fail
+        junit = ('<testsuites><testsuite>'
+                 '<testcase file="test/hidden/a_test.py" name="t"><skipped message="later"/></testcase>'
+                 '<testcase file="test/hidden/b_test.py" name="t"><skipped message="later"/></testcase>'
+                 '</testsuite></testsuites>')
+        self.assertEqual(self.cli(junit, "--expect-files", "2", stack=PY_STACK, name="r.xml")[:2],
+                         (1, "files 2, load errors 0, tests 0 fail / 0 pass, NO TEST RAN\n"))
+
+    def test_no_test_ran_line_has_counts_only(self) -> None:
+        report = vitest_skipped(1)
+        report["testResults"][0] |= {"name": "/wt/backend/test/hidden/ABC-001-secret.test.ts"}
+        report["testResults"][0]["assertionResults"][0]["fullName"] = "ABC-001-S1 secret scenario"
+        code, out, err = self.cli(json.dumps(report), "--expect-files", "1")
+        self.assertEqual(code, 1)
+        self.assertNotIn("secret", out + err)
+        self.assertNotIn("ABC-001", out + err)
+
+
+class RealPytestNoTestRanTest(unittest.TestCase):
+    """Real pytest, a skip marker on every test of the hidden folder: NO TEST RAN."""
+
+    setUp, tearDown = RealPytestExpectFilesTest.setUp, RealPytestExpectFilesTest.tearDown
+    summary = RealPytestExpectFilesTest.summary
+
+    def test_all_skipped_is_no_test_ran(self) -> None:
+        skipped = 'import pytest\n\n\n@pytest.mark.skip(reason="later")\ndef test_later():\n    assert False\n'
+        (self.hidden / "abc_003_test.py").write_text(skipped)
+        (self.hidden / "abc_004_test.py").write_text(skipped)
+        self.assertEqual(self.summary(2),
+                         (1, "files 2, load errors 0, tests 0 fail / 0 pass, NO TEST RAN\n"))
+
+
 if __name__ == "__main__":
     unittest.main()
