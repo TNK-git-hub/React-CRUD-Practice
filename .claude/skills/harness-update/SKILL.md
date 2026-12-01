@@ -72,9 +72,9 @@ Read the template `.claude/template/archive/log/harness/YYYYMMDD_HHMMPGGMM_short
 and their order, replace each hint with the real content, and remove the example comment.
 
 Then append one line to `.claude/change-summary/harness.jsonl` in the form of the template
-`.claude/template/change-summary/harness.jsonl` (one compact JSON object, no spaces, no line
+`.claude/template/change-summary/harness.jsonl` (one compact JSON object, no spaces between fields and items, no line
 breaks inside it):
-`{"timestamp":"YYYYMMDD_HHMMPGGMM","name":"<short-name>","changed":["<item>", ...]}`, where
+`{"timestamp":"YYYYMMDD_HHMMPGGMM","name":"<short-name>","changed":["<item>",...]}`, where
 `timestamp` and `name` are the parts of the log's file name, and `changed` holds the items
 of the log's `Changed:` line, one per file, as written there. Never edit or reorder
 existing lines.

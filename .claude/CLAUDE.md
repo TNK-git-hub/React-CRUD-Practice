@@ -96,10 +96,10 @@ taken from the system clock (`date +"%Y%m%d %H%M %z"`). E.g. `20261130_1645P0700
 - `context/features/` — one folder per feature (`YYYYMMDD_HHMMPGGMM_featureName/`, e.g.
   `20261130_1645P0700_product-review/`), holding its `spec.md` and later `plan.md` and other files.
 - `change-summary/harness.jsonl` — one line per harness change, oldest first:
-  `{"timestamp":"YYYYMMDD_HHMMPGGMM","name":"<short-name>","changed":["<one item per file>", ...]}`;
+  `{"timestamp":"YYYYMMDD_HHMMPGGMM","name":"<short-name>","changed":["<one item per file>",...]}`;
   `changed` repeats the log's `Changed:` line split per file. Appended by the `harness-update`
   skill right after it writes the log, in the form of `template/change-summary/harness.jsonl`
-  (compact JSON, no spaces); old lines are never edited.
+  (compact JSON, no spaces between fields and items); old lines are never edited.
 - `change-summary/features.jsonl`, `change-summary/event.jsonl` — empty; their format and
   which commands write them are not decided yet.
 - `archive/log/harness/` — record of changes to the harness itself: one file per change,
