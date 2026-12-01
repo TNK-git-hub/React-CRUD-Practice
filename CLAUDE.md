@@ -1,8 +1,22 @@
 # AI-native harness
 
-Harness skeleton (spec, code, test, CI, agent pod), no app code yet. An app built on this skeleton is a pnpm monorepo of `frontend/` (Next.js 16 App Router, React 19, TanStack Query, Tailwind) and `backend/` (NestJS, TypeORM, PostgreSQL, Redis).
+Harness skeleton (spec, code, test, CI, agent pod), no app code yet. An app built on this skeleton is a pnpm monorepo of the packages in `.claude/harness.json` (`frontend/`, `backend/`); its frameworks and storage are declared in section "App stack" below, and nowhere else.
 
-Before writing frontend code, read `frontend/AGENTS.md`: this Next.js version differs from what you may know; read the docs in `node_modules/next/dist/docs/`.
+## App stack
+None declared on this branch: harness-base holds no app. The base branch of a project fills in this section once, with
+the items below; every other harness file points here instead of naming a framework. The test runner and the test /
+lint / typecheck commands are not declared here: they are the stack profile in `.claude/harness.json` (`stack`).
+- Packages: one line per package of `.claude/harness.json`: language, framework and version, main libraries.
+- Storage: database, cache, queue, file storage (or "none"), and the command that starts them locally.
+- Test notes: the file name and test environment of UI component tests, the testing library, and what tests may mock
+  besides HTTP (e.g. a framework's router module). Test file names must match `stack.testFile` in
+  `.claude/harness.json`, otherwise the RED gate and red-check do not see them. The planner copies this item into
+  `## Test Strategy` of the change's `plan.md`, so agents that read only `specs/` get it too.
+- Agent notes: framework-specific instructions for agents (docs to read before writing code, versions that differ
+  from what a model may know).
+
+While this section is empty, the `plan.md` of the first change proposes the stack (constitution, Principle IV) and the
+user approves it with the plan; the user then writes it here on the project's base branch (a harness file).
 
 ## Commands
 - Public tests (CI runs them, they must pass): `pnpm test`
@@ -11,13 +25,13 @@ Before writing frontend code, read `frontend/AGENTS.md`: this Next.js version di
   `test/public/`). The `guard.mjs` hook blocks every other form of the test command, and blocks `test:private` / `typecheck:private` for every role.
 - Lint: `pnpm lint`. Frontend typecheck: `pnpm --filter frontend typecheck`
 - Typecheck test files (strict, constitution Principle IV; CI runs it): `pnpm --filter backend typecheck:test`, `pnpm --filter frontend typecheck:test` (`tsconfig.test.json`: `src` + `test/public`, never `test/private`)
-- UI tests (webapp-testing): run Python with `.venv/bin/python`. Run `pnpm db:up` first to have a DB.
+- UI tests (webapp-testing): run Python with `.venv/bin/python`. Start the storage first, as the "Storage" item of `## App stack` says.
 - UI test scripts go in `frontend/test/e2e/`. CI does not run them yet.
 
 ## Test conventions
 - Framework: Vitest for both packages.
-- New tests go in `<package>/test/public/`, file name `*.test.ts` (React components: `*.test.tsx`).
-- React component tests: first line of the file `// @vitest-environment jsdom`, use `@testing-library/react` + `@testing-library/user-event`, `cleanup` after each test. Mock only external things (HTTP, `next/navigation`), never the app's components.
+- New tests go in `<package>/test/public/`, file name `*.test.ts` (UI components: the file name the "Test notes" item of `## App stack` gives).
+- UI component tests: set up as the "Test notes" item of `## App stack` says (test environment, testing library, cleanup). Mock only external things (HTTP and what that item lists), never the app's components.
 - Do not read, edit or create files in `test/private/`.
 - Mock only slow or external things (HTTP, DB, Redis). Do not assert on mocks.
 - Do not change production code to make a test pass. If you suspect a bug, report it with evidence.

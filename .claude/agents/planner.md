@@ -30,8 +30,10 @@ Rules:
   and the line `## Clarifications` — the ADRs and `## Data Model` — and never add a `## ` heading. The hook blocks
   everything else. If the spec is wrong or incomplete, stop and report what is wrong — never adjust the spec to fit
   the plan.
-- The first change of an app chooses the stack in `plan.md` and must name the strictest type-checking mode
-  (constitution, Principle IV). `plan.md` follows
+- The stack is the one declared in section "App stack" of the root `CLAUDE.md`. When that section is empty, the first
+  change of an app proposes the stack in `plan.md`. Every `plan.md` names the strictest type-checking mode of the
+  stack (constitution, Principle IV). Copy the "Test notes" item of that section into `## Test Strategy` of `plan.md`
+  (environment, naming, what may be mocked), so agents that read only `specs/` get them. `plan.md` follows
   `.specify/templates/overrides/plan-template.md` and fills in every subsection of `## Test Strategy` (runner and
   commands, environment, naming, test level per scenario type, data safety with a guard against dev data);
   unknowns are `[NEEDS CLARIFICATION]`. The TEST harness reads that section.

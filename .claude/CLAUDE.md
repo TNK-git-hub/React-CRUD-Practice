@@ -207,7 +207,7 @@ clarify / spec round. `/spec-archive` runs only after the CODE and TEST harnesse
 - Red test: fix the code, never edit the test to make it green.
 - Never invent limits, numbers or permissions: mark unclear points `[NEEDS CLARIFICATION]`.
 - Delete data exactly as the policy in `specs/_system/nfr.md` says; no policy yet → write `[NEEDS CLARIFICATION]`, do not pick one.
-- The stack is the existing one of this repo (root `CLAUDE.md`: Next.js 16, NestJS, TypeORM, PostgreSQL, Redis, Vitest); a `plan.md` never changes it without the user's approval.
+- The stack is the one declared in section "App stack" of the root `CLAUDE.md`. When that section is empty, the `plan.md` of the first change proposes one (constitution, Principle IV) and the user approves it with the plan; a `plan.md` never changes a declared stack without the user's approval.
 - Push only when the user asks (root `CLAUDE.md`). Agent pods never push: they print their `agent/*` branch as an artifact,
   and `k8s/agents/collect.sh` on the host checks it again, pushes the branch and opens the PR.
 - Never hand-edit `.claude/skills/speckit-*` or core templates: put changes in `tools/speckit-level4/` or `.specify/templates/overrides/`.
