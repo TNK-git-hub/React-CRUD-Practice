@@ -3,20 +3,44 @@
 Harness skeleton (spec, code, test, CI, agent pod), no app code yet. An app built on this skeleton is a pnpm monorepo of the packages in `.claude/harness.json` (`frontend/`, `backend/`); its frameworks and storage are declared in section "App stack" below, and nowhere else.
 
 ## App stack
-None declared on this branch: harness-base holds no app. The base branch of a project fills in this section once, with
-the items below; every other harness file points here instead of naming a framework. The test runner and the test /
-lint / typecheck commands are not declared here: they are the stack profile in `.claude/harness.json` (`stack`).
-- Packages: one line per package of `.claude/harness.json`: language, framework and version, main libraries.
-- Storage: database, cache, queue, file storage (or "none"), and the command that starts them locally.
-- Test notes: the file name and test environment of UI component tests, the testing library, and what tests may mock
-  besides HTTP (e.g. a framework's router module). Test file names must match `stack.testFile` in
-  `.claude/harness.json`, otherwise the RED gate and red-check do not see them. The planner copies this item into
-  `## Test Strategy` of the change's `plan.md`, so agents that read only `specs/` get it too.
-- Agent notes: framework-specific instructions for agents (docs to read before writing code, versions that differ
-  from what a model may know).
-
-While this section is empty, the `plan.md` of the first change proposes the stack (constitution, Principle IV) and the
-user approves it with the plan; the user then writes it here on the project's base branch (a harness file).
+Declared once on `todo-base`; every other harness file points here. The test runner and the test / lint / typecheck
+commands are not declared here: they are the stack profile in `.claude/harness.json` (`stack`). Exact versions are
+pinned in each package's `package.json` (lockfile `pnpm-lock.yaml` committed). Agents never add, remove or upgrade a
+dependency (`package.json` is a harness file): use what is installed.
+- Packages:
+  - `backend`: Node.js 22 (>= 22.18), TypeScript 6.0 (strictest flags, `backend/tsconfig.json`), ESM, Express 5.3,
+    Zod 4.6 (request validation). `src/app.ts` exports `createApp()`; `src/main.ts` only starts the server on `PORT`
+    (default 3000). Build: `tsc -p tsconfig.build.json` into `dist/`.
+  - `frontend`: React 19.3, Vite 8.4 (`@vitejs/plugin-react` 6.3), TypeScript 6.0 (strictest flags,
+    `frontend/tsconfig.json`), ESM. `index.html` → `src/main.tsx` → `src/App.tsx`. The dev server (port 5173) proxies
+    `/api` to `http://localhost:3000`. ESLint 10 flat config (`eslint.config.js`: typescript-eslint 8
+    `strictTypeChecked`, eslint-plugin-react-hooks 7).
+- Storage: none. Data lives in memory in the backend process and is lost when it restarts. Start the app locally:
+  `pnpm dev` (backend on 3000, frontend on 5173); no storage to start.
+- Test notes:
+  - Vitest 5, no globals: import `describe`, `it`, `expect`, `vi` from `vitest`.
+  - Backend: `backend/test/public/<name>.test.ts`, environment `node`. Build the app with `createApp()` from
+    `src/app.ts` and drive it with supertest (`request(app)`); never call `listen`, no port. A new `createApp()` per
+    test gives fresh in-memory data.
+  - Frontend UI component tests: `frontend/test/public/<name>.test.tsx`, environment `jsdom` (jsdom 29),
+    `@testing-library/react` 16 + `@testing-library/user-event` 14 (`userEvent.setup()`), jest-dom matchers. Setup
+    and `cleanup()` after each test are done by `frontend/vitest.setup.ts`; do not repeat them.
+  - Mock HTTP only: in frontend tests with MSW 3 (`setupServer` from `msw/node`,
+    `server.listen({ onUnhandledFrame: 'error' })` — MSW 3 renamed `onUnhandledRequest` — one server per test file;
+    handlers may use relative `/api/...` URLs), never the app's own modules or components. Backend tests mock nothing (storage is in memory).
+  - `test/private/**` is excluded by the `test` script of each package, not by the Vitest config (the hidden-test
+    runner uses that config). Test file names must match `stack.testFile` (`*.test.ts` / `*.test.tsx`).
+- Agent notes:
+  - Versions newer than a model may know: TypeScript 6.0 (not 7: typescript-eslint supports < 6.1), Vite 8, Vitest 5,
+    ESLint 10 (flat config only), Express 5 (a rejected promise in a handler goes to the error handler; Express 5
+    path syntax), Zod 4, MSW 3, React 19. When unsure of an API, read its docs in `node_modules/<pkg>/` first.
+  - Backend: relative imports end in `.ts` (`import { createApp } from './app.ts'`; tsc rewrites them to `.js`). No
+    `enum`, `namespace` or constructor parameter properties (`erasableSyntaxOnly`). Read env vars as
+    `process.env['NAME']`. Indexed access is `T | undefined` (`noUncheckedIndexedAccess`). Routes live under `/api`
+    (the Vite proxy forwards the path unchanged). No module-level state: all data hangs off the `createApp()` call.
+  - Frontend: relative imports without extension; call the backend with relative `/api/...` URLs.
+  - `src/main.ts` / `src/main.tsx` only bootstrap: the pod's mutation gate skips them, so no logic there.
+  - `frontend/index.html` (page title, `lang`) is outside the code-writer area.
 
 ## Commands
 - Public tests (CI runs them, they must pass): `pnpm test`

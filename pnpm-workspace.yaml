@@ -1,0 +1,9 @@
+packages:
+  - backend
+  - frontend
+
+# Dependency build scripts allowed to run (pnpm 12: strictDepBuilds is on by default, so any other package with a
+# preinstall / install / postinstall script fails `pnpm install`). Empty on purpose: no package in pnpm-lock.yaml has
+# an install script or a binding.gyp (native code such as Rolldown comes as prebuilt optional packages). Add a package
+# here only with the reason it needs to build.
+allowBuilds: {}
