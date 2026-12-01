@@ -56,9 +56,9 @@ functional FR-n and non-functional NFR-n requirements, acceptance criteria AC-n 
 Given/When/Then, edge cases). Filled-in specs are stored in
 `context/features/HHMMPGGMM_YYYYMMDD_featureName/spec.md`; which command creates them is not decided yet. A harness log template is written at
 `template/log/harness/HHMMPGGMM_YYYYMMDD_short-name.md` (placeholder lines plus a filled-in
-example in an HTML comment). `/onboard` creates the constitution: it detects greenfield (no project code; reads
-`docs/requirements/`) or brownfield (reads all of the existing source code, plus
-`docs/requirements/` if it has files), fills the templates, and
+example in an HTML comment). `/onboard` creates the constitution: it detects greenfield (no project code, a root `README.md`
+alone does not count; reads `docs/requirements/` and the root `README.md`) or brownfield (reads all of the existing source code, plus
+`docs/requirements/` if it has files and the root `README.md` if there is one), fills the templates, and
 asks the user with AskUserQuestion when information is missing.
 
 ## Context

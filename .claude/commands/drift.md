@@ -36,7 +36,7 @@ only the files that changed:
 3. **Folder trees and lists.** The layout in `.claude/CLAUDE.md` must match the real
    files under `.claude/` and `docs/`. Every command in `.claude/commands/` and every
    skill in `.claude/skills/` must be listed there.
-4. **Diagram.** In `docs/BaseHarness.drawio`, read the `value` labels of the cells. Folder,
+\4. **Diagram.** In `docs/BaseHarness.drawio`, read the `value` labels of the cells. Folder,
    file, and command names in the diagram must match the real ones.
 5. **README.** In `.claude/README.md`, the commands and skills tables, the Mermaid flow,
    and the folder tree, in both the Vietnamese and the English version, must match the
