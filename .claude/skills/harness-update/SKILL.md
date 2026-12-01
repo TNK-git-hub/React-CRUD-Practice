@@ -15,8 +15,11 @@ it was, so it is never updated to the new form.
 
 ## 1. Make the requested change
 
-Do what the user asked. If the request is unclear, or it needs a layout, workflow, or file
-format that has not been agreed, propose options and ask with AskUserQuestion first.
+Do what the user asked. When `/harness-mod` or `/drift` invokes this skill with a plan the
+user approved, apply that plan without asking again, and do not touch its open points.
+Ask only when the skill is used directly and the request is unclear, or it needs a layout,
+workflow, or file format that has not been agreed: then propose options and ask with
+AskUserQuestion first.
 
 ## 2. Check what must stay in sync
 
@@ -54,14 +57,15 @@ name, term, and rule it touched. Then check:
 ## 4. Write the harness log
 
 Write one new file per change in `.claude/context/log/harness/`, named
-`HHMMPGGMM_YYYYMMDD_<short-name>.md` (HHMM = 24-hour local time; P or M = plus or minus
-GMT; GGMM = the offset from GMT as 4 digits, hours then minutes; YYYYMMDD = date;
-short-name = a few words in kebab-case, e.g. `1430P0700_20261130_add-harness-mod.md` for
-GMT+7, `0915M0500_...` for GMT-5, `1200P0530_...` for GMT+5:30, `0800P0000_...` for GMT+0).
-Take the time and offset from the system clock with `date +"%H%M %z"` (e.g. `1725 +0700`
-→ `1725P0700`). Never edit an older log. Always keep the folder's `.gitkeep`.
+`YYYYMMDD_HHMMPGGMM_<short-name>.md` (YYYYMMDD = date; HHMM = 24-hour local time; P or M =
+plus or minus GMT; GGMM = the offset from GMT as 4 digits, hours then minutes;
+short-name = a few words in kebab-case, e.g. `20261130_1430P0700_add-harness-mod.md` for
+GMT+7, `20261130_0915M0500_...` for GMT-5, `20261130_1200P0530_...` for GMT+5:30,
+`20261130_0800P0000_...` for GMT+0). Take the date, time and offset from the system clock
+with `date +"%Y%m%d %H%M %z"` (e.g. `20261130 1725 +0700` → `20261130_1725P0700`).
+Never edit an older log. Always keep the folder's `.gitkeep`.
 
-Read the template `.claude/template/log/harness/HHMMPGGMM_YYYYMMDD_short-name.md`. Keep its lines
+Read the template `.claude/template/log/harness/YYYYMMDD_HHMMPGGMM_short-name.md`. Keep its lines
 and their order, replace each hint with the real content, and remove the example comment.
 
 ## 5. Report

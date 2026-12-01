@@ -24,15 +24,16 @@ The folder layout follows `docs/BaseHarness.drawio` (the source of truth for str
   context/
     constitution/        # generated: mission.md, techstack.md, roadmap.md (.gitkeep for now)
     log/
-      harness/           # one file per harness change (HHMMPGGMM_YYYYMMDD_<short-name>.md), written by the harness-update skill, also when /drift applies fixes (.gitkeep always kept)
+      harness/           # one file per harness change (YYYYMMDD_HHMMPGGMM_<short-name>.md), written by the harness-update skill, also when /drift applies fixes (.gitkeep always kept)
       event/             # tracks what work is being done, e.g. onboard, a feature (.gitkeep for now)
-    features/            # one folder per feature (HHMMPGGMM_YYYYMMDD_featureName/, e.g. 1645P0700_20261130_product-review/): spec.md, later plan.md and more (.gitkeep for now)
+    features/            # one folder per feature (YYYYMMDD_HHMMPGGMM_featureName/, e.g. 20261130_1645P0700_product-review/): spec.md, later plan.md and more (.gitkeep for now)
   template/
     constitution/        # templates: mission.md, techstack.md, roadmap.md
-    HHMMPGGMM_YYYYMMDD_featureName/  # feature spec template: spec.md (name form: see "Context" below; YYYYMMDD = spec date, featureName = the feature's short name)
+    features/
+      YYYYMMDD_HHMMPGGMM_featureName/  # feature spec template: spec.md (name form: see "Context" below; YYYYMMDD = spec date, featureName = the feature's short name)
     log/
       harness/
-        HHMMPGGMM_YYYYMMDD_short-name.md  # harness log template: placeholder lines, plus a filled-in example in an HTML comment
+        YYYYMMDD_HHMMPGGMM_short-name.md  # harness log template: placeholder lines, plus a filled-in example in an HTML comment
   commands/
     onboard.md           # /onboard: creates the constitution from the templates
     drift.md             # /drift: finds spots missed when the harness was changed, asks what to fix (Q&A round, then a conflict-check round), shows a plan for Approve/Revise/Cancel, applies the approved fixes with the harness-update skill
@@ -51,11 +52,11 @@ project (a person provides the initial software requirements) and a brownfield p
 written (headings plus a `- ` bullet under each saying what to fill in; `mission.md` and
 `roadmap.md` still use HTML comments until they are converted; the roadmap is a
 phase table with a status column). A feature spec template is written at
-`template/HHMMPGGMM_YYYYMMDD_featureName/spec.md` (sections: context, goals, non-goals, user stories US-n,
+`template/features/YYYYMMDD_HHMMPGGMM_featureName/spec.md` (sections: context, goals, non-goals, user stories US-n,
 functional FR-n and non-functional NFR-n requirements, acceptance criteria AC-n in
 Given/When/Then, edge cases). Filled-in specs are stored in
-`context/features/HHMMPGGMM_YYYYMMDD_featureName/spec.md`; which command creates them is not decided yet. A harness log template is written at
-`template/log/harness/HHMMPGGMM_YYYYMMDD_short-name.md` (placeholder lines plus a filled-in
+`context/features/YYYYMMDD_HHMMPGGMM_featureName/spec.md`; which command creates them is not decided yet. A harness log template is written at
+`template/log/harness/YYYYMMDD_HHMMPGGMM_short-name.md` (placeholder lines plus a filled-in
 example in an HTML comment). `/onboard` creates the constitution: it detects greenfield (no project code, a root `README.md`
 alone does not count; reads `docs/requirements/` and the root `README.md`) or brownfield (reads all of the existing source code, plus
 `docs/requirements/` if it has files and the root `README.md` if there is one), fills the templates, and
@@ -67,21 +68,21 @@ asks the user with AskUserQuestion when information is missing.
 including the constitution. It lives in the repository, so it is versioned and reused
 together with the harness.
 
-Time-stamped names use `HHMMPGGMM_YYYYMMDD_`: HHMM = 24-hour local time, P or M = plus or
-minus GMT, GGMM = the offset from GMT as 4 digits (hours, minutes), YYYYMMDD = date, all
-taken from the system clock (`date +"%H%M %z"`). E.g. `1645P0700_20261130_` (GMT+7),
-`1645M0500_20261130_` (GMT-5), `1645P0530_20261130_` (GMT+5:30), `1645P0000_20261130_` (GMT+0).
+Time-stamped names use `YYYYMMDD_HHMMPGGMM_`: YYYYMMDD = date, HHMM = 24-hour local time,
+P or M = plus or minus GMT, GGMM = the offset from GMT as 4 digits (hours, minutes), all
+taken from the system clock (`date +"%Y%m%d %H%M %z"`). E.g. `20261130_1645P0700_` (GMT+7),
+`20261130_1645M0500_` (GMT-5), `20261130_1645P0530_` (GMT+5:30), `20261130_1645P0000_` (GMT+0).
 
 - `context/constitution/` — non-negotiable project principles (mission, tech stack, roadmap),
   generated from `template/constitution/`; overrides everything else.
 - `context/log/harness/` — record of changes to the harness itself: one file per change,
-  `HHMMPGGMM_YYYYMMDD_<short-name>.md`, written by the `harness-update` skill (also when `/drift` applies fixes through it) from
-  `template/log/harness/HHMMPGGMM_YYYYMMDD_short-name.md`. The folder always keeps its `.gitkeep`.
+  `YYYYMMDD_HHMMPGGMM_<short-name>.md`, written by the `harness-update` skill (also when `/drift` applies fixes through it) from
+  `template/log/harness/YYYYMMDD_HHMMPGGMM_short-name.md`. The folder always keeps its `.gitkeep`.
   Logs are never edited afterwards and keep the old names they recorded.
 - `context/log/event/` — record of the work being done (for example `onboard`, a feature).
   Its log file format and which commands write it are not decided yet.
-- `context/features/` — one folder per feature (`HHMMPGGMM_YYYYMMDD_featureName/`, e.g.
-  `1645P0700_20261130_product-review/`), holding its `spec.md` and later `plan.md` and other files.
+- `context/features/` — one folder per feature (`YYYYMMDD_HHMMPGGMM_featureName/`, e.g.
+  `20261130_1645P0700_product-review/`), holding its `spec.md` and later `plan.md` and other files.
 
 Rules:
 - Save new project knowledge here (not in any other location), one fact/topic per file.
