@@ -29,8 +29,8 @@ test:      pnpm test  (public tests of both packages, <package>/test/public)
 
 ## Leftover build folders
 
-`frontend/.next/` is ignored by both git (`.gitignore`) and ESLint (`globalIgnores` in
-`frontend/eslint.config.js`), so it can't add false lint errors to a local run.
+A framework's build output folder (e.g. `frontend/.next/`) must be ignored by both git (`.gitignore`) and the
+package's lint config, so it can't add false lint errors to a local run.
 
 ## Agents
 

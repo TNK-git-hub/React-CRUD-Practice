@@ -41,7 +41,8 @@ No Bash: do not run tests, do not typecheck.
 - Test only through public interfaces: HTTP endpoints (method, path, query, body → status, response) and the exported
   functions / components whose name and path the spec or plan gives. Do not import internal functions. Do not mock the
   app's code; mock only external things (HTTP, DB, Redis) as the `## Test Strategy` of `plan.md` says.
-- Vitest, as for public tests: `*.test.ts`; React components use `*.test.tsx` with the first line `// @vitest-environment jsdom`.
+- Vitest, as for public tests: `*.test.ts`; UI components: the file name and test environment given in
+  `## Test Strategy` of the change's `plan.md`.
   No `any`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`.
 - The name of every test starts with the scenario ID when there is one, e.g. `it('ABC-004-S3 ...')`. Regression tests use the
   scenario IDs of the capability spec.
