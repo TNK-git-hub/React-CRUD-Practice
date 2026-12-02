@@ -164,7 +164,11 @@ Example (nested format of the delta spec template):
 Business traps specific to each app. Empty in the harness; `/spec-bootstrap` or each app's retro adds
 them here (on the app's branch), one question per line.
 
-- _(none yet)_
+- The todo was deleted (e.g. in another tab) before the user completes, reopens or deletes it: is "Todo not found" shown and the list refreshed?
+- The title is valid only after trimming (e.g. `"  a  "`), or empty only after trimming (whitespace only): is the trimmed value checked and stored?
+- Two todos share the same title or the same `createdAt`: are both kept, and is their order newest first and stable?
+- Completing or reopening a todo: does it keep its position in the list?
+- After a backend restart, a page still open shows todos (and ids) that no longer exist on the server: what happens when the user acts on one of them?
 
 ---
 
