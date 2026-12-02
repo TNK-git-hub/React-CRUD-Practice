@@ -29,9 +29,9 @@ the README to match this file, never the other way round:
     constitution/        # generated: mission.md, techstack.md, roadmap.md (.gitkeep for now)
     features/            # one folder per feature (YYYYMMDD_HHMMPGGMM_featureName/, e.g. 20261130_1645P0700_product-review/): spec.md, later plan.md and more (.gitkeep for now)
   change-summary/        # short history, read first; one JSON object per line, old lines never edited
-    harness.jsonl        # one line per harness change: {"timestamp","name","changed":[...]}, appended by the harness-update skill
+    harness.jsonl        # one line per harness change: {"ts","name","changed":[...]}, appended by the harness-update skill
     features.jsonl       # empty; format and writer not decided yet
-    event.jsonl          # one line per agent action and per loaded instruction file: {"timestamp","session","agent","action","path"[,"command"]}, appended only by hooks/log-event.sh; gitignored
+    event.jsonl          # one line per agent action and per loaded instruction file: {"ts","ss","ag","act","path"[,"cmd"]}, appended only by hooks/log-event.sh; gitignored
   archive/               # detailed history; open only the entry you need, never read it all
     log/
       harness/           # one file per harness change (YYYYMMDD_HHMMPGGMM_<short-name>.md), written by the harness-update skill, also when /drift applies fixes (.gitkeep always kept)
@@ -86,7 +86,7 @@ so they are versioned and reused together with the harness:
 - `.claude/change-summary/` — the short history of changes: read it first when you need
   to know what changed.
 - `.claude/archive/` — the detailed history: never read it all; open only the one entry
-  whose details you need (its file name is the summary line's `timestamp` + `_` + `name`).
+  whose details you need (its file name is the summary line's `ts` + `_` + `name`).
 
 Time-stamped names use `YYYYMMDD_HHMMPGGMM_`: YYYYMMDD = date, HHMM = 24-hour local time,
 P or M = plus or minus GMT, GGMM = the offset from GMT as 4 digits (hours, minutes), all
@@ -98,21 +98,22 @@ taken from the system clock (`date +"%Y%m%d %H%M %z"`). E.g. `20261130_1645P0700
 - `context/features/` — one folder per feature (`YYYYMMDD_HHMMPGGMM_featureName/`, e.g.
   `20261130_1645P0700_product-review/`), holding its `spec.md` and later `plan.md` and other files.
 - `change-summary/harness.jsonl` — one line per harness change, oldest first:
-  `{"timestamp":"YYYYMMDD_HHMMPGGMM","name":"<short-name>","changed":["<one item per file>",...]}`;
-  `changed` repeats the log's `Changed:` line split per file. Appended by the `harness-update`
+  `{"ts":"YYYYMMDD_HHMMPGGMM","name":"<short-name>","changed":["<one item per file>",...]}`;
+  `ts` = timestamp; `changed` repeats the log's `Changed:` line split per file. Appended by the `harness-update`
   skill right after it writes the log, in the form of `template/change-summary/harness.jsonl`
   (compact JSON, no spaces between fields and items); old lines are never edited.
 - `change-summary/event.jsonl` — one line per agent action (and per loaded instruction file), oldest first, in the form of
   `template/change-summary/event.jsonl` (compact JSON):
-  `{"timestamp":"YYYYMMDD_HHMMPGGMM","session":"<first 8 chars of session_id>","agent":"<type>","action":"<verb>","path":"<path>","command":"<...>"}`.
+  `{"ts":"YYYYMMDD_HHMMPGGMM","ss":"<first 8 chars of session_id>","ag":"<type>","act":"<verb>","path":"<path>","cmd":"<...>"}`
+  (`ts` = timestamp, `ss` = session, `ag` = agent, `act` = action, `cmd` = command).
   Appended only by `hooks/log-event.sh` (PostToolUse, successful calls only; SessionStart;
   InstructionsLoaded, every load reason);
-  gitignored by `.claude/.gitignore`, so each machine keeps its own. `agent` is the subagent
+  gitignored by `.claude/.gitignore`, so each machine keeps its own. `ag` is the subagent
   type Claude Code passes to the hook, or `orchestrator` for the main session. `path` is
   relative to the project folder (`.` = the project folder); a path under the home folder is
-  written as `~/...`, any other path stays absolute. `command` is present only where noted:
+  written as `~/...`, any other path stays absolute. `cmd` is present only where noted:
 
-  | Event / tool | `action` | `path` | `command` |
+  | Event / tool | `act` | `path` | `cmd` |
   | --- | --- | --- | --- |
   | SessionStart (startup, resume, clear, compact) | `session-start` | `.` | the source |
   | InstructionsLoaded (CLAUDE.md, rules, `@` imports) | `load` | the loaded file | the load reason (`session_start`, `nested_traversal`, `path_glob_match`, `include`, `compact`) |
@@ -147,7 +148,7 @@ Rules:
 - From the moment a session opens, the `hooks/log-event.sh` hook logs every action you take
   to `change-summary/event.jsonl` (see "Context"). Never write, edit, or delete that file
   yourself (Edit and Write of it are denied in `settings.json`). To know what was done in a
-  session, read it and filter by `session`. Instruction files loaded into context (this
+  session, read it and filter by `ss`. Instruction files loaded into context (this
   file, other `CLAUDE.md` files, rules, `@` imports) appear as `load` lines; what is loaded
   without a hook (the system prompt, skill descriptions, MCP server instructions, auto
   memory) does not appear.

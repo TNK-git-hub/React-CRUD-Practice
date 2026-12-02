@@ -37,33 +37,33 @@ line=$(printf '%s' "$input" | jq -c --arg ts "$ts" --arg root "$project" --arg h
   # agent_type is set by Claude Code inside a subagent; the main session is the orchestrator
   | (.agent_type // "orchestrator") as $agent
 
-  # 4d. Map the event or tool to action, path and (only for some actions) command
+  # 4d. Map the event or tool to act (action), path and (only for some actions) cmd (command)
   | (if .hook_event_name == "SessionStart" then
-       {action: "session-start", path: ".", command: (.source // "")}
+       {act: "session-start", path: ".", cmd: (.source // "")}
      elif .hook_event_name == "InstructionsLoaded" then
-       {action: "load", path: (.file_path | rel), command: (.load_reason // "")}
-     elif $tool == "Read"  then {action: "read",  path: ($in.file_path | rel)}
-     elif $tool == "Write" then {action: "write", path: ($in.file_path | rel)}
-     elif $tool == "Edit"  then {action: "edit",  path: ($in.file_path | rel)}
+       {act: "load", path: (.file_path | rel), cmd: (.load_reason // "")}
+     elif $tool == "Read"  then {act: "read",  path: ($in.file_path | rel)}
+     elif $tool == "Write" then {act: "write", path: ($in.file_path | rel)}
+     elif $tool == "Edit"  then {act: "edit",  path: ($in.file_path | rel)}
      elif $tool == "Grep" or $tool == "Glob" then
-       {action: "search", path: (($in.path // .cwd) | rel)}
+       {act: "search", path: (($in.path // .cwd) | rel)}
      elif $tool == "Bash" then
        ($in.command // "") as $cmd
        | ($cmd | firstword) as $w
-       | {action: (if $w == "rm" then "delete" elif $w == "mv" then "move" else "bash" end),
-          path: $cwd, command: $cmd}
+       | {act: (if $w == "rm" then "delete" elif $w == "mv" then "move" else "bash" end),
+          path: $cwd, cmd: $cmd}
      elif $tool == "Agent" then
-       {action: "spawn", path: $cwd, command: ($in.description // "")}
+       {act: "spawn", path: $cwd, cmd: ($in.description // "")}
      elif $tool == "Skill" then
-       {action: "skill", path: (".claude/skills/" + ($in.skill // ""))}
+       {act: "skill", path: (".claude/skills/" + ($in.skill // ""))}
      elif ($tool | startswith("mcp__")) then
-       {action: "mcp", path: $tool}
+       {act: "mcp", path: $tool}
      else
-       {action: ($tool | ascii_downcase), path: $cwd}
+       {act: ($tool | ascii_downcase), path: $cwd}
      end) as $a
 
-  # 4e. Final line, fields in a fixed order
-  | {timestamp: $ts, session: $session, agent: $agent} + $a
+  # 4e. Final line, fields in a fixed order: ts (timestamp), ss (session), ag (agent), act, path, cmd
+  | {ts: $ts, ss: $session, ag: $agent} + $a
   ' 2>/dev/null) || exit 0
 
 # --- 5. Append the line (one JSON object per line, old lines never touched) ---
