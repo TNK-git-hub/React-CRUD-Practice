@@ -15,5 +15,8 @@ paths:
 - Every harness change (`harness-update`) and every `/drift` run checks the mirror: a
   missing template is added; a template that no longer matches anything generated is
   reported.
+- A section that produces a table holds the empty table to fill (header row and separator,
+  no data rows) outside any comment, with a short HTML comment above it saying how to fill
+  it. A filled-in example table may still sit inside a comment.
 - A template may hold a filled-in example (e.g. in an HTML comment); it is an
   illustration, not a definition.

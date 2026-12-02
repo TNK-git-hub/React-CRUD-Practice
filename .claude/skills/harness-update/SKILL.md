@@ -44,7 +44,9 @@ name, term, and rule it touched. Then check:
    real files and `.claude/CLAUDE.md` (fix the README, never `.claude/CLAUDE.md`).
 7. **Templates.** Read `.claude/rules/templates.md` first. `.claude/template/` must mirror
    what the harness generates, as that rule defines. Add a missing template; report a
-   template that no longer matches anything generated.
+   template that no longer matches anything generated. Templates must also follow that
+   rule's other points: move a table to fill that sits inside a comment out as an empty
+   table with its header row.
 8. **Rules that disagree.** Two files must not give different answers to the same question.
 9. **Naming defined once.** Only `.claude/rules/naming.md` may explain the parts of a name
    format (P/M, GGMM, the `date` command, kebab-case). Any other harness file that does so

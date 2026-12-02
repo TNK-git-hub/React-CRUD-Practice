@@ -28,7 +28,7 @@ the README to match this file, never the other way round:
   rules/                 # Claude Code rules: conventions defined once; commands and skills point here
     naming.md            # always loaded: the only definition of time-stamped names, short names, feature folder and harness log names
     change-summary.md    # paths: .claude/change-summary/** — format of the .jsonl files, compact JSON, append-only, event.jsonl act/path/cmd table
-    templates.md         # paths: .claude/template/** — template/X mirror rule, undecided parts = empty file or .gitkeep
+    templates.md         # paths: .claude/template/** — template/X mirror rule, undecided parts = empty file or .gitkeep, tables to fill = empty table (header row) outside comments
     constitution.md      # paths: .claude/context/constitution/** — the constitution overrides everything; change it only when the user explicitly asks
   context/
     constitution/        # generated: mission.md, techstack.md, roadmap.md (.gitkeep for now)
@@ -77,7 +77,7 @@ written (headings plus a `- ` bullet under each saying what to fill in; `mission
 phase table with a status column). A feature spec template is written at
 `template/context/features/YYYYMMDD_HHMMPGGMM_featureName/spec.md` (sections: context, goals, non-goals, user stories US-n,
 functional FR-n and non-functional NFR-n requirements, acceptance criteria AC-n in
-Given/When/Then, edge cases). Filled-in specs are stored in
+Given/When/Then, edge cases, open questions OQ-n (table with status)). Filled-in specs are stored in
 `context/features/YYYYMMDD_HHMMPGGMM_featureName/spec.md`; which command creates them is not decided yet. Once a feature is confirmed
 done, its whole folder is moved to `archive/features/` with the same name; how "done" is
 confirmed and which command archives it are not decided yet. A harness log template is written at

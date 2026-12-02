@@ -28,7 +28,7 @@ Harness dùng lại được cho Spec-Driven Development (SDD) trong kỹ thuậ
 | --- | --- | --- |
 | `naming.md` | Luôn nạp | Nơi duy nhất định nghĩa cách đặt tên: tên có thời gian, short-name, thư mục feature, file harness log. |
 | `change-summary.md` | Khi đụng tới `.claude/change-summary/**` | Định dạng các file `.jsonl`, JSON viết gọn, chỉ thêm dòng mới, bảng `act`/`path`/`cmd` của `event.jsonl`. |
-| `templates.md` | Khi đụng tới `.claude/template/**` | Quy tắc mirror `template/X`; phần chưa quyết định là file rỗng hoặc chỉ có `.gitkeep`. |
+| `templates.md` | Khi đụng tới `.claude/template/**` | Quy tắc mirror `template/X`; phần chưa quyết định là file rỗng hoặc chỉ có `.gitkeep`; bảng cần điền là bảng trống (chỉ dòng tiêu đề) nằm ngoài comment. |
 | `constitution.md` | Khi đụng tới `.claude/context/constitution/**` | Constitution ưu tiên hơn mọi thứ; chỉ sửa khi người dùng yêu cầu rõ. |
 
 ### 2. Luồng làm việc hiện tại
@@ -136,7 +136,7 @@ A reusable harness for Spec-Driven Development (SDD) in software engineering.
 | --- | --- | --- |
 | `naming.md` | Always | The only definition of names: time-stamped names, short names, feature folders, harness log files. |
 | `change-summary.md` | When `.claude/change-summary/**` is touched | Format of the `.jsonl` files, compact JSON, append-only, the `act`/`path`/`cmd` table of `event.jsonl`. |
-| `templates.md` | When `.claude/template/**` is touched | The `template/X` mirror rule; undecided parts are an empty file or `.gitkeep` only. |
+| `templates.md` | When `.claude/template/**` is touched | The `template/X` mirror rule; undecided parts are an empty file or `.gitkeep` only; a table to fill is an empty table (header row only) outside comments. |
 | `constitution.md` | When `.claude/context/constitution/**` is touched | The constitution overrides everything; change it only when the user explicitly asks. |
 
 ### 2. Current flow

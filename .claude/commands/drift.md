@@ -41,7 +41,9 @@ only the files that changed:
    real files and `.claude/CLAUDE.md` (fix the README, never `.claude/CLAUDE.md`).
 5. **Templates.** Read `.claude/rules/templates.md` first. `.claude/template/` must mirror
    what the harness generates, as that rule defines. A missing template is a finding (the
-   fix adds it); so is a template that no longer matches anything generated.
+   fix adds it); so is a template that no longer matches anything generated. Templates
+   must also follow that rule's other points: a table to fill that sits inside a comment
+   is a finding (the fix moves it out as an empty table with its header row).
 6. **Rules that disagree.** Two files must not give different answers to the same
    question (for example, `CLAUDE.md` and a command naming different folders for the
    same thing).

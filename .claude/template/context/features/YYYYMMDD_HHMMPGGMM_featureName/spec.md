@@ -35,3 +35,13 @@
 ## 8. Edge cases
 <!-- Unusual or boundary situations and the expected behaviour for each
      (e.g. concurrency, clock skew, state changing mid-operation, invalid input). -->
+
+## 9. Open questions
+<!-- One row per question not resolved yet, IDs OQ-1, OQ-2, ...
+     Affects = the US/FR/NFR/AC or section the answer would change.
+     Status = Open | Resolved. A resolved row stays in the table: Answer holds the answer
+     and the section that was updated.
+     If there has never been an open question, write "None." instead of the table. -->
+
+| ID | Question | Affects | Status | Answer |
+|----|----------|---------|--------|--------|
