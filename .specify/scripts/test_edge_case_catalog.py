@@ -120,6 +120,22 @@ class DomainSectionByBaseBranchTest(unittest.TestCase):
         (self.root / "specs/_system").mkdir(parents=True)
         shutil.copyfile(REPO / "CLAUDE.md", self.root / "CLAUDE.md")
         shutil.copyfile(CATALOG, self.root / "specs/_system/edge-case-catalog.md")
+        self.normalise_domain_section()
+
+    def normalise_domain_section(self) -> None:
+        """Make section 13 of the copied catalog hold exactly the placeholder, whatever the real catalog holds.
+
+        The real section 13 holds the placeholder on harness-base but domain items on an app's base branch; each test
+        then applies its own change on top of this known starting point. Everything between the "## 13." heading and
+        the next level-1/2 heading (or end of file) is replaced.
+        """
+        path = self.root / "specs/_system/edge-case-catalog.md"
+        lines = path.read_text(encoding="utf-8").split("\n")
+        starts = [i for i, line in enumerate(lines) if line.startswith("## 13.")]
+        self.assertEqual(len(starts), 1, "copied catalog must have exactly one '## 13.' heading")
+        start = starts[0]
+        end = next((i for i in range(start + 1, len(lines)) if re.match(r"#{1,2} ", lines[i])), len(lines))
+        path.write_text("\n".join(lines[:start + 1] + ["", PLACEHOLDER, ""] + lines[end:]), encoding="utf-8")
 
     def set_base(self, name: str) -> None:
         path = self.root / "CLAUDE.md"
