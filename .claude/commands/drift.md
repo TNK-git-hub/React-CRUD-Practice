@@ -55,8 +55,8 @@ only the files that changed:
 Skip files in `docs/requirements/` other than `README.md`, and the generated constitution
 files: they are project content, not harness. If a generated constitution file is
 affected, report it, but only change it if the user explicitly asks. Also skip the logs in
-`.claude/archive/log/` and the lines in `.claude/change-summary/`: they record the harness
-as it was, so old forms there are correct.
+`.claude/archive/log/`, the archived features in `.claude/archive/features/`, and the lines
+in `.claude/change-summary/`: they record the past, so old forms there are correct.
 
 ## 3. Report and ask
 

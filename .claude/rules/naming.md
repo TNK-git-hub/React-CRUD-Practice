@@ -31,6 +31,7 @@ A short name is a few lowercase words in kebab-case, e.g. `add-harness-mod`,
 | What | Name | Example |
 | --- | --- | --- |
 | Feature folder | `.claude/context/features/<ts>_<featureName>/` | `20261130_1645P0700_product-review/` |
+| Archived feature folder | `.claude/archive/features/<ts>_<featureName>/` (the same name it had in `context/features/`) | `20261130_1645P0700_product-review/` |
 | Harness log | `.claude/archive/log/harness/<ts>_<short-name>.md` | `20261130_1430P0700_add-harness-mod.md` |
 
 `featureName` is the feature's short name. The archive entry for a line in

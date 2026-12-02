@@ -10,8 +10,8 @@ The harness files are `.claude/` (including `.claude/README.md`) and `docs/`; `R
 at the repository root belongs to the project, not the harness. Skip files in
 `docs/requirements/` other than `README.md`, and the generated constitution files in
 `.claude/context/constitution/`: they are project content, not harness. Also skip the
-logs in `.claude/archive/log/` and the lines in `.claude/change-summary/` when looking for
-old forms: they record the harness as it was, so they are never updated to the new form.
+logs in `.claude/archive/log/`, the archived features in `.claude/archive/features/`, and
+the lines in `.claude/change-summary/` when looking for old forms: they record the past, so they are never updated to the new form.
 
 ## 1. Make the requested change
 

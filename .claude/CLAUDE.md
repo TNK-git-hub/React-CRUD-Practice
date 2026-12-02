@@ -38,6 +38,7 @@ the README to match this file, never the other way round:
     features.jsonl       # empty; format and writer not decided yet
     event.jsonl          # one line per agent action and per loaded instruction file: {"ts","ss","ag","act","path"[,"cmd"]}, appended only by hooks/log-event.sh; gitignored
   archive/               # detailed history; open only the entry you need, never read it all
+    features/            # feature folders confirmed done, moved whole from context/features/ with the same name (.gitkeep always kept)
     log/
       harness/           # one file per harness change (YYYYMMDD_HHMMPGGMM_<short-name>.md), written by the harness-update skill, also when /drift applies fixes (.gitkeep always kept)
       event/             # tracks what work is being done, e.g. onboard, a feature (.gitkeep for now)
@@ -51,6 +52,8 @@ the README to match this file, never the other way round:
       features.jsonl     # empty; format not decided yet
       event.jsonl        # one placeholder line in the format of change-summary/event.jsonl
     archive/
+      features/
+        YYYYMMDD_HHMMPGGMM_featureName/  # .gitkeep only: an archived feature folder holds what its context/features/ folder held
       log/
         harness/
           YYYYMMDD_HHMMPGGMM_short-name.md  # harness log template: placeholder lines, plus a filled-in example in an HTML comment
@@ -75,7 +78,9 @@ phase table with a status column). A feature spec template is written at
 `template/context/features/YYYYMMDD_HHMMPGGMM_featureName/spec.md` (sections: context, goals, non-goals, user stories US-n,
 functional FR-n and non-functional NFR-n requirements, acceptance criteria AC-n in
 Given/When/Then, edge cases). Filled-in specs are stored in
-`context/features/YYYYMMDD_HHMMPGGMM_featureName/spec.md`; which command creates them is not decided yet. A harness log template is written at
+`context/features/YYYYMMDD_HHMMPGGMM_featureName/spec.md`; which command creates them is not decided yet. Once a feature is confirmed
+done, its whole folder is moved to `archive/features/` with the same name; how "done" is
+confirmed and which command archives it are not decided yet. A harness log template is written at
 `template/archive/log/harness/YYYYMMDD_HHMMPGGMM_short-name.md` (placeholder lines plus a filled-in
 example in an HTML comment). `/onboard` creates the constitution: it detects greenfield (no project code, a root `README.md`
 alone does not count; reads `docs/requirements/` and the root `README.md`) or brownfield (reads all of the existing source code, plus
@@ -91,15 +96,16 @@ so they are versioned and reused together with the harness:
 - `.claude/change-summary/` — the short history of changes: read it first when you need
   to know what changed.
 - `.claude/archive/` — the detailed history: never read it all; open only the one entry
-  whose details you need (its file name is the summary line's `ts` + `_` + `name`).
+  whose details you need (for a harness log, its file name is the summary line's `ts` + `_`
+  + `name`; an archived feature keeps its feature folder name).
 
 Names (time-stamped names, short names, feature folders, harness logs) are defined only in
 `rules/naming.md`; formats and rules per folder are in the rules named below.
 
 - `context/constitution/` — non-negotiable project principles (mission, tech stack, roadmap);
   the constitution overrides everything else; see `rules/constitution.md`.
-- `context/features/` — one folder per feature, holding its `spec.md` and later `plan.md`
-  and other files.
+- `context/features/` — one folder per feature not yet archived, holding its `spec.md` and
+  later `plan.md` and other files.
 - `change-summary/harness.jsonl` — one line per harness change, appended by the
   `harness-update` skill; format in `rules/change-summary.md`.
 - `change-summary/event.jsonl` — one line per agent action and per loaded instruction file,
@@ -109,6 +115,10 @@ Names (time-stamped names, short names, feature folders, harness logs) are defin
 - `archive/log/harness/` — one file per harness change, written by the `harness-update`
   skill (also when `/drift` applies fixes through it) from its template; never edited
   afterwards; the folder always keeps its `.gitkeep`.
+- `archive/features/` — feature folders confirmed done, moved whole from
+  `context/features/` with the same name (see `rules/naming.md`); open only the folder you
+  need, never read them all; the folder always keeps its `.gitkeep`. How a feature is
+  confirmed done and which command archives it are not decided yet.
 - `archive/log/event/` — record of the work being done (for example `onboard`, a feature).
   Its log file format and which commands write it are not decided yet.
 - `template/` — templates of what the harness generates; see `rules/templates.md`.
