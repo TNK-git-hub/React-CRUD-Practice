@@ -1,0 +1,19 @@
+---
+paths:
+  - ".claude/template/**"
+---
+
+# Templates
+
+- `.claude/template/` mirrors what the harness generates in `.claude/context/`,
+  `.claude/change-summary/`, and `.claude/archive/`: a file generated at `X` has its
+  template at `template/X`.
+- Time-stamped names use the literal placeholder `YYYYMMDD_HHMMPGGMM_` (see
+  `.claude/rules/naming.md`).
+- A part whose format is not decided yet is an empty file or a folder with only
+  `.gitkeep`, not a missing template.
+- Every harness change (`harness-update`) and every `/drift` run checks the mirror: a
+  missing template is added; a template that no longer matches anything generated is
+  reported.
+- A template may hold a filled-in example (e.g. in an HTML comment); it is an
+  illustration, not a definition.

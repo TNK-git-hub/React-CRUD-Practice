@@ -34,20 +34,23 @@ only the files that changed:
 2. **Paths that do not exist.** Every path written in the harness files (in backticks,
    in folder trees, in `@` imports, in links) must point to a real file or folder.
 3. **Folder trees and lists.** The layout in `.claude/CLAUDE.md` must match the real
-   files under `.claude/` and `docs/`. Every command in `.claude/commands/` and every
-   skill in `.claude/skills/` must be listed there.
-4. **README.** In `.claude/README.md`, the commands and skills tables, the Mermaid flow,
+   files under `.claude/` and `docs/`. Every command in `.claude/commands/`, every
+   skill in `.claude/skills/`, and every rule in `.claude/rules/` must be listed there.
+4. **README.** In `.claude/README.md`, the commands, skills and rules tables, the Mermaid flow,
    and the folder tree, in both the Vietnamese and the English version, must match the
    real files and `.claude/CLAUDE.md` (fix the README, never `.claude/CLAUDE.md`).
-5. **Templates.** `.claude/template/` must mirror what the harness generates in
-   `.claude/context/`, `.claude/change-summary/`, and `.claude/archive/`: a file generated
-   at `X` has its template at `template/X` (time-stamped names use the
-   `YYYYMMDD_HHMMPGGMM_` placeholder). A missing template is a finding (the fix adds it);
-   so is a template that no longer matches anything generated. A part whose format is not
-   decided yet is an empty file or a folder with only `.gitkeep`, not a missing template.
+5. **Templates.** Read `.claude/rules/templates.md` first. `.claude/template/` must mirror
+   what the harness generates, as that rule defines. A missing template is a finding (the
+   fix adds it); so is a template that no longer matches anything generated.
 6. **Rules that disagree.** Two files must not give different answers to the same
    question (for example, `CLAUDE.md` and a command naming different folders for the
    same thing).
+7. **Naming defined once.** Only `.claude/rules/naming.md` may explain the parts of a
+   name format (P/M, GGMM, the `date` command, kebab-case). Any other harness file that
+   does so is a finding (the fix replaces the explanation with a pointer to the rule).
+   Allowed elsewhere: the `YYYYMMDD_HHMMPGGMM_` placeholder in paths and folder trees,
+   filled-in examples in templates, and the timestamp code in `hooks/log-event.sh` (with
+   its comment pointing to the rule).
 
 Skip files in `docs/requirements/` other than `README.md`, and the generated constitution
 files: they are project content, not harness. If a generated constitution file is

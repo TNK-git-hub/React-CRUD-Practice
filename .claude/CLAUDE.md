@@ -19,12 +19,17 @@ the README to match this file, never the other way round:
 ```
 .claude/
   CLAUDE.md
-  README.md              # harness overview, Vietnamese then English: tables of commands and skills, current flow as a Mermaid diagram, folder structure
+  README.md              # harness overview, Vietnamese then English: tables of commands, skills and rules, current flow as a Mermaid diagram, folder structure
   .gitignore             # ignores change-summary/event.jsonl (each machine writes its own)
   settings.json          # project permissions: denies reading .env files (common names, any folder) and Edit/Write of change-summary/event.jsonl; runs hooks/protect-env.sh and hooks/log-event.sh (PostToolUse, SessionStart, InstructionsLoaded)
   hooks/
     protect-env.sh       # PreToolUse hook on Read: blocks .env and every .env.* except .env.example (needs jq)
     log-event.sh         # PostToolUse (Read|Write|Edit|Bash|Grep|Glob|Agent|Skill|mcp__.*), SessionStart and InstructionsLoaded hook: appends one line per action and per loaded instruction file to change-summary/event.jsonl (needs jq)
+  rules/                 # Claude Code rules: conventions defined once; commands and skills point here
+    naming.md            # always loaded: the only definition of time-stamped names, short names, feature folder and harness log names
+    change-summary.md    # paths: .claude/change-summary/** — format of the .jsonl files, compact JSON, append-only, event.jsonl act/path/cmd table
+    templates.md         # paths: .claude/template/** — template/X mirror rule, undecided parts = empty file or .gitkeep
+    constitution.md      # paths: .claude/context/constitution/** — the constitution overrides everything; change it only when the user explicitly asks
   context/
     constitution/        # generated: mission.md, techstack.md, roadmap.md (.gitkeep for now)
     features/            # one folder per feature (YYYYMMDD_HHMMPGGMM_featureName/, e.g. 20261130_1645P0700_product-review/): spec.md, later plan.md and more (.gitkeep for now)
@@ -40,7 +45,7 @@ the README to match this file, never the other way round:
     context/
       constitution/      # templates: mission.md, techstack.md, roadmap.md
       features/
-        YYYYMMDD_HHMMPGGMM_featureName/  # feature spec template: spec.md (name form: see "Context" below; YYYYMMDD = spec date, featureName = the feature's short name)
+        YYYYMMDD_HHMMPGGMM_featureName/  # feature spec template: spec.md (name form: see rules/naming.md)
     change-summary/
       harness.jsonl      # one placeholder line in the format of change-summary/harness.jsonl
       features.jsonl     # empty; format not decided yet
@@ -88,55 +93,30 @@ so they are versioned and reused together with the harness:
 - `.claude/archive/` — the detailed history: never read it all; open only the one entry
   whose details you need (its file name is the summary line's `ts` + `_` + `name`).
 
-Time-stamped names use `YYYYMMDD_HHMMPGGMM_`: YYYYMMDD = date, HHMM = 24-hour local time,
-P or M = plus or minus GMT, GGMM = the offset from GMT as 4 digits (hours, minutes), all
-taken from the system clock (`date +"%Y%m%d %H%M %z"`). E.g. `20261130_1645P0700_` (GMT+7),
-`20261130_1645M0500_` (GMT-5), `20261130_1645P0530_` (GMT+5:30), `20261130_1645P0000_` (GMT+0).
+Names (time-stamped names, short names, feature folders, harness logs) are defined only in
+`rules/naming.md`; formats and rules per folder are in the rules named below.
 
-- `context/constitution/` — non-negotiable project principles (mission, tech stack, roadmap),
-  generated from `template/context/constitution/`; overrides everything else.
-- `context/features/` — one folder per feature (`YYYYMMDD_HHMMPGGMM_featureName/`, e.g.
-  `20261130_1645P0700_product-review/`), holding its `spec.md` and later `plan.md` and other files.
-- `change-summary/harness.jsonl` — one line per harness change, oldest first:
-  `{"ts":"YYYYMMDD_HHMMPGGMM","name":"<short-name>","changed":["<one item per file>",...]}`;
-  `ts` = timestamp; `changed` repeats the log's `Changed:` line split per file. Appended by the `harness-update`
-  skill right after it writes the log, in the form of `template/change-summary/harness.jsonl`
-  (compact JSON, no spaces between fields and items); old lines are never edited.
-- `change-summary/event.jsonl` — one line per agent action (and per loaded instruction file), oldest first, in the form of
-  `template/change-summary/event.jsonl` (compact JSON):
-  `{"ts":"YYYYMMDD_HHMMPGGMM","ss":"<first 8 chars of session_id>","ag":"<type>","act":"<verb>","path":"<path>","cmd":"<...>"}`
-  (`ts` = timestamp, `ss` = session, `ag` = agent, `act` = action, `cmd` = command).
-  Appended only by `hooks/log-event.sh` (PostToolUse, successful calls only; SessionStart;
-  InstructionsLoaded, every load reason);
-  gitignored by `.claude/.gitignore`, so each machine keeps its own. `ag` is the subagent
-  type Claude Code passes to the hook, or `orchestrator` for the main session. `path` is
-  relative to the project folder (`.` = the project folder); a path under the home folder is
-  written as `~/...`, any other path stays absolute. `cmd` is present only where noted:
-
-  | Event / tool | `act` | `path` | `cmd` |
-  | --- | --- | --- | --- |
-  | SessionStart (startup, resume, clear, compact) | `session-start` | `.` | the source |
-  | InstructionsLoaded (CLAUDE.md, rules, `@` imports) | `load` | the loaded file | the load reason (`session_start`, `nested_traversal`, `path_glob_match`, `include`, `compact`) |
-  | Read / Write / Edit | `read` / `write` / `edit` | the file | — |
-  | Grep, Glob | `search` | the searched path, else cwd | — |
-  | Bash | `delete` (first word `rm`), `move` (`mv`), else `bash` | cwd | the command |
-  | Agent | `spawn` | cwd | the subagent's description |
-  | Skill | `skill` | `.claude/skills/<name>` | — |
-  | `mcp__*` | `mcp` | the tool name | — |
+- `context/constitution/` — non-negotiable project principles (mission, tech stack, roadmap);
+  the constitution overrides everything else; see `rules/constitution.md`.
+- `context/features/` — one folder per feature, holding its `spec.md` and later `plan.md`
+  and other files.
+- `change-summary/harness.jsonl` — one line per harness change, appended by the
+  `harness-update` skill; format in `rules/change-summary.md`.
+- `change-summary/event.jsonl` — one line per agent action and per loaded instruction file,
+  appended only by `hooks/log-event.sh`; gitignored; format in `rules/change-summary.md`.
 - `change-summary/features.jsonl` — empty; its format and which commands write it are not
   decided yet.
-- `archive/log/harness/` — record of changes to the harness itself: one file per change,
-  `YYYYMMDD_HHMMPGGMM_<short-name>.md`, written by the `harness-update` skill (also when `/drift` applies fixes through it) from
-  `template/archive/log/harness/YYYYMMDD_HHMMPGGMM_short-name.md`. The folder always keeps its `.gitkeep`.
-  Logs are never edited afterwards and keep the old names they recorded.
+- `archive/log/harness/` — one file per harness change, written by the `harness-update`
+  skill (also when `/drift` applies fixes through it) from its template; never edited
+  afterwards; the folder always keeps its `.gitkeep`.
 - `archive/log/event/` — record of the work being done (for example `onboard`, a feature).
   Its log file format and which commands write it are not decided yet.
+- `template/` — templates of what the harness generates; see `rules/templates.md`.
 
 Rules:
 - Save new project knowledge in `.claude/context/` (history goes to `change-summary/` and
   `archive/` as described above; nowhere else), one fact/topic per file.
 - Update an existing file instead of creating a duplicate; remove context that is wrong.
-- Change the constitution only when the user explicitly asks.
 
 ## Rules for Claude
 
@@ -146,7 +126,7 @@ Rules:
   tie the harness to one specific project or technology.
 - Update this file as decisions are made, so it only describes what is actually known.
 - From the moment a session opens, the `hooks/log-event.sh` hook logs every action you take
-  to `change-summary/event.jsonl` (see "Context"). Never write, edit, or delete that file
+  to `change-summary/event.jsonl` (format in `rules/change-summary.md`). Never write, edit, or delete that file
   yourself (Edit and Write of it are denied in `settings.json`). To know what was done in a
   session, read it and filter by `ss`. Instruction files loaded into context (this
   file, other `CLAUDE.md` files, rules, `@` imports) appear as `load` lines; what is loaded
@@ -155,7 +135,8 @@ Rules:
 - On every change to the harness, follow the `harness-update` skill: after the change, check
   the whole harness once, update every spot that must stay in sync, then write the harness log
   and its line in `change-summary/harness.jsonl`.
-- `.claude/template/` mirrors what the harness generates in `context/`, `change-summary/`,
-  and `archive/`: a file generated at `X` has its template at `template/X`. Every harness
-  change (`harness-update`) and every `/drift` run checks this and adds a missing template;
-  parts whose format is not decided yet are an empty file or a folder with only `.gitkeep`.
+- Every harness change (`harness-update`) and every `/drift` run checks that
+  `.claude/template/` mirrors what the harness generates, as `rules/templates.md` defines,
+  and adds a missing template.
+- Read `rules/naming.md` before naming a file or folder. Define a name format only there;
+  everywhere else, point to it.

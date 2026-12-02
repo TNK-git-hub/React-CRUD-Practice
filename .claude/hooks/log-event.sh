@@ -3,6 +3,7 @@
 # (and per instruction file loaded: CLAUDE.md, rules, @ imports) to
 # .claude/change-summary/event.jsonl. Input: the hook event as JSON on stdin. Needs jq.
 # Never blocks the agent: every path ends in exit 0.
+# Line format: see .claude/rules/change-summary.md (event.jsonl).
 
 # --- 1. Read the hook input once (stdin can only be read one time) ---
 input=$(cat)
@@ -14,6 +15,7 @@ log="$project/.claude/change-summary/event.jsonl"
 mkdir -p "$(dirname "$log")" && touch "$log" || exit 0
 
 # --- 3. Timestamp in the harness form YYYYMMDD_HHMMPGGMM (e.g. +0700 -> P0700, -0500 -> M0500) ---
+# Format defined in .claude/rules/naming.md; change this code when that rule changes.
 ts=$(date +"%Y%m%d_%H%M%z" | sed -e 's/+\([0-9]\{4\}\)$/P\1/' -e 's/-\([0-9]\{4\}\)$/M\1/')
 
 # --- 4. Build the line with jq ---
