@@ -100,7 +100,7 @@ requirement, and declares any other feature it finds the behavior in. `/speckit-
   **Given** / **When** / **Then** bullets, `→ Recovery:` for error scenarios (mandatory at P1–P2) and
   `Covers: <other requirement ID>` when it also verifies another requirement.
 - NFR: `NFR-<NNN>` from `specs/_system/nfr.md`; ADR: `<NNN>-ADR-<n>` (NNN = change number), kept in the change.
-- Domain codes: none yet. `/spec-bootstrap` fills the table below once requirement documents exist; a new domain must be in the table before it is used.
+- Domain codes: listed in the table below; `/spec-bootstrap` adds one row per domain once requirement documents exist. A new domain must be in the table before it is used.
   Features need no code: they are listed in the Features table of `specs/_system/domain-model.md`.
 
 | Code | Domain |
