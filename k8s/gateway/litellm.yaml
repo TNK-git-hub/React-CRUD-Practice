@@ -1,10 +1,10 @@
 # LiteLLM proxy (the gateway): Deployment + ClusterIP Service on port 4000. See k8s/gateway/README.md.
 # Image pinned by digest (G-22), loaded with `kind load image-archive`, never pulled (imagePullPolicy Never):
 #   ghcr.io/berriai/litellm-database:v1.108.22 (1.108 LTS line)
-#     index (multi-arch) sha256:052ce47710df7337cabf72087dc3c0c00dd382d93f348b95e3b849c230d6720a
-#     linux/arm64        sha256:10026f846c214368da89153a4312e3ee7c736d97a6def6b7b30e96e614014af9
-# If `crictl images --digests` on the node lists only the arm64 digest after `kind load`, use that digest in the
-# two `image:` lines below (README, "Check the digests on the node").
+#     index (multi-arch) sha256:052ce47710df7337cabf72087dc3c0c00dd382d93f348b95e3b849c230d6720a  <- verified by cosign (README step 4)
+#     linux/arm64        sha256:10026f846c214368da89153a4312e3ee7c736d97a6def6b7b30e96e614014af9  <- IN USE in the image: lines below
+# The arm64 manifest is the one listed for linux/arm64 in the cosign-verified index. `kind load` does not keep
+# registry digests: the node knows this digest only after the `ctr images tag` of README step 7.
 #
 # Needed in the namespace beforehand: Secret litellm-secrets, ConfigMap litellm-config (from config.yaml),
 # ConfigMap mwg-ca (CA of the company proxy).
@@ -43,7 +43,7 @@ spec:
         # the runtime image has no system ca-certificates package; so certifi's bundle IS the default one.
         # Pointing SSL_CERT_FILE at mwg-ca.crt alone would break every TLS call that does not go through MWG.
         - name: ca-bundle
-          image: ghcr.io/berriai/litellm-database@sha256:052ce47710df7337cabf72087dc3c0c00dd382d93f348b95e3b849c230d6720a
+          image: ghcr.io/berriai/litellm-database@sha256:10026f846c214368da89153a4312e3ee7c736d97a6def6b7b30e96e614014af9
           imagePullPolicy: Never
           command:
             - /app/.venv/bin/python
@@ -65,7 +65,7 @@ spec:
             allowPrivilegeEscalation: false
       containers:
         - name: litellm
-          image: ghcr.io/berriai/litellm-database@sha256:052ce47710df7337cabf72087dc3c0c00dd382d93f348b95e3b849c230d6720a
+          image: ghcr.io/berriai/litellm-database@sha256:10026f846c214368da89153a4312e3ee7c736d97a6def6b7b30e96e614014af9
           imagePullPolicy: Never
           # ENTRYPOINT docker/prod_entrypoint.sh execs `litellm "$@"`; these args replace the image's CMD.
           args: ["--port", "4000", "--config", "/etc/litellm/config.yaml"]

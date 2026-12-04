@@ -23,7 +23,7 @@ client's OAuth token.
 
 Pinned images. Digests were read from the registries on 2026-12-04.
 
-| Image | Index (multi-arch) digest, used in the YAML | linux/arm64 manifest digest |
+| Image | Index (multi-arch) digest: pulled, and verified by cosign (litellm only) | linux/arm64 manifest digest: used in the YAML |
 |---|---|---|
 | `ghcr.io/berriai/litellm-database:v1.108.22` (1.108 LTS line) | `sha256:052ce47710df7337cabf72087dc3c0c00dd382d93f348b95e3b849c230d6720a` | `sha256:10026f846c214368da89153a4312e3ee7c736d97a6def6b7b30e96e614014af9` |
 | `docker.io/library/postgres:17.7-bookworm` | `sha256:86e0b703649d7a792bd9243ee28afc9d8f7c6b2b5638077c9d6882d4d472bbfd` | `sha256:7f64658eac6a7cbdad5ee9d52799b8fe137e2dd60e76368401924ab670495073` |
@@ -115,21 +115,39 @@ kind load image-archive --name claude-demo ~/kind-images/litellm-database-v1.108
 kind load image-archive --name claude-demo ~/kind-images/postgres-17.7-bookworm-arm64.tar
 ```
 
-## 7. Check the digests on the node
+## 7. Give the images their digest names on the node
 
-The pods use `imagePullPolicy: Never`, so the node must know each image under the digest the YAML references.
-Otherwise the pod fails with `ErrImageNeverPull` instead of silently pulling something else through the company proxy.
-`crictl` shows the first 13 hex characters of each digest; `ctr` shows the full digests.
+`kind load image-archive` imports the archive with containerd, which names each image by its tag plus a generated
+`import-<date>@sha256:<archive digest>`. That archive digest belongs to the single-platform index written by `docker save
+--platform`, not to a registry, so the node knows neither the registry's index digest nor the arm64 manifest digest
+as a `<repo>@sha256:` name. The pods use `imagePullPolicy: Never` and reference the arm64 manifest digest, so without the
+step below they fail with `ErrImageNeverPull` (by design, instead of silently pulling through the company proxy).
 
-- Expected: `052ce47710df7` for litellm-database and `86e0b703649d7` for postgres (the index digests).
-- If the node lists only the arm64 manifest digests (`10026f846c214`, `7f64658eac6a7`): put the full arm64 digest from
-  the table above into the `image:` lines of `litellm.yaml` (both lines) or `postgres.yaml`. The pin stays exact, because
-  it is a digest of the same release.
-- If the node lists neither: stop and report.
+**Redo this step after every `kind load` of these images and after recreating the cluster.**
+
+First check that each tag points exactly to the arm64 manifest digest of the table above. The output must be exactly
+these two lines (order may differ); if a digest differs, stop and report, and do not tag:
+
+- `ghcr.io/berriai/litellm-database:v1.108.22 sha256:10026f846c214368da89153a4312e3ee7c736d97a6def6b7b30e96e614014af9`
+- `docker.io/library/postgres:17.7-bookworm sha256:7f64658eac6a7cbdad5ee9d52799b8fe137e2dd60e76368401924ab670495073`
 
 ```bash
-docker exec claude-demo-control-plane crictl images --digests | grep -E 'litellm-database|postgres'
-docker exec claude-demo-control-plane ctr -n k8s.io images ls | grep -E 'litellm-database|postgres'
+docker exec claude-demo-control-plane ctr -n k8s.io images ls | awk '$1=="ghcr.io/berriai/litellm-database:v1.108.22" || $1=="docker.io/library/postgres:17.7-bookworm" {print $1, $3}'
+```
+
+Then add the digest name to the image already on the node (nothing is pulled or changed; it only adds a name):
+
+```bash
+docker exec claude-demo-control-plane ctr -n k8s.io images tag ghcr.io/berriai/litellm-database:v1.108.22 ghcr.io/berriai/litellm-database@sha256:10026f846c214368da89153a4312e3ee7c736d97a6def6b7b30e96e614014af9
+docker exec claude-demo-control-plane ctr -n k8s.io images tag docker.io/library/postgres:17.7-bookworm docker.io/library/postgres@sha256:7f64658eac6a7cbdad5ee9d52799b8fe137e2dd60e76368401924ab670495073
+```
+
+Finally check that the kubelet's image service resolves exactly the references in the YAML. Both commands must print
+`resolves`; if one prints `not found`, stop and report.
+
+```bash
+docker exec claude-demo-control-plane crictl inspecti ghcr.io/berriai/litellm-database@sha256:10026f846c214368da89153a4312e3ee7c736d97a6def6b7b30e96e614014af9 >/dev/null 2>&1 && echo "litellm-database: resolves" || echo "litellm-database: not found"
+docker exec claude-demo-control-plane crictl inspecti docker.io/library/postgres@sha256:7f64658eac6a7cbdad5ee9d52799b8fe137e2dd60e76368401924ab670495073 >/dev/null 2>&1 && echo "postgres: resolves" || echo "postgres: not found"
 ```
 
 ## 8. Create the Secrets
@@ -391,7 +409,7 @@ debugging, then off again.
 | G-01 | Budget per virtual key per day | `check.sh` budget step: a key with a tiny daily budget is refused with `budget_exceeded` (HTTP 422 by default). `mac-interactive` 100 USD/day, `pod-agent` 20 USD/day |
 | G-13 | A pod holds only a virtual key | **Not met yet** on the subscription path. The agent pods still hold `CLAUDE_CODE_OAUTH_TOKEN` (Secret `agent-secrets` in `default`). Secret `gateway-pod-agent` exists, but no Job uses it yet |
 | G-15 | Log every call: key, alias, model, tokens, cost | `check.sh` alias step: one `LiteLLM_SpendLogs` row per call (key alias, model alias, model, tokens, spend) |
-| G-22 | Pinned versions | Digests in `litellm.yaml` / `postgres.yaml`; cosign verify (step 4); `crictl images --digests` (step 7); `check.sh` preflight compares the running pods' imageID with the YAML |
+| G-22 | Pinned versions | Digests in `litellm.yaml` / `postgres.yaml`; cosign verify (step 4); `ctr images ls` + `crictl inspecti` (step 7); `check.sh` preflight compares the running pods' imageID with the YAML |
 | G-24 | One command revokes the key | `check.sh` revocation step: `POST /key/block`, then calls are refused after a measured delay; `/key/delete`. Command above |
 | G-12 (partial) | Network isolation | `networkpolicy.yaml`: only litellm pods reach `postgres:5432`. Enforcement proof in step 10b. Nothing else is isolated yet |
 
