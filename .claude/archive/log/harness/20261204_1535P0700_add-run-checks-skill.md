@@ -1,0 +1,6 @@
+# Add the run-checks skill
+- Date: 2026-12-04 15:35 GMT+07:00
+- Request: add the `run-checks` skill agreed in chat, ahead of the planned test-writer, coder and verifier agents (for `/feature-implement <featureName>`): runs the exact test/lint/build/format command from `techstack.md` → Tooling, never guesses a command, `NO-COMMAND` when Tooling lacks it, optional scope (test one file from Tooling, else the full command filtered to the scope), lint/format check-only, reports files changed by the run, fixed-format compact result (PASS | FAIL | NO-COMMAND; passed/failed for test, errors + `file:line` for lint/build/format; at most 20 failures); `allowed-tools: Read, Bash` with the rule in the skill.
+- Changed: `.claude/skills/run-checks/SKILL.md` (new), `.claude/template/context/constitution/techstack.md` (Tooling: test one file; lint and format check-only), `.claude/skills/codebase-scan/SKILL.md` (Commands also finds test one file and check-only lint/format)
+- Synced: `.claude/CLAUDE.md` (layout lists `run-checks`; codebase-scan line; skill rule: `run-checks` made, `trace-check` still planned), `.claude/README.md` (VI and EN: skills table, planned-skills sentence, codebase-scan row, folder trees)
+- Open: none

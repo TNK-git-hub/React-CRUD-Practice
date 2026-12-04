@@ -21,8 +21,9 @@ $ARGUMENTS
    - if the argument is empty, list the folders whose `spec.md` has **Status** `Approved`
      and that have no `plan.md`, and ask the user to pick one with AskUserQuestion; if
      there are none, tell the user and stop.
-3. If the folder's `spec.md` **Status** is not `Approved`, tell the user to finish it with
-   `/feature` first, and stop.
+3. If the folder's `spec.md` **Status** is `Implemented`, tell the user the feature is
+   already implemented, with the path of its `verify.md`, and stop. If it is any other
+   status but `Approved`, tell the user to finish it with `/feature` first, and stop.
 4. If the folder already holds `plan.md` or `tasks.md`, ask with AskUserQuestion whether to
    overwrite them, update them, or stop. For overwrite or update, keep the current
    content of both files in mind, to restore it on Cancel (step 7).
@@ -64,7 +65,8 @@ Ask with AskUserQuestion (several calls if there are more than 4 questions):
 2. Use only facts from the spec, the answers, the constitution, and the code. Do not
    invent them.
 3. Follow strict TDD in `tasks.md`, as its hint says: every `coder` task comes after the
-   `test-writer` task that writes its tests, and every task's Status is `Todo`.
+   `test-writer` task that writes its tests (except a setup task, Refs = `setup`, as the hint
+   says), and every task's Status is `Todo`.
 4. Every AC has a row in **Test strategy**; every US, FR, and NFR has a row in
    **Traceability**.
 

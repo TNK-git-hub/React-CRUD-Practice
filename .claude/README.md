@@ -15,6 +15,7 @@ Harness dùng lại được cho Spec-Driven Development (SDD) trong kỹ thuậ
 | `/onboard` | Tạo constitution của dự án (mission, tech stack, roadmap) từ template, cho dự án mới (greenfield) hoặc dự án có sẵn (brownfield). |
 | `/feature <mô tả>` | Viết spec cho một feature mới: hỏi Q&A (tên feature, Owner, chỗ còn thiếu), viết `context/features/<ts>_<featureName>/spec.md` từ template, nhờ subagent `spec-reviewer` kiểm tra, sửa theo kết quả, rồi để người dùng Duyệt/Sửa lại/Huỷ (Huỷ thì xoá thư mục). Cần có constitution trước. |
 | `/feature-plan [featureName]` | Viết plan cho một feature có spec đã `Approved`: hỏi các OQ còn Open (trả lời thì cập nhật spec, để mở thì ghi vào Assumptions), hỏi Q&A (Owner lấy từ spec, các chỗ kỹ thuật còn thiếu), với brownfield thì quét code liên quan bằng `codebase-scan`, viết `plan.md` và `tasks.md` (TDD chặt) từ template, nhờ subagent `plan-reviewer` kiểm tra, sửa, rồi Duyệt/Sửa lại/Huỷ (Huỷ thì xoá plan mới hoặc khôi phục plan cũ). |
+| `/feature-implement <featureName>` | Triển khai các task của một feature có spec và plan đã `Approved`. Tên feature là bắt buộc (sai chính tả một chút thì hỏi lại với các tên gần giống, không có thì liệt kê feature rồi dừng). Lần đầu tạo `verify.md` từ template với Baseline (`git status`); chạy lần lượt từng task `Todo` theo `Depends` bằng subagent `test-writer` hoặc `coder`, kiểm kết quả và file bị đổi (ngoài Files của task và `.claude/` là lỗi), rồi đánh `Done`; gặp lỗi thì hỏi Thử lại/Dừng (chạy lại lệnh để làm tiếp). Cuối cùng subagent `verifier` kiểm tra, báo cáo ghi vào `verify.md`: PASS thì Chấp nhận (spec và plan thành `Implemented`)/Dừng; FAIL thì Sửa (đưa task liên quan về `Todo`, chạy lại `coder`, kiểm lại)/Dừng. Không commit. |
 | `/harness-mod <thay đổi>` | Sửa harness theo mô tả: hỏi một vòng Q&A, rồi một vòng kiểm tra mâu thuẫn (hỏi thêm một lần nếu cần), hiện kế hoạch từng bước để người dùng Duyệt/Sửa lại/Huỷ, rồi áp dụng bằng skill `harness-update`. |
 | `/drift` | Tìm những chỗ bị sót khi harness vừa được sửa (đường dẫn, tên, quy tắc cũ), hỏi chỗ nào cần sửa, kiểm tra mâu thuẫn, hiện kế hoạch để Duyệt/Sửa lại/Huỷ, rồi sửa bằng skill `harness-update`. |
 
@@ -23,16 +24,21 @@ Harness dùng lại được cho Spec-Driven Development (SDD) trong kỹ thuậ
 | Agent | Chức năng |
 | --- | --- |
 | `spec-reviewer` | Subagent của `/feature`, chỉ đọc: đọc một `spec.md` và constitution, trả về danh sách lỗi (trái constitution, FR thiếu AC, AC/NFR không đo được, chỗ mơ hồ → gợi ý OQ-n, ID sai, mục còn trống). |
-| `plan-reviewer` | Subagent của `/feature-plan`, chỉ đọc: đọc `spec.md`, `plan.md`, `tasks.md` của một feature và constitution, trả về danh sách lỗi (trái constitution, AC chưa có test, thiếu truy vết, sai thứ tự TDD, task song song sửa chung file, contract mơ hồ, OQ Open chưa có trong Assumptions, ID sai, mục còn trống). |
+| `plan-reviewer` | Subagent của `/feature-plan`, chỉ đọc: đọc `spec.md`, `plan.md`, `tasks.md` của một feature và constitution, trả về danh sách lỗi (trái constitution, lỗ hổng truy vết từ skill `trace-check` ở chế độ before-code, NFR chưa có cách đo, sai thứ tự TDD, task song song sửa chung file, contract mơ hồ, OQ Open chưa có trong Assumptions, ID sai, mục còn trống). |
+| `test-writer` | Subagent của `/feature-implement`: viết test cho một task `test-writer` (chỉ trong Files của task, tên mỗi test bắt đầu bằng ID của AC) từ mục Interfaces and contracts của plan; dùng `run-checks` để thấy test FAIL đúng lý do (tự sửa test tối đa 3 lần; PASS ngay thì báo lại); trả về READY / PASSED-EARLY / STUCK; không đổi Status của task. |
+| `coder` | Subagent của `/feature-implement`: viết code cho một task `coder` (chỉ trong Files, không bao giờ sửa file test) đến khi `run-checks` cho test PASS, hoặc làm task `setup` đến khi đạt Done when; tối đa 3 lần, sau đó giữ nguyên thay đổi và báo STUCK; trả về DONE / STUCK; không đổi Status của task. |
+| `verifier` | Subagent của `/feature-implement`, không sửa file: chạy `run-checks` (test/lint/build toàn dự án), `trace-check` chế độ after-code, kiểm Definition of Done, và file bị đổi so với Baseline trong `verify.md` mà không thuộc Files của task nào (ngoài `.claude/`); trả báo cáo theo format `verify.md` với Result PASS / FAIL. |
 
 **Skill (`.claude/skills/`)**
 
 | Skill | Chức năng |
 | --- | --- |
-| `codebase-scan` | Dùng bởi `/onboard` (brownfield, toàn bộ dự án) và `/feature-plan` (brownfield, chỉ phần liên quan: từ khoá/module cộng file import một cấp): đọc code trong phạm vi (bỏ file sinh ra, file của bên thứ ba và `.env`), trả về stack, lệnh build/test/lint/format (không chạy), module chính và entry point theo một format cố định; không ghi file; không hiện trong menu `/`. |
+| `codebase-scan` | Dùng bởi `/onboard` (brownfield, toàn bộ dự án) và `/feature-plan` (brownfield, chỉ phần liên quan: từ khoá/module cộng file import một cấp): đọc code trong phạm vi (bỏ file sinh ra, file của bên thứ ba và `.env`), trả về stack, lệnh build/test/lint/format (kể cả lệnh test một file, lint/format ở chế độ chỉ kiểm tra; không chạy), module chính và entry point theo một format cố định; không ghi file; không hiện trong menu `/`. |
+| `run-checks` | Dùng bởi các agent `test-writer`, `coder`, `verifier`: chạy đúng lệnh test/lint/build/format ghi trong `techstack.md` → Tooling (một file test nếu có phạm vi; không đoán lệnh, không thêm `--write`/`--fix`), báo file bị đổi sau khi chạy, trả kết quả theo format cố định (PASS / FAIL / NO-COMMAND, số lượng, tối đa 20 lỗi, không kèm log đầy đủ); không hiện trong menu `/`. |
+| `trace-check` | Dùng bởi `plan-reviewer` (chế độ before-code) và agent `verifier` (chế độ after-code): chỉ đọc `spec.md`, `plan.md`, `tasks.md` của một feature; kiểm AC → Test strategy, US/FR/NFR → task và file test trong Traceability, task có tồn tại, Refs của task trỏ đúng ID trong spec (hoặc `setup`), file test ↔ Files của task `test-writer`; after-code kiểm thêm file test có tồn tại và task đã `Done`; trả về chế độ, số liên kết OK và danh sách GAPS; không chạy lệnh; không hiện trong menu `/`. |
 | `harness-update` | Dùng cho mọi thay đổi harness: thực hiện thay đổi, kiểm tra lại toàn bộ harness để đồng bộ các chỗ liên quan, rồi ghi một harness log trong `.claude/archive/log/harness/` và thêm một dòng tóm tắt vào `.claude/change-summary/harness.jsonl`. |
 
-Chỉ tách một quy trình thành skill khi nó được dùng lại từ 2 nơi trở lên (kể cả nơi đã lên kế hoạch) hoặc cần kèm script. Dự kiến làm cùng các agent sau này: `run-checks` (chạy test/lint/build) và `trace-check` (truy vết FR/AC ↔ task ↔ file test).
+Chỉ tách một quy trình thành skill khi nó được dùng lại từ 2 nơi trở lên (kể cả nơi đã lên kế hoạch) hoặc cần kèm script. `run-checks` được dùng bởi `test-writer`, `coder`, `verifier`; `trace-check` bởi `plan-reviewer` và `verifier`.
 
 **Rule (`.claude/rules/`)**
 
@@ -57,7 +63,9 @@ flowchart TD
     FC -->|Duyệt| F["Feature: spec.md (Approved) trong context/features/"]
     F --> FP["/feature-plan: OQ, Q&amp;A, plan.md + tasks.md,<br/>plan-reviewer kiểm tra, Duyệt / Sửa lại / Huỷ"]
     FP -->|Duyệt| PL["Plan: plan.md (Approved) + tasks.md (TDD chặt)"]
-    PL -->|triển khai, xác nhận xong<br/>chưa quyết định| A["Chuyển nguyên thư mục sang archive/features/<br/>(cách kiểm định và lệnh chưa quyết định)"]
+    PL --> FI["/feature-implement &lt;featureName&gt;: test-writer → coder từng task,<br/>verifier kiểm tra → verify.md, Chấp nhận / Sửa / Dừng"]
+    FI -->|PASS, Chấp nhận| IM["Feature: spec.md + plan.md (Implemented)"]
+    IM -->|xác nhận xong<br/>chưa quyết định| A["Chuyển nguyên thư mục sang archive/features/<br/>(cách kiểm định và lệnh chưa quyết định)"]
 
     H["Sửa harness"] --> M["/harness-mod &lt;thay đổi&gt;"]
     H --> D["/drift"]
@@ -88,7 +96,7 @@ flowchart TD
 │   └── constitution.md # constitution ưu tiên hơn mọi thứ, chỉ sửa khi được yêu cầu
 ├── context/
 │   ├── constitution/   # sinh ra bởi /onboard: mission.md, techstack.md, roadmap.md
-│   └── features/       # một thư mục cho mỗi feature chưa archive (YYYYMMDD_HHMMPGGMM_featureName/): spec.md, plan.md, tasks.md
+│   └── features/       # một thư mục cho mỗi feature chưa archive (YYYYMMDD_HHMMPGGMM_featureName/): spec.md, plan.md, tasks.md, verify.md
 ├── change-summary/     # lịch sử tóm tắt, đọc trước; mỗi dòng một JSON
 │   ├── harness.jsonl   # một dòng cho mỗi lần sửa harness: ts (timestamp), name, changed
 │   ├── features.jsonl  # rỗng (định dạng chưa quyết định)
@@ -105,7 +113,8 @@ flowchart TD
 │   │       └── YYYYMMDD_HHMMPGGMM_featureName/
 │   │           ├── spec.md # template spec của feature
 │   │           ├── plan.md # template plan của feature
-│   │           └── tasks.md # template danh sách task (TDD chặt)
+│   │           ├── tasks.md # template danh sách task (TDD chặt, task setup)
+│   │           └── verify.md # template báo cáo kiểm cuối của verifier
 │   ├── change-summary/
 │   │   ├── harness.jsonl   # một dòng mẫu theo định dạng của change-summary/harness.jsonl
 │   │   ├── features.jsonl  # rỗng (định dạng chưa quyết định)
@@ -121,14 +130,22 @@ flowchart TD
 │   ├── onboard.md      # /onboard
 │   ├── feature.md      # /feature
 │   ├── feature-plan.md # /feature-plan
+│   ├── feature-implement.md # /feature-implement
 │   ├── drift.md        # /drift
 │   └── harness-mod.md  # /harness-mod
 ├── agents/
 │   ├── spec-reviewer.md  # subagent spec-reviewer
-│   └── plan-reviewer.md  # subagent plan-reviewer
+│   ├── plan-reviewer.md  # subagent plan-reviewer
+│   ├── test-writer.md    # subagent test-writer
+│   ├── coder.md          # subagent coder
+│   └── verifier.md       # subagent verifier
 └── skills/
     ├── codebase-scan/
     │   └── SKILL.md    # skill codebase-scan: quét code brownfield cho /onboard và /feature-plan
+    ├── run-checks/
+    │   └── SKILL.md    # skill run-checks: chạy test/lint/build/format từ Tooling, trả kết quả gọn
+    ├── trace-check/
+    │   └── SKILL.md    # skill trace-check: kiểm truy vết spec ↔ plan ↔ task ↔ file test
     └── harness-update/
         └── SKILL.md    # skill harness-update
 docs/
@@ -150,6 +167,7 @@ A reusable harness for Spec-Driven Development (SDD) in software engineering.
 | `/onboard` | Creates the project constitution (mission, tech stack, roadmap) from the templates, for a new (greenfield) or an existing (brownfield) project. |
 | `/feature <description>` | Writes the spec of a new feature: Q&A (feature name, Owner, missing points), writes `context/features/<ts>_<featureName>/spec.md` from the template, has the `spec-reviewer` subagent review it, fixes the findings, then lets the user Approve/Revise/Cancel (Cancel deletes the folder). Needs the constitution first. |
 | `/feature-plan [featureName]` | Writes the plan of a feature whose spec is `Approved`: asks the spec's Open OQs (answered → spec updated, left open → Assumptions), Q&A (Owner proposed from the spec, missing technical points), scans the related code with `codebase-scan` for a brownfield project, writes `plan.md` and `tasks.md` (strict TDD) from the templates, has the `plan-reviewer` subagent review them, fixes the findings, then Approve/Revise/Cancel (Cancel deletes a new plan or restores the earlier one). |
+| `/feature-implement <featureName>` | Implements the tasks of a feature whose spec and plan are `Approved`. The feature name is required (a near miss → asks among close names; none → lists the features and stops). On the first run writes `verify.md` from the template with the Baseline (`git status`); runs the `Todo` tasks one at a time by `Depends` with the `test-writer` or `coder` subagent, checks the result and the files changed (outside the task's Files and `.claude/` = error), then sets `Done`; on an error asks Retry/Stop (running it again resumes). Then the `verifier` subagent checks the feature and its report goes into `verify.md`: PASS → Accept (spec and plan become `Implemented`)/Stop; FAIL → Fix (related tasks back to `Todo`, `coder` rerun, verify again)/Stop. Never commits. |
 | `/harness-mod <changes>` | Changes the harness as described: a Q&A round, then a conflict-check round (one follow-up if needed), shows a step-by-step plan to Approve/Revise/Cancel, then applies it with the `harness-update` skill. |
 | `/drift` | Finds spots missed when the harness was last changed (stale paths, names, rules), asks which to fix, checks for conflicts, shows a plan to Approve/Revise/Cancel, then fixes them with the `harness-update` skill. |
 
@@ -158,16 +176,21 @@ A reusable harness for Spec-Driven Development (SDD) in software engineering.
 | Agent | What it does |
 | --- | --- |
 | `spec-reviewer` | Read-only subagent of `/feature`: reads one `spec.md` and the constitution, returns findings (constitution conflicts, FR without AC, untestable AC/NFR, ambiguity → suggested OQ-n, wrong IDs, empty sections). |
-| `plan-reviewer` | Read-only subagent of `/feature-plan`: reads one feature's `spec.md`, `plan.md`, `tasks.md` and the constitution, returns findings (constitution conflicts, AC without test, traceability gaps, wrong TDD order, parallel tasks sharing files, vague contracts, Open OQs missing from Assumptions, wrong IDs, empty sections). |
+| `plan-reviewer` | Read-only subagent of `/feature-plan`: reads one feature's `spec.md`, `plan.md`, `tasks.md` and the constitution, returns findings (constitution conflicts, traceability gaps from the `trace-check` skill in before-code mode, NFR without a measure, wrong TDD order, parallel tasks sharing files, vague contracts, Open OQs missing from Assumptions, wrong IDs, empty sections). |
+| `test-writer` | Subagent of `/feature-implement`: writes the tests of one `test-writer` task (only in the task's Files; each test name starts with its AC ID) from the plan's Interfaces and contracts; uses `run-checks` to see them FAIL for the expected reason (fixes its tests at most 3 times; reports back if they PASS at once); returns READY / PASSED-EARLY / STUCK; never changes a task's Status. |
+| `coder` | Subagent of `/feature-implement`: writes the code of one `coder` task (only in its Files, never a test file) until `run-checks` shows the tests PASS, or does a `setup` task until its Done when; at most 3 tries, then keeps its changes and reports STUCK; returns DONE / STUCK; never changes a task's Status. |
+| `verifier` | Subagent of `/feature-implement`, edits no file: `run-checks` (test/lint/build on the whole project), `trace-check` in after-code mode, the Definition of Done, and files changed since the `verify.md` Baseline that are in no task's Files (outside `.claude/`); returns a report in the `verify.md` format with Result PASS / FAIL. |
 
 **Skills (`.claude/skills/`)**
 
 | Skill | What it does |
 | --- | --- |
-| `codebase-scan` | Used by `/onboard` (brownfield, whole project) and `/feature-plan` (brownfield, a scope: keywords/modules plus files one import level away): reads the project code in scope (skipping generated and third-party files and `.env`), returns the stack, build/test/lint/format commands (never run), main modules and entry points in a fixed format; writes no file; hidden from the `/` menu. |
+| `codebase-scan` | Used by `/onboard` (brownfield, whole project) and `/feature-plan` (brownfield, a scope: keywords/modules plus files one import level away): reads the project code in scope (skipping generated and third-party files and `.env`), returns the stack, build/test/lint/format commands (also test one file, lint/format check-only; never run), main modules and entry points in a fixed format; writes no file; hidden from the `/` menu. |
+| `run-checks` | Used by the `test-writer`, `coder` and `verifier` agents: runs the exact test/lint/build/format command from `techstack.md` → Tooling (one test file for a scope; never guesses a command, never adds `--write`/`--fix`), reports files changed by the run, returns a fixed-format result (PASS / FAIL / NO-COMMAND, counts, at most 20 failures, no full log); hidden from the `/` menu. |
+| `trace-check` | Used by `plan-reviewer` (before-code mode) and the `verifier` agent (after-code mode): reads only one feature's `spec.md`, `plan.md`, `tasks.md`; checks AC → Test strategy, US/FR/NFR → tasks and test files in Traceability, tasks exist, task Refs → spec IDs (or `setup`), test files ↔ `test-writer` task Files; after-code also checks test files exist and tasks are `Done`; returns the mode, the OK link count and a GAPS list; runs no command; hidden from the `/` menu. |
 | `harness-update` | Used on every harness change: makes the change, re-checks the whole harness to sync related spots, then writes one harness log in `.claude/archive/log/harness/` and appends a summary line to `.claude/change-summary/harness.jsonl`. |
 
-A procedure becomes a skill only when it is reused from two or more places (planned ones count) or needs a bundled script. Planned, together with future agents: `run-checks` (run test/lint/build) and `trace-check` (FR/AC ↔ task ↔ test file traceability).
+A procedure becomes a skill only when it is reused from two or more places (planned ones count) or needs a bundled script. `run-checks` is used by `test-writer`, `coder` and `verifier`; `trace-check` by `plan-reviewer` and `verifier`.
 
 **Rules (`.claude/rules/`)**
 
@@ -192,7 +215,9 @@ flowchart TD
     FC -->|Approve| F["Feature: spec.md (Approved) in context/features/"]
     F --> FP["/feature-plan: OQs, Q&amp;A, plan.md + tasks.md,<br/>plan-reviewer review, Approve / Revise / Cancel"]
     FP -->|Approve| PL["Plan: plan.md (Approved) + tasks.md (strict TDD)"]
-    PL -->|implemented, confirmed done<br/>not decided yet| A["Folder moved whole to archive/features/<br/>(done check and command not decided yet)"]
+    PL --> FI["/feature-implement &lt;featureName&gt;: test-writer → coder per task,<br/>verifier check → verify.md, Accept / Fix / Stop"]
+    FI -->|PASS, Accept| IM["Feature: spec.md + plan.md (Implemented)"]
+    IM -->|confirmed done<br/>not decided yet| A["Folder moved whole to archive/features/<br/>(done check and command not decided yet)"]
 
     H["Change the harness"] --> M["/harness-mod &lt;changes&gt;"]
     H --> D["/drift"]
@@ -223,7 +248,7 @@ flowchart TD
 │   └── constitution.md # the constitution overrides everything; change it only when asked
 ├── context/
 │   ├── constitution/   # generated by /onboard: mission.md, techstack.md, roadmap.md
-│   └── features/       # one folder per feature not yet archived (YYYYMMDD_HHMMPGGMM_featureName/): spec.md, plan.md, tasks.md
+│   └── features/       # one folder per feature not yet archived (YYYYMMDD_HHMMPGGMM_featureName/): spec.md, plan.md, tasks.md, verify.md
 ├── change-summary/     # short history, read first; one JSON object per line
 │   ├── harness.jsonl   # one line per harness change: ts (timestamp), name, changed
 │   ├── features.jsonl  # empty (format not decided yet)
@@ -240,7 +265,8 @@ flowchart TD
 │   │       └── YYYYMMDD_HHMMPGGMM_featureName/
 │   │           ├── spec.md # feature spec template
 │   │           ├── plan.md # feature plan template
-│   │           └── tasks.md # feature task list template (strict TDD)
+│   │           ├── tasks.md # feature task list template (strict TDD, setup tasks)
+│   │           └── verify.md # template of the verifier's final report
 │   ├── change-summary/
 │   │   ├── harness.jsonl   # one placeholder line in the format of change-summary/harness.jsonl
 │   │   ├── features.jsonl  # empty (format not decided yet)
@@ -256,14 +282,22 @@ flowchart TD
 │   ├── onboard.md      # /onboard
 │   ├── feature.md      # /feature
 │   ├── feature-plan.md # /feature-plan
+│   ├── feature-implement.md # /feature-implement
 │   ├── drift.md        # /drift
 │   └── harness-mod.md  # /harness-mod
 ├── agents/
 │   ├── spec-reviewer.md  # subagent spec-reviewer
-│   └── plan-reviewer.md  # subagent plan-reviewer
+│   ├── plan-reviewer.md  # subagent plan-reviewer
+│   ├── test-writer.md    # subagent test-writer
+│   ├── coder.md          # subagent coder
+│   └── verifier.md       # subagent verifier
 └── skills/
     ├── codebase-scan/
     │   └── SKILL.md    # codebase-scan skill: scans brownfield code for /onboard and /feature-plan
+    ├── run-checks/
+    │   └── SKILL.md    # run-checks skill: runs test/lint/build/format from Tooling, returns a compact result
+    ├── trace-check/
+    │   └── SKILL.md    # trace-check skill: checks spec ↔ plan ↔ task ↔ test file traceability
     └── harness-update/
         └── SKILL.md    # harness-update skill
 docs/

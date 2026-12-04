@@ -1,6 +1,6 @@
 # Feature Plan: <!-- Feature name, as in spec.md -->
 
-**Status:** <!-- Draft | In review | Approved -->
+**Status:** <!-- Draft | In review | Approved | Implemented -->
 **Owner:** <!-- Person or team responsible for this plan -->
 **Created:** <!-- YYYY-MM-DD -->
 **Spec:** <!-- Path of the spec.md this plan implements; the spec must be Approved -->

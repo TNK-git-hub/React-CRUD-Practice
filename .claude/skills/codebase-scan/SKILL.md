@@ -1,6 +1,6 @@
 ---
 name: codebase-scan
-description: Scan an existing (brownfield) project's code, whatever its language or stack, and return a fixed-format summary to the caller - stack, build/test/lint/format commands, main modules, entry points. Used by /onboard (whole project) and /feature-plan (a scope given by keywords and modules). Writes no file and runs no project command.
+description: Scan an existing (brownfield) project's code, whatever its language or stack, and return a fixed-format summary to the caller - stack, build/test/lint/format commands (also how to test one file, and lint/format in check-only form), main modules, entry points. Used by /onboard (whole project) and /feature-plan (a scope given by keywords and modules). Writes no file and runs no project command.
 user-invocable: false
 allowed-tools: Read, Glob, Grep, Bash(git ls-files:*)
 ---
@@ -43,7 +43,10 @@ List the project files with `git ls-files` and `git ls-files --others --exclude-
    deployment files (e.g. `Dockerfile`, compose files, CI configuration).
 3. **Commands.** The commands to build, test, lint, and format, each with the file and
    place it was found in (e.g. `package.json` → `scripts.test`, `Makefile` → `test`, a CI
-   step). Do not run them: running a project command can have side effects.
+   step); also how to run the tests of one file (Purpose `test one file`), and lint and
+   format in their check-only form (no option that changes files, such as `--write` or
+   `--fix`) when the project has one. Do not run them: running a project command can have
+   side effects.
 4. **Modules.** The main modules or folders and what each one does, in one line each.
 5. **Entry points.** Where the program starts or is called from (main files, servers,
    CLI commands, handlers, exported packages).
