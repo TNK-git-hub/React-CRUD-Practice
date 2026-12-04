@@ -73,7 +73,8 @@ The workflow is still being defined. It has two entry cases: a greenfield
 project (a person provides the initial software requirements) and a brownfield project
 (a person provides the customer's existing repository). The constitution templates are
 written (headings plus a `- ` bullet under each saying what to fill in; `mission.md` and
-`roadmap.md` still use HTML comments until they are converted; the roadmap is a
+`roadmap.md` still use HTML comments until they are converted, except that the hint above a
+table stays an HTML comment (see `rules/templates.md`); the roadmap is a
 phase table with a status column). A feature spec template is written at
 `template/context/features/YYYYMMDD_HHMMPGGMM_featureName/spec.md` (sections: context, goals, non-goals, user stories US-n,
 functional FR-n and non-functional NFR-n requirements, acceptance criteria AC-n in
