@@ -35,8 +35,9 @@ only the files that changed:
    in folder trees, in `@` imports, in links) must point to a real file or folder.
 3. **Folder trees and lists.** The layout in `.claude/CLAUDE.md` must match the real
    files under `.claude/` and `docs/`. Every command in `.claude/commands/`, every
-   skill in `.claude/skills/`, and every rule in `.claude/rules/` must be listed there.
-4. **README.** In `.claude/README.md`, the commands, skills and rules tables, the Mermaid flow,
+   agent in `.claude/agents/`, every skill in `.claude/skills/`, and every rule in
+   `.claude/rules/` must be listed there.
+4. **README.** In `.claude/README.md`, the commands, agents, skills and rules tables, the Mermaid flow,
    and the folder tree, in both the Vietnamese and the English version, must match the
    real files and `.claude/CLAUDE.md` (fix the README, never `.claude/CLAUDE.md`).
 5. **Templates.** Read `.claude/rules/templates.md` first. `.claude/template/` must mirror

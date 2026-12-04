@@ -6,15 +6,22 @@
 
 Harness dùng lại được cho Spec-Driven Development (SDD) trong kỹ thuật phần mềm.
 
-### 1. Lệnh, skill và rule
+### 1. Lệnh, agent, skill và rule
 
 **Lệnh (`.claude/commands/`)**
 
 | Lệnh | Chức năng |
 | --- | --- |
 | `/onboard` | Tạo constitution của dự án (mission, tech stack, roadmap) từ template, cho dự án mới (greenfield) hoặc dự án có sẵn (brownfield). |
+| `/feature <mô tả>` | Viết spec cho một feature mới: hỏi Q&A (tên feature, Owner, chỗ còn thiếu), viết `context/features/<ts>_<featureName>/spec.md` từ template, nhờ subagent `spec-reviewer` kiểm tra, sửa theo kết quả, rồi để người dùng Duyệt/Sửa lại/Huỷ (Huỷ thì xoá thư mục). Cần có constitution trước. |
 | `/harness-mod <thay đổi>` | Sửa harness theo mô tả: hỏi một vòng Q&A, rồi một vòng kiểm tra mâu thuẫn (hỏi thêm một lần nếu cần), hiện kế hoạch từng bước để người dùng Duyệt/Sửa lại/Huỷ, rồi áp dụng bằng skill `harness-update`. |
 | `/drift` | Tìm những chỗ bị sót khi harness vừa được sửa (đường dẫn, tên, quy tắc cũ), hỏi chỗ nào cần sửa, kiểm tra mâu thuẫn, hiện kế hoạch để Duyệt/Sửa lại/Huỷ, rồi sửa bằng skill `harness-update`. |
+
+**Agent (`.claude/agents/`)**
+
+| Agent | Chức năng |
+| --- | --- |
+| `spec-reviewer` | Subagent của `/feature`, chỉ đọc: đọc một `spec.md` và constitution, trả về danh sách lỗi (trái constitution, FR thiếu AC, AC/NFR không đo được, chỗ mơ hồ → gợi ý OQ-n, ID sai, mục còn trống). |
 
 **Skill (`.claude/skills/`)**
 
@@ -38,7 +45,8 @@ flowchart TD
     G["Greenfield: yêu cầu trong docs/requirements/"] --> O["/onboard"]
     B["Brownfield: repo có sẵn của khách"] --> O
     O --> C["Constitution: mission.md, techstack.md, roadmap.md"]
-    C --> F["Feature: spec.md trong context/features/<br/>(lệnh chưa quyết định)"]
+    C --> FC["/feature &lt;mô tả&gt;: Q&amp;A, viết spec,<br/>spec-reviewer kiểm tra, Duyệt / Sửa lại / Huỷ"]
+    FC -->|Duyệt| F["Feature: spec.md (Approved) trong context/features/"]
     F -->|xác nhận xong| A["Chuyển nguyên thư mục sang archive/features/<br/>(cách kiểm định và lệnh chưa quyết định)"]
 
     H["Sửa harness"] --> M["/harness-mod &lt;thay đổi&gt;"]
@@ -49,7 +57,7 @@ flowchart TD
     U --> L["Harness log trong archive/log/harness/<br/>+ một dòng trong change-summary/harness.jsonl"]
 
     classDef undecided stroke-dasharray: 5 5
-    class F,A undecided
+    class A undecided
 ```
 
 ### 3. Cấu trúc thư mục
@@ -99,8 +107,11 @@ flowchart TD
 │           └── event/      # chỉ có .gitkeep (định dạng chưa quyết định)
 ├── commands/
 │   ├── onboard.md      # /onboard
+│   ├── feature.md      # /feature
 │   ├── drift.md        # /drift
 │   └── harness-mod.md  # /harness-mod
+├── agents/
+│   └── spec-reviewer.md  # subagent spec-reviewer
 └── skills/
     └── harness-update/
         └── SKILL.md    # skill harness-update
@@ -114,15 +125,22 @@ Cách đặt tên (kể cả tên có thời gian `YYYYMMDD_HHMMPGGMM_`) chỉ �
 
 A reusable harness for Spec-Driven Development (SDD) in software engineering.
 
-### 1. Commands, skills and rules
+### 1. Commands, agents, skills and rules
 
 **Commands (`.claude/commands/`)**
 
 | Command | What it does |
 | --- | --- |
 | `/onboard` | Creates the project constitution (mission, tech stack, roadmap) from the templates, for a new (greenfield) or an existing (brownfield) project. |
+| `/feature <description>` | Writes the spec of a new feature: Q&A (feature name, Owner, missing points), writes `context/features/<ts>_<featureName>/spec.md` from the template, has the `spec-reviewer` subagent review it, fixes the findings, then lets the user Approve/Revise/Cancel (Cancel deletes the folder). Needs the constitution first. |
 | `/harness-mod <changes>` | Changes the harness as described: a Q&A round, then a conflict-check round (one follow-up if needed), shows a step-by-step plan to Approve/Revise/Cancel, then applies it with the `harness-update` skill. |
 | `/drift` | Finds spots missed when the harness was last changed (stale paths, names, rules), asks which to fix, checks for conflicts, shows a plan to Approve/Revise/Cancel, then fixes them with the `harness-update` skill. |
+
+**Agents (`.claude/agents/`)**
+
+| Agent | What it does |
+| --- | --- |
+| `spec-reviewer` | Read-only subagent of `/feature`: reads one `spec.md` and the constitution, returns findings (constitution conflicts, FR without AC, untestable AC/NFR, ambiguity → suggested OQ-n, wrong IDs, empty sections). |
 
 **Skills (`.claude/skills/`)**
 
@@ -146,7 +164,8 @@ flowchart TD
     G["Greenfield: requirements in docs/requirements/"] --> O["/onboard"]
     B["Brownfield: the customer's existing repo"] --> O
     O --> C["Constitution: mission.md, techstack.md, roadmap.md"]
-    C --> F["Feature: spec.md in context/features/<br/>(command not decided yet)"]
+    C --> FC["/feature &lt;description&gt;: Q&amp;A, write spec,<br/>spec-reviewer review, Approve / Revise / Cancel"]
+    FC -->|Approve| F["Feature: spec.md (Approved) in context/features/"]
     F -->|confirmed done| A["Folder moved whole to archive/features/<br/>(done check and command not decided yet)"]
 
     H["Change the harness"] --> M["/harness-mod &lt;changes&gt;"]
@@ -157,7 +176,7 @@ flowchart TD
     U --> L["Harness log in archive/log/harness/<br/>+ one line in change-summary/harness.jsonl"]
 
     classDef undecided stroke-dasharray: 5 5
-    class F,A undecided
+    class A undecided
 ```
 
 ### 3. Folder structure
@@ -207,8 +226,11 @@ flowchart TD
 │           └── event/      # .gitkeep only (format not decided yet)
 ├── commands/
 │   ├── onboard.md      # /onboard
+│   ├── feature.md      # /feature
 │   ├── drift.md        # /drift
 │   └── harness-mod.md  # /harness-mod
+├── agents/
+│   └── spec-reviewer.md  # subagent spec-reviewer
 └── skills/
     └── harness-update/
         └── SKILL.md    # harness-update skill

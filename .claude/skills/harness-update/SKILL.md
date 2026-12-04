@@ -28,8 +28,8 @@ name, term, and rule it touched. Then check:
 
 1. **Structure in `.claude/CLAUDE.md`.** The folder tree under "Current state" must match
    the real files and folders under `.claude/` and `docs/`. Every command in
-   `.claude/commands/`, every skill in `.claude/skills/`, and every rule in
-   `.claude/rules/` must appear there.
+   `.claude/commands/`, every agent in `.claude/agents/`, every skill in `.claude/skills/`,
+   and every rule in `.claude/rules/` must appear there.
 2. **Descriptions in `.claude/CLAUDE.md`.** The text under "Current state" and "Context"
    must describe what is actually decided now. Remove "not decided yet" when it has been
    decided; do not add a decision the user has not made.
@@ -37,9 +37,9 @@ name, term, and rule it touched. Then check:
    leading `.claude/`) and update each hit.
 4. **Paths.** Every path written in the harness files (backticks, folder trees, links,
    `@` imports) must point to a real file or folder.
-5. **Commands, skills and rules.** Any command, skill, or rule that reads, writes, or names what changed
+5. **Commands, agents, skills and rules.** Any command, agent, skill, or rule that reads, writes, or names what changed
    (for example `/onboard`, `/drift`, this skill) must still be correct.
-6. **README.** In `.claude/README.md`, the commands, skills and rules tables, the Mermaid flow,
+6. **README.** In `.claude/README.md`, the commands, agents, skills and rules tables, the Mermaid flow,
    and the folder tree, in both the Vietnamese and the English version, must match the
    real files and `.claude/CLAUDE.md` (fix the README, never `.claude/CLAUDE.md`).
 7. **Templates.** Read `.claude/rules/templates.md` first. `.claude/template/` must mirror

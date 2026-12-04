@@ -13,13 +13,13 @@ and traceable to that spec.
 ## Current state
 
 The folder layout below is the source of truth for structure. `.claude/README.md` repeats
-it, with the commands, skills, and flow, for people to read; when the two differ, update
+it, with the commands, agents, skills, and flow, for people to read; when the two differ, update
 the README to match this file, never the other way round:
 
 ```
 .claude/
   CLAUDE.md
-  README.md              # harness overview, Vietnamese then English: tables of commands, skills and rules, current flow as a Mermaid diagram, folder structure
+  README.md              # harness overview, Vietnamese then English: tables of commands, agents, skills and rules, current flow as a Mermaid diagram, folder structure
   .gitignore             # ignores change-summary/event.jsonl (each machine writes its own)
   settings.json          # project permissions: denies reading .env files (common names, any folder) and Edit/Write of change-summary/event.jsonl; runs hooks/protect-env.sh and hooks/log-event.sh (PostToolUse, SessionStart, InstructionsLoaded)
   hooks/
@@ -60,8 +60,11 @@ the README to match this file, never the other way round:
         event/           # .gitkeep only; log format not decided yet
   commands/
     onboard.md           # /onboard: creates the constitution from the templates
+    feature.md           # /feature <description>: Q&A, writes context/features/<ts>_<featureName>/spec.md from the template (Draft), has the spec-reviewer subagent review it (In review), fixes the findings, then Approve (Approved)/Revise (review again)/Cancel (deletes the folder)
     drift.md             # /drift: finds spots missed when the harness was changed, asks what to fix (Q&A round, then a conflict-check round), shows a plan for Approve/Revise/Cancel, applies the approved fixes with the harness-update skill
     harness-mod.md       # /harness-mod <changes>: Q&A round, then a conflict-check round (one follow-up), shows a step-by-step plan for Approve/Revise/Cancel, applies the approved plan with the harness-update skill
+  agents/
+    spec-reviewer.md     # subagent used by /feature: reads only one spec.md and the constitution, read-only; returns findings (constitution conflicts, FR without AC, untestable AC/NFR, ambiguity as suggested OQ-n, IDs, empty sections)
   skills/
     harness-update/
       SKILL.md           # used on every harness change: re-checks the harness, syncs related spots (e.g. this layout), and writes the harness log and its line in change-summary/harness.jsonl
@@ -79,7 +82,9 @@ phase table with a status column). A feature spec template is written at
 `template/context/features/YYYYMMDD_HHMMPGGMM_featureName/spec.md` (sections: context, goals, non-goals, user stories US-n,
 functional FR-n and non-functional NFR-n requirements, acceptance criteria AC-n in
 Given/When/Then, edge cases, open questions OQ-n (table with status)). Filled-in specs are stored in
-`context/features/YYYYMMDD_HHMMPGGMM_featureName/spec.md`; which command creates them is not decided yet. Once a feature is confirmed
+`context/features/YYYYMMDD_HHMMPGGMM_featureName/spec.md`, created by `/feature` (stops if there is no constitution; the
+user confirms the proposed `featureName` and gives the Owner; the spec moves Draft → In review → Approved; setting
+Implemented is not decided yet). Once a feature is confirmed
 done, its whole folder is moved to `archive/features/` with the same name; how "done" is
 confirmed and which command archives it are not decided yet. A harness log template is written at
 `template/archive/log/harness/YYYYMMDD_HHMMPGGMM_short-name.md` (placeholder lines plus a filled-in
