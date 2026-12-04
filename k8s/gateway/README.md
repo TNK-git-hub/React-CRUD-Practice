@@ -425,3 +425,6 @@ created or revoked a key), key rotation and per-model budgets per key are Enterp
   `fallback-probe` alias. Its primary model does not exist, so a 200 answer can only come from the fallback.
 - The probe aliases `fallback-probe` and `budget-probe` (fake price) exist for `check.sh` only.
 - Postgres data lives on a kind local-path PVC and is lost with the cluster (accepted for this phase).
+- MWG TLS proof is deferred: in step 10a MWG did not intercept `api.anthropic.com` from the cluster (the certifi-only
+  control passed), so the MWG CA in the combined bundle is not yet proven necessary; repeat 10a against a host MWG
+  intercepts on the day provider keys arrive.

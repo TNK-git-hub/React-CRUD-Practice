@@ -179,16 +179,39 @@ code="$(get_noauth /health/readiness)"
 [[ "$code" == 200 ]] && pass "preflight: /health/readiness 200 (database reachable)" \
   || fail "preflight: /health/readiness HTTP $code: $(head -c 200 "$TMP/body")"
 
-# G-22: the running pods use exactly the digests pinned in the YAML.
+# G-22: the running pods use exactly the image pinned in the YAML.
+# The kubelet's status imageID is not used: `kind load image-archive` adds an import-<date>@sha256:<archive digest>
+# name to each image, and the kubelet reports that name instead of the registry digest from the YAML. Instead, on the
+# node: the pod's image reference (the digest reference from the YAML) must resolve with `crictl inspecti` to the same
+# image ID (config digest) as the running container (`crictl ps`). Only the two short IDs are printed.
 check_digest() {
-  local file="$1" selector="$2" want got
-  want="$(grep -Eo 'image: [^ ]+@sha256:[0-9a-f]{64}' "$DIR/$file" | head -n 1 | grep -Eo 'sha256:[0-9a-f]{64}')"
-  got="$(kubectl -n "$NS" get pods -l "$selector" -o jsonpath='{.items[0].status.containerStatuses[0].imageID}' 2>/dev/null)"
-  if [[ -n "$want" && "$got" == *"$want"* ]]; then pass "G-22 pinned version: $selector runs $want (as in $file)"
-  else fail "G-22 pinned version: $selector imageID '$got' does not match $file ($want)"; fi
+  local selector="$1" ref node cid want got
+  ref="$(kubectl -n "$NS" get pods -l "$selector" -o jsonpath='{.items[0].spec.containers[0].image}' 2>/dev/null)"
+  node="$(kubectl -n "$NS" get pods -l "$selector" -o jsonpath='{.items[0].spec.nodeName}' 2>/dev/null)"
+  cid="$(kubectl -n "$NS" get pods -l "$selector" -o jsonpath='{.items[0].status.containerStatuses[0].containerID}' 2>/dev/null)"
+  cid="${cid#*://}"
+  if [[ -z "$ref" || -z "$node" || -z "$cid" ]]; then
+    fail "G-22 pinned version: $selector: no running pod found"; return
+  fi
+  if ! command -v docker >/dev/null 2>&1; then
+    fail "G-22 pinned version: $selector: docker is needed to run crictl on the kind node $node"; return
+  fi
+  want="$(docker exec "$node" crictl inspecti -o json "$ref" 2>/dev/null \
+    | python3 -c 'import sys, json; print(json.load(sys.stdin)["status"]["id"])' 2>/dev/null)"
+  got="$(docker exec "$node" crictl ps -o json --id "$cid" 2>/dev/null \
+    | python3 -c 'import sys, json; c = json.load(sys.stdin)["containers"]; print(c[0]["imageRef"] if c else "")' 2>/dev/null)"
+  if [[ -z "$want" ]]; then
+    fail "G-22 pinned version: $selector: the YAML reference $ref does not resolve on node $node"
+  elif [[ -z "$got" ]]; then
+    fail "G-22 pinned version: $selector: running container not found on node $node"
+  elif [[ "$want" == "$got" ]]; then
+    pass "G-22 pinned version: $selector: YAML reference resolves to image ID ${want:7:12} = running container ${got:7:12}"
+  else
+    fail "G-22 pinned version: $selector: YAML reference resolves to image ID ${want:7:12}, running container has ${got:7:12}"
+  fi
 }
-check_digest litellm.yaml app.kubernetes.io/name=litellm
-check_digest postgres.yaml app.kubernetes.io/name=postgres
+check_digest app.kubernetes.io/name=litellm
+check_digest app.kubernetes.io/name=postgres
 
 # ---------------------------------------------------------------- aliases (G-15)
 if new_key aliases '["strong","fast","judge"]'; then
