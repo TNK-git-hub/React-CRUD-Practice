@@ -1,0 +1,6 @@
+# Remove docs/BaseHarness.drawio for now; CLAUDE.md becomes the source of truth for structure
+- Date: 2026-12-01 13:44 GMT+07:00
+- Request: remove `docs/BaseHarness.drawio` and everything related to it for now, since there is no plan for it yet; the user chose `.claude/CLAUDE.md` as the source of truth for structure (`.claude/README.md` is the copy for people to read, kept in sync but never used to change `CLAUDE.md`), "The workflow has two entry cases" in place of the diagram wording, no note about the removal in `CLAUDE.md`, and a cleaned-up example in the log template.
+- Changed: `docs/BaseHarness.drawio` (deleted)
+- Synced: `.claude/CLAUDE.md` (layout intro now names itself as the source of truth and says the README follows it; tree drops the diagram; "The workflow has two entry cases"), `.claude/README.md` (VI/EN trees drop the diagram), `.claude/commands/drift.md` (check "Diagram" removed, README check now 4 with "fix the README, never `.claude/CLAUDE.md`", rules check now 5; section 4.1 drops the `.drawio` rule), `.claude/skills/harness-update/SKILL.md` (check "Diagram" removed, README check now 6 with the same note, rules check now 7), `.claude/template/log/harness/YYYYMMDD_HHMMPGGMM_short-name.md` (example Open line no longer names the diagram)
+- Open: none (the diagram can be restored from git history if it is needed again)

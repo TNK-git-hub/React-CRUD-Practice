@@ -1,0 +1,2 @@
+# Written by hooks/log-event.sh on each machine; its template stays committed
+change-summary/event.jsonl

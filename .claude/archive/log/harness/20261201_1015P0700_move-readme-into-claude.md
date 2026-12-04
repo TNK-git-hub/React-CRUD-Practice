@@ -1,0 +1,6 @@
+# Move the harness README into .claude/ so /onboard reads the project's own README.md
+- Date: 2026-12-01 10:15 GMT+07:00
+- Request: `/onboard` should still read `README.md`, but when the harness is applied to another software project it must read that project's `README.md`, not the harness README; the user chose to move the harness README to `.claude/README.md`, leave no `README.md` at the repository root, and make the harness files `.claude/` and `docs/` only.
+- Changed: `README.md` → `.claude/README.md` (moved; its folder trees list `README.md` under `.claude/` and drop the root entry), `.claude/commands/onboard.md` (harness files are `.claude/` and `docs/`; brownfield reads the project's own root `README.md` if there is one, not `.claude/README.md`)
+- Synced: `.claude/CLAUDE.md` (layout lists `README.md` under `.claude/`, root entry removed), `.claude/commands/drift.md`, `.claude/commands/harness-mod.md`, `.claude/skills/harness-update/SKILL.md` (description and body: harness files are `.claude/` and `docs/`)
+- Open: a root `README.md` now counts as project code, so a new project whose only file is a README is detected as brownfield; GitHub no longer shows the harness overview on this repo's front page.

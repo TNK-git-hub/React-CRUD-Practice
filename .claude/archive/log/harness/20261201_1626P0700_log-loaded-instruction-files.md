@@ -1,0 +1,6 @@
+# Log loaded instruction files to event.jsonl with the InstructionsLoaded hook
+- Date: 2026-12-01 16:26 GMT+07:00
+- Request: log the instruction files loaded into context (CLAUDE.md, rules, `@` imports) to `change-summary/event.jsonl` through the `InstructionsLoaded` hook, action `load`, command = `load_reason`; every load reason; paths under the home folder written as `~/...` for every action.
+- Changed: `.claude/settings.json` (new `InstructionsLoaded` hook, no matcher, runs `hooks/log-event.sh`), `.claude/hooks/log-event.sh` (new `load` branch; `rel` writes paths under `$HOME` as `~/...`; header comment)
+- Synced: `.claude/CLAUDE.md` (layout lines for `settings.json`, `log-event.sh`, `event.jsonl`; `event.jsonl` description, path rule and new `load` row in the action table; Rules sentence on what the log does not show), `.claude/README.md` (Vietnamese and English folder trees: `settings.json`, `log-event.sh`, `event.jsonl`), `.claude/template/change-summary/event.jsonl` (`load` added to the action list and to the actions that carry `command`)
+- Open: order of the `session-start` line and the first `load` lines, and whether auto memory `MEMORY.md` fires `InstructionsLoaded`, are checked only in a new session
