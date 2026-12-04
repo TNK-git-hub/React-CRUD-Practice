@@ -1,0 +1,19 @@
+# Stable in-cluster name for Ollama on the Mac host: ollama.gateway.svc.cluster.local -> host.docker.internal.
+# host.docker.internal is provided by Docker Desktop (the kind nodes are Docker Desktop containers); config.yaml
+# reaches Ollama only through this name (env OLLAMA_API_BASE in litellm.yaml), so the host name changes here only.
+# Ollama stays bound to 127.0.0.1 on the Mac. If the probe in README ("Probe Ollama from a pod") fails: stop and
+# report; do not rebind Ollama.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama
+  namespace: gateway
+  labels:
+    app.kubernetes.io/name: ollama-host
+    app.kubernetes.io/part-of: ai-gateway
+spec:
+  type: ExternalName
+  externalName: host.docker.internal
+  ports:
+    - name: http
+      port: 11434
