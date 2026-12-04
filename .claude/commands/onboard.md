@@ -1,6 +1,6 @@
 ---
 description: Create the project constitution (mission, tech stack, roadmap) from the templates, for a new or an existing project.
-allowed-tools: Read, Write, Glob, Grep, Bash(git ls-files:*), AskUserQuestion
+allowed-tools: Read, Write, Glob, Grep, Bash(git ls-files:*), Skill, AskUserQuestion
 ---
 
 Create the project constitution in `.claude/context/constitution/` from the templates in
@@ -20,9 +20,9 @@ A root `README.md` on its own does not count as project code: the project is sti
 greenfield.
 
 - **Brownfield** (an existing customer repository): there is project code.
-  Read all of the project's source code (list it with `git ls-files` plus untracked
-  files). Skip only generated or third-party files: dependency folders, build output,
-  vendored libraries, lock files, and binaries. Also read the project's own `README.md` at the
+  Use the `codebase-scan` skill: it reads all of the project's source code and returns
+  the stack, the build/test/lint/format commands, the main modules, and the entry points.
+  Also read the project's own `README.md` at the
   repository root, if there is one (not `.claude/README.md`, which is the harness overview),
   and every file in `docs/requirements/` except `README.md`, if there are any.
 - **Greenfield** (a new project): there is no project code.

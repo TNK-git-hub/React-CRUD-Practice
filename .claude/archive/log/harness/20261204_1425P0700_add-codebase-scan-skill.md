@@ -1,0 +1,6 @@
+# Add the codebase-scan skill and the rule for when to make a skill
+- Date: 2026-12-04 14:25 GMT+07:00
+- Request: add the skills discussed (`codebase-scan`, `run-checks`, optional `trace-check`), with the rule that a procedure becomes a skill only when it is reused from two or more places or needs a script; approved scope: only `codebase-scan` now (reads all project code, never runs project commands, returns a fixed format and writes no file, hidden from the `/` menu), used by `/onboard` brownfield; delete the empty `skills/project-onboarding/` folder.
+- Changed: `.claude/skills/codebase-scan/SKILL.md` (new), `.claude/commands/onboard.md` (brownfield uses the `codebase-scan` skill; `Skill` added to allowed-tools), `.claude/skills/project-onboarding/` (deleted, was empty), `.claude/CLAUDE.md` (Rules for Claude: when to make a skill; planned skills `run-checks` and `trace-check`)
+- Synced: `.claude/CLAUDE.md` (layout lists `codebase-scan/`; `/onboard` description names the skill), `.claude/README.md` (VI and EN: skills table, note on when to make a skill, Mermaid flow, folder tree); no template needed since the skill writes no file
+- Open: `run-checks` behaviour when Tooling is empty and its result format; whether `trace-check` bundles a script; whether `/plan` needs a narrower scan than reading all code

@@ -32,7 +32,7 @@ the README to match this file, never the other way round:
     constitution.md      # paths: .claude/context/constitution/** — the constitution overrides everything; change it only when the user explicitly asks
   context/
     constitution/        # generated: mission.md, techstack.md, roadmap.md (.gitkeep for now)
-    features/            # one folder per feature (YYYYMMDD_HHMMPGGMM_featureName/, e.g. 20261130_1645P0700_product-review/): spec.md, later plan.md and more (.gitkeep for now)
+    features/            # one folder per feature (YYYYMMDD_HHMMPGGMM_featureName/, e.g. 20261130_1645P0700_product-review/): spec.md, plan.md, tasks.md, later more (.gitkeep for now)
   change-summary/        # short history, read first; one JSON object per line, old lines never edited
     harness.jsonl        # one line per harness change: {"ts","name","changed":[...]}, appended by the harness-update skill
     features.jsonl       # empty; format and writer not decided yet
@@ -46,7 +46,7 @@ the README to match this file, never the other way round:
     context/
       constitution/      # templates: mission.md, techstack.md, roadmap.md
       features/
-        YYYYMMDD_HHMMPGGMM_featureName/  # feature spec template: spec.md (name form: see rules/naming.md)
+        YYYYMMDD_HHMMPGGMM_featureName/  # feature templates: spec.md, plan.md (approach, scope, contracts, test strategy and traceability tables, risks, assumptions, Definition of Done), tasks.md (task table, strict TDD, Status Todo | Done) (name form: see rules/naming.md)
     change-summary/
       harness.jsonl      # one placeholder line in the format of change-summary/harness.jsonl
       features.jsonl     # empty; format not decided yet
@@ -62,10 +62,14 @@ the README to match this file, never the other way round:
     onboard.md           # /onboard: creates the constitution from the templates
     feature.md           # /feature <description>: Q&A, writes context/features/<ts>_<featureName>/spec.md from the template (Draft), has the spec-reviewer subagent review it (In review), fixes the findings, then Approve (Approved)/Revise (review again)/Cancel (deletes the folder)
     drift.md             # /drift: finds spots missed when the harness was changed, asks what to fix (Q&A round, then a conflict-check round), shows a plan for Approve/Revise/Cancel, applies the approved fixes with the harness-update skill
+    feature-plan.md      # /feature-plan [featureName]: for an Approved spec; asks its Open OQs (answered → spec updated, stays Approved; left open → plan Assumptions), Q&A (Owner proposed from the spec), brownfield codebase-scan with a scope, writes plan.md and tasks.md from the templates (Draft), has the plan-reviewer subagent review them (In review), fixes the findings, then Approve (Approved)/Revise/Cancel (deletes them, or restores the earlier plan)
     harness-mod.md       # /harness-mod <changes>: Q&A round, then a conflict-check round (one follow-up), shows a step-by-step plan for Approve/Revise/Cancel, applies the approved plan with the harness-update skill
   agents/
     spec-reviewer.md     # subagent used by /feature: reads only one spec.md and the constitution, read-only; returns findings (constitution conflicts, FR without AC, untestable AC/NFR, ambiguity as suggested OQ-n, IDs, empty sections)
+    plan-reviewer.md     # subagent used by /feature-plan: reads only one feature's spec.md, plan.md, tasks.md and the constitution, read-only; returns findings (constitution conflicts, AC without test, traceability gaps, strict TDD order, parallel tasks sharing files, vague contracts, Open OQs missing from Assumptions, IDs, empty sections)
   skills/
+    codebase-scan/
+      SKILL.md           # used by /onboard (brownfield, whole project) and /feature-plan (brownfield, a scope of keywords/modules plus files one import level away): reads all project code in scope (skips generated/third-party files and .env), returns stack, build/test/lint/format commands (never run), modules and entry points in a fixed format; writes no file; hidden from the / menu
     harness-update/
       SKILL.md           # used on every harness change: re-checks the harness, syncs related spots (e.g. this layout), and writes the harness log and its line in change-summary/harness.jsonl
 docs/
@@ -84,12 +88,19 @@ functional FR-n and non-functional NFR-n requirements, acceptance criteria AC-n 
 Given/When/Then, edge cases, open questions OQ-n (table with status)). Filled-in specs are stored in
 `context/features/YYYYMMDD_HHMMPGGMM_featureName/spec.md`, created by `/feature` (stops if there is no constitution; the
 user confirms the proposed `featureName` and gives the Owner; the spec moves Draft → In review → Approved; setting
-Implemented is not decided yet). Once a feature is confirmed
+Implemented is not decided yet). Plan templates are written next to it: `plan.md` (technical
+approach, scope of change, interfaces and contracts, test strategy and traceability tables,
+risks and rollback, assumptions, Definition of Done) and `tasks.md` (one task table, strict
+TDD: each `coder` task follows the `test-writer` task that writes its tests; Status `Todo | Done`).
+`/feature-plan` writes them for a feature whose spec is Approved and moves the plan
+Draft → In review → Approved; who changes a task's Status, what happens to an Approved plan
+when its spec changes, the `test-writer`, `coder` and `verifier` agents, and the command that
+implements the tasks are not decided yet. Once a feature is confirmed
 done, its whole folder is moved to `archive/features/` with the same name; how "done" is
 confirmed and which command archives it are not decided yet. A harness log template is written at
 `template/archive/log/harness/YYYYMMDD_HHMMPGGMM_short-name.md` (placeholder lines plus a filled-in
 example in an HTML comment). `/onboard` creates the constitution: it detects greenfield (no project code, a root `README.md`
-alone does not count; reads `docs/requirements/` and the root `README.md`) or brownfield (reads all of the existing source code, plus
+alone does not count; reads `docs/requirements/` and the root `README.md`) or brownfield (reads all of the existing source code through the `codebase-scan` skill, plus
 `docs/requirements/` if it has files and the root `README.md` if there is one), fills the templates, and
 asks the user with AskUserQuestion when information is missing.
 
@@ -110,8 +121,8 @@ Names (time-stamped names, short names, feature folders, harness logs) are defin
 
 - `context/constitution/` — non-negotiable project principles (mission, tech stack, roadmap);
   the constitution overrides everything else; see `rules/constitution.md`.
-- `context/features/` — one folder per feature not yet archived, holding its `spec.md` and
-  later `plan.md` and other files.
+- `context/features/` — one folder per feature not yet archived, holding its `spec.md`,
+  `plan.md`, `tasks.md`, and later other files.
 - `change-summary/harness.jsonl` — one line per harness change, appended by the
   `harness-update` skill; format in `rules/change-summary.md`.
 - `change-summary/event.jsonl` — one line per agent action and per loaded instruction file,
@@ -136,6 +147,13 @@ Rules:
 
 ## Rules for Claude
 
+- Make a procedure a skill only when it is reused from two or more places (a planned
+  place counts) or needs a bundled script; otherwise keep
+  it in the command or agent that uses it. Planned skills, to be made together with the
+  agents that use them: `run-checks` (run test/lint/build from `techstack.md` → Tooling,
+  for the planned test-writer, coder and verifier agents) and `trace-check` (FR/AC ↔ task
+  ↔ test file traceability, for the planned plan-reviewer and verifier agents); their
+  behaviour and format are not decided yet.
 - Do not assume a folder layout, workflow, command set, or file format that has not been
   agreed with the user. When something is undecided, propose options and ask.
 - Keep everything stack-agnostic and reusable across projects; flag anything that would
