@@ -2,6 +2,7 @@
 //   created: "Tạo thành công" (201) — showToast() rồi router.push() sang trang mới
 //   deleted: "Xoá thành công + hoàn tác" — onUndo có thì hiện nút Hoàn tác
 //   error:   API lỗi -> toast đỏ
+//   info:    thông báo ngắn (vd thêm vào giỏ hàng) — chỉ có message
 // khung chung: giữa trên màn hình, max 420px (trừ lề 16px mỗi bên trên mobile)
 const box =
     'fixed top-6 left-1/2 z-1000 flex max-w-[min(420px,calc(100vw-32px))] -translate-x-1/2 items-center gap-2.5 ' +
@@ -12,7 +13,8 @@ const text = 'grow font-sans text-[12.5px] leading-[1.45] text-ink';
 export type ToastData =
     | { kind: 'created'; title: string; id: number }
     | { kind: 'deleted'; title: string; onUndo?: () => void }
-    | { kind: 'error'; title: string; message: string };
+    | { kind: 'error'; title: string; message: string }
+    | { kind: 'info'; message: string };
 
 interface ToastProps {
     toast: ToastData;
@@ -36,7 +38,9 @@ function Toast({ toast, onClose }: ToastProps) {
         <div role="status" className={`${box} border-line bg-surface`}>
             <svg viewBox="0 0 24 24" aria-hidden="true" className={`${icon} stroke-ok`}
                 fill="none" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7" /></svg>
-            {toast.kind === 'created' ? (
+            {toast.kind === 'info' ? (
+                <p className={text}>{toast.message}</p>
+            ) : toast.kind === 'created' ? (
                 <p className={text}>
                     Đã tạo <strong>{toast.title}</strong> — id <code className="rounded-none bg-transparent p-0 font-mono text-[11px] text-inherit">{toast.id}</code>.
                 </p>

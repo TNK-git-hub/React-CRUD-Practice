@@ -10,6 +10,7 @@
     "dev:be": "pnpm --filter backend dev",
     "build": "pnpm -r build",
     "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
     "seed": "pnpm --filter backend seed"
   }
 }

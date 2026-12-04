@@ -1,6 +1,7 @@
 import Link from "next/link";
 import getPreviousPrice from "../../utils/getPreviousPrice";
 import CardMenu from "./CardMenu";
+import QuickAddButton from "../Cart/QuickAddButton";
 import type { Review, ProductSummary } from "../../types/product";
 
 // dummyjson (khi chưa đặt NEXT_PUBLIC_API_URL) trả reviews thay vì reviewCount
@@ -53,6 +54,9 @@ function ProductCard({ product, onDelete }: ProductCardProps) {
                     <span className=""></span>
                 </div>
             </Link >
+            <div className="px-3.5 pb-3.5 max-xs:px-[11px] max-xs:pb-3">
+                <QuickAddButton product={product} />
+            </div>
             <CardMenu product={product} onDelete={onDelete} />
         </article>
 

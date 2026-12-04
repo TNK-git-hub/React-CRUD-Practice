@@ -9,6 +9,7 @@ import StockStatus from "../comopnents/ProductDetail/StockStatus";
 import SpecGrid from "../comopnents/ProductDetail/SpecGrid";
 import TagsContainer from "../comopnents/ProductDetail/TagsContainer";
 import CommentsContainer from "../comopnents/ProductDetail/CommentsContainer";
+import AddToCart from "../comopnents/Cart/AddToCart";
 import StatusMessage from "../comopnents/ProductListPageCom/StatusMessage";
 
 const main = "flex grow flex-col gap-[22px] bg-bg px-12 pt-[26px] pb-9";
@@ -58,6 +59,7 @@ function ProductDetail() {
                     <StarRating rating={product.rating} ratingCount={product.reviewCount ?? product.reviews?.length ?? 0} />
                     <PriceBlock price={product.price} discountPercentage={product.discountPercentage} />
                     <StockStatus status={product.availabilityStatus} stock={product.stock} minimum={product.minimumOrderQuantity} />
+                    <AddToCart key={product.id} product={product} />
                     <p className="font-sans text-body font-normal text-ink">{product.description}</p>
                     <SpecGrid
                         weight={product.weight}

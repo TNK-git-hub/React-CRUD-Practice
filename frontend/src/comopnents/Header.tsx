@@ -1,3 +1,5 @@
+import CartBadge from "./Cart/CartBadge";
+
 export type Theme = "light" | "dark";
 
 interface HeaderProps {
@@ -17,6 +19,8 @@ function Header({ theme, toggleTheme }: HeaderProps) {
         <header className="flex h-[68px] shrink-0 items-center justify-between border-b border-line bg-surface px-12 max-xs:h-[58px] max-xs:px-[18px]">
             <h2>ReactDummy</h2>
 
+            <div className="flex items-center gap-3">
+            <CartBadge />
             <div className="flex items-center gap-1.5 rounded-pill border border-line bg-chip p-1">
                 <button className={theme === "light" ? toggleActive : toggleIdle} onClick={toggleTheme}>
                     <svg className={`${icon} ${theme === "light" ? "stroke-ink" : "stroke-muted"}`} viewBox="0 0 24 24" fill="none" strokeWidth={2} strokeLinecap="round" aria-hidden="true">
@@ -30,6 +34,7 @@ function Header({ theme, toggleTheme }: HeaderProps) {
                     </svg>
                     Dark
                 </button>
+            </div>
             </div>
         </header>
     )

@@ -16,6 +16,6 @@
     "strict": true,
     "plugins": [{ "name": "next" }]
   },
-  "include": ["next-env.d.ts", "src", "next.config.ts", ".next/types/**/*.ts", ".next/dev/types/**/*.ts"],
+  "include": ["next-env.d.ts", "src", "next.config.ts", "vitest.setup.ts", ".next/types/**/*.ts", ".next/dev/types/**/*.ts"],
   "exclude": ["node_modules"]
 }
