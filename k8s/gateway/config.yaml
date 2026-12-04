@@ -24,8 +24,9 @@ model_list:
       model: ollama_chat/llama3.2:1b
       api_base: os.environ/OLLAMA_API_BASE
 
-  # --- Fallback targets (router_settings.fallbacks). No virtual key lists them; a fallback still reaches them
-  #     because general_settings.enforce_fallback_model_access is left at its default (off). ---
+  # --- Fallback targets (router_settings.fallbacks). At v1.108.22 the proxy checks the caller's key before
+  #     each fallback (general_settings.enforce_fallback_model_access, default true): a key must list the
+  #     fallback targets of its aliases, or the fallback is skipped and the caller gets the primary's error. ---
   - model_name: strong-fallback
     litellm_params:
       model: ollama_chat/qwen2.5:0.5b
@@ -41,12 +42,13 @@ model_list:
 
   # --- Probe aliases: they exist for k8s/gateway/check.sh ONLY. Only the temporary keys check.sh creates (and
   #     deletes) may list them; mac-interactive and pod-agent never do. ---
-  # fallback-probe: the primary is deliberately broken (this model is not pulled in Ollama), so a 200 answer can
-  # only come from its fallback (fast-fallback).
+  # fallback-probe: a realistic outage. A valid model behind a closed port, so the primary fails with a
+  # connection error (APIConnectionError, fallback-eligible) and a 200 can only come from fast-fallback.
   - model_name: fallback-probe
     litellm_params:
-      model: ollama_chat/does-not-exist:0b
-      api_base: os.environ/OLLAMA_API_BASE
+      model: ollama_chat/qwen2.5:0.5b
+      api_base: http://127.0.0.1:1
+      timeout: 10
   # budget-probe: a FAKE price (Ollama is otherwise $0), so a tiny key budget can actually be exceeded.
   - model_name: budget-probe
     litellm_params:

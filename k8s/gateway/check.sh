@@ -236,12 +236,27 @@ if new_key aliases '["strong","fast","judge"]'; then
 fi
 
 # ---------------------------------------------------------------- fallback
-if new_key fallback '["fallback-probe"]'; then
+# The key must also list the fallback target: at v1.108.22 the proxy skips a fallback the caller's key cannot call
+# (general_settings.enforce_fallback_model_access, default true).
+if new_key fallback '["fallback-probe","fast-fallback"]'; then
   code="$(api POST /v1/chat/completions "$NEW_KEY" "$(chat_body fallback-probe)")"
   if [[ "$code" == 200 ]]; then
-    pass "fallback: fallback-probe answered HTTP 200 although its primary model does not exist (model '$(json_field model)', x-litellm-model-id $(hdr x-litellm-model-id), attempted fallbacks: $(hdr x-litellm-attempted-fallbacks))"
+    attempted="$(hdr x-litellm-attempted-fallbacks)"
+    answered="$(json_field model)"
     call_id="$(hdr x-litellm-call-id)"; resp_id="$(json_field id)"
-    if rows="$(wait_rows "${call_id:-none}" "${resp_id:-none}")"; then printf '      spend-log: %s\n' "$rows"; fi
+    rows=""
+    if rows="$(wait_rows "${call_id:-none}" "${resp_id:-none}")"; then printf '      spend-log: %s\n' "$rows"; else rows=""; fi
+    evidence=""
+    if [[ "$attempted" =~ ^[0-9]+$ ]] && (( attempted >= 1 )); then
+      evidence="response header x-litellm-attempted-fallbacks=$attempted"
+    elif grep -q ' | ollama_chat/llama3.2:1b | ' <<<"$rows"; then
+      evidence="spend-log model ollama_chat/llama3.2:1b"
+    fi
+    if [[ -n "$evidence" ]]; then
+      pass "fallback: fallback-probe (primary on a closed port) answered HTTP 200 by fast-fallback; evidence: $evidence (response model '$answered')"
+    else
+      fail "fallback: HTTP 200 but no evidence that fast-fallback answered (x-litellm-attempted-fallbacks='${attempted:-absent}', no spend-log row with model ollama_chat/llama3.2:1b; response model '$answered')"
+    fi
   else
     fail "fallback: fallback-probe HTTP $code ($(err_summary))"
   fi

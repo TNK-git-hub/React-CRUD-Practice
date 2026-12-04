@@ -275,22 +275,66 @@ curl -s http://localhost:4000/health/liveliness
 
 ## 13. Create the two virtual keys
 
-First load the master key from the Secret into the shell environment, without printing it. Every call passes it to
+The master key is loaded from the Secret into the shell environment without printing it. Every call passes it to
 curl as `--config <(printf ...)`, so it is never in an argv.
 
 - `mac-interactive` is written to `~/.config/litellm/mac-interactive.key` with mode 600.
 - `pod-agent` goes straight into Secret `gateway-pod-agent` in namespace `default`, where the agent Jobs run. No Job
   uses it yet (G-13).
 
-Neither key lists `fallback-probe` or `budget-probe`. Budgets are in USD per day (`budget_duration: 1d`). Subscription
-calls are counted at Anthropic API list prices.
+Each key lists its aliases and their fallback targets (`strong-fallback`, `fast-fallback`, `judge-fallback`). At
+v1.108.22 the proxy skips a fallback the caller's key cannot call (`general_settings.enforce_fallback_model_access`,
+default true), so without them a real outage returns the primary's error instead of falling back. Neither key lists
+`fallback-probe` or `budget-probe`. Budgets are in USD per day (`budget_duration: 1d`). Subscription calls are counted
+at Anthropic API list prices.
+
+Load the master key from the Secret into this shell, without printing it:
 
 ```bash
 export LITELLM_MASTER_KEY="$(kubectl -n gateway get secret litellm-secrets -o jsonpath='{.data.LITELLM_MASTER_KEY}' | base64 -d)"
+```
+
+Create the folder for the Mac key:
+
+```bash
 mkdir -p ~/.config/litellm
+```
+
+Make that folder readable by you only:
+
+```bash
 chmod 700 ~/.config/litellm
-( umask 077; curl -sS http://localhost:4000/key/generate --config <(printf 'header = "Authorization: Bearer %s"\n' "$LITELLM_MASTER_KEY") -H 'Content-Type: application/json' -d '{"key_alias":"mac-interactive","models":["strong","fast","judge","anthropic/*","claude-*"],"max_budget":100,"budget_duration":"1d"}' | python3 -c 'import sys, json; sys.stdout.write(json.load(sys.stdin)["key"])' > ~/.config/litellm/mac-interactive.key )
-curl -sS http://localhost:4000/key/generate --config <(printf 'header = "Authorization: Bearer %s"\n' "$LITELLM_MASTER_KEY") -H 'Content-Type: application/json' -d '{"key_alias":"pod-agent","models":["strong","fast","judge"],"max_budget":20,"budget_duration":"1d"}' | python3 -c 'import sys, json; sys.stdout.write(json.load(sys.stdin)["key"])' | kubectl -n default create secret generic gateway-pod-agent --from-file=LITELLM_API_KEY=/dev/stdin
+```
+
+Create `mac-interactive` and write its key to `~/.config/litellm/mac-interactive.key` with mode 600:
+
+```bash
+( umask 077; curl -sS http://localhost:4000/key/generate --config <(printf 'header = "Authorization: Bearer %s"\n' "$LITELLM_MASTER_KEY") -H 'Content-Type: application/json' -d '{"key_alias":"mac-interactive","models":["strong","fast","judge","strong-fallback","fast-fallback","judge-fallback","anthropic/*","claude-*"],"max_budget":100,"budget_duration":"1d"}' | python3 -c 'import sys, json; sys.stdout.write(json.load(sys.stdin)["key"])' > ~/.config/litellm/mac-interactive.key )
+```
+
+Create `pod-agent` and put its key straight into Secret `gateway-pod-agent` in namespace `default`:
+
+```bash
+curl -sS http://localhost:4000/key/generate --config <(printf 'header = "Authorization: Bearer %s"\n' "$LITELLM_MASTER_KEY") -H 'Content-Type: application/json' -d '{"key_alias":"pod-agent","models":["strong","fast","judge","strong-fallback","fast-fallback","judge-fallback"],"max_budget":20,"budget_duration":"1d"}' | python3 -c 'import sys, json; sys.stdout.write(json.load(sys.stdin)["key"])' | kubectl -n default create secret generic gateway-pod-agent --from-file=LITELLM_API_KEY=/dev/stdin
+```
+
+### Update existing keys
+
+Use these instead of the two create commands when the keys already exist (for example, created before the fallback
+targets were added). Each key reaches curl only through stdin: python3 reads it from stdin and writes the JSON body to
+curl's stdin, so it is never in an argv and never printed. Only the updated model list is printed. Then run the check
+below.
+
+Set the model list of `mac-interactive`, reading its key from `~/.config/litellm/mac-interactive.key`:
+
+```bash
+python3 -c 'import sys, json; sys.stdout.write(json.dumps({"key": sys.stdin.read().strip(), "models": ["strong","fast","judge","strong-fallback","fast-fallback","judge-fallback","anthropic/*","claude-*"]}))' < ~/.config/litellm/mac-interactive.key | curl -sS http://localhost:4000/key/update --config <(printf 'header = "Authorization: Bearer %s"\n' "$LITELLM_MASTER_KEY") -H 'Content-Type: application/json' --data-binary @- | python3 -c 'import sys, json; d = json.load(sys.stdin); print("error:", str(d["error"].get("message"))[:200]) if "error" in d else print("mac-interactive models:", d.get("models"))'
+```
+
+Set the model list of `pod-agent`, decoding its key from Secret `gateway-pod-agent` inside the pipe:
+
+```bash
+kubectl -n default get secret gateway-pod-agent -o jsonpath='{.data.LITELLM_API_KEY}' | base64 -d | python3 -c 'import sys, json; sys.stdout.write(json.dumps({"key": sys.stdin.read().strip(), "models": ["strong","fast","judge","strong-fallback","fast-fallback","judge-fallback"]}))' | curl -sS http://localhost:4000/key/update --config <(printf 'header = "Authorization: Bearer %s"\n' "$LITELLM_MASTER_KEY") -H 'Content-Type: application/json' --data-binary @- | python3 -c 'import sys, json; d = json.load(sys.stdin); print("error:", str(d["error"].get("message"))[:200]) if "error" in d else print("pod-agent models:", d.get("models"))'
 ```
 
 Check the result without showing any key. The file must be non-empty, and the list must show both aliases with their
@@ -422,7 +466,8 @@ created or revoked a key), key rotation and per-model budgets per key are Enterp
 - Telemetry: off by default for self-hosted, and forced off with `LITELLM_TELEMETRY_DISABLED=true` in `litellm.yaml`.
   `LITELLM_LOCAL_MODEL_COST_MAP=True` stops the startup fetch of the price map from GitHub.
 - Fallback testing: `mock_testing_fallbacks` has been stripped from proxy requests since v1.85.0, so `check.sh` uses the
-  `fallback-probe` alias. Its primary model does not exist, so a 200 answer can only come from the fallback.
+  `fallback-probe` alias. Its primary is a valid model behind a closed port (`http://127.0.0.1:1`, a realistic
+  outage), so a 200 answer can only come from the fallback.
 - The probe aliases `fallback-probe` and `budget-probe` (fake price) exist for `check.sh` only.
 - Postgres data lives on a kind local-path PVC and is lost with the cluster (accepted for this phase).
 - MWG TLS proof is deferred: in step 10a MWG did not intercept `api.anthropic.com` from the cluster (the certifi-only
