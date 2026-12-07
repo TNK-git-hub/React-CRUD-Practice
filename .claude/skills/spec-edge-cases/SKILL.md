@@ -155,6 +155,7 @@ Overwrite the whole file (create it if missing), following the **coverage table 
 - [ ] Each ADDED/MODIFIED requirement has all 12 rows in the coverage table; no empty row; every N/A has a reason.
 - [ ] Scenario IDs are consecutive within each requirement, unique, old scenarios not renumbered.
 - [ ] Every new scenario has a type and P1–P3; every error scenario has a message and `→ Recovery`.
+- [ ] Every rule in the requirement details and every `## Clarifications` answer has a scenario, or names the scenario that tests it.
 - [ ] Every reachable ✗ cell in `states.md` and every decision-table row in `rules.md` has a scenario.
 - [ ] Every new scenario uses the nested format `<ID>` (type, Pn) + Given / When / Then; error scenarios at P1–P2 have `→ Recovery`.
 - [ ] No `_(unassigned)_` left in the `## Edge Cases & Error Handling` table; one row per new scenario.

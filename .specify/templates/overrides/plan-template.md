@@ -65,7 +65,7 @@ verbatim in the product's language (see .claude/CLAUDE.md, Language).
 specs/changes/[NNN-change-name]/
 ├── spec.md              # Delta spec; /speckit-plan fills "## Architecture Decisions" and "## Data Model"
 ├── plan.md              # This file (/speckit-plan command output, incl. Test Strategy and Quickstart)
-├── checklists/          # requirements.md (/speckit-specify), edge-cases.md (/spec-edge-cases), quality.md (/speckit-checklist)
+├── checklists/          # requirements.md (/speckit-specify), edge-cases.md (/spec-edge-cases); quality.md only if /speckit-checklist is run by hand
 └── tasks.md             # Phase 2 output (/speckit-tasks command - NOT created by /speckit-plan)
 ```
 

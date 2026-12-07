@@ -58,7 +58,7 @@ user approves it with the plan; the user then writes it here on the project's ba
 
 ## Spec (spec harness: `.claude/CLAUDE.md`)
 - The spec harness (writes spec, plan, tasks) is part of the repo: rules in `.claude/CLAUDE.md`, principles in `.specify/memory/constitution.md`, agents `spec-writer` + `planner`, skills `speckit-*`, `spec-bootstrap`, `spec-edge-cases`, `spec-archive`. Specs are written in English. The machine needs Python 3.9+ with PyYAML.
-- Order: `/spec-bootstrap` (once) → per change: `/speckit-specify` → `/speckit-clarify` → `/spec-edge-cases` → spec approval → `/speckit-plan` → `/speckit-checklist` → `/speckit-tasks` → `/speckit-analyze` → plan + tasks approval → CODE/TEST (below) → `/spec-archive`.
+- Order: `/spec-bootstrap` (once) → per change: `/speckit-specify` → `/speckit-clarify` → `/spec-edge-cases` → spec approval → `/speckit-plan` → `/speckit-tasks` → `/speckit-analyze` → plan + tasks approval → CODE/TEST (below) → `/spec-archive`.
 - Layout of `specs/`: `_system/`, `capabilities/<domain>/<feature>/` (one living spec per feature; `states.md`, `rules.md`, `history.md` shared at domain level), `changes/NNN-<feature>/` (spec.md, plan.md, tasks.md, checklists/), `archive/`. Each folder is described in its `.gitkeep`.
 - CODE agents read `spec.md` (requirement details, `## Architecture Decisions`, `## Data Model`), `plan.md`, `tasks.md`. TEST agents read the scenarios, `## Edge Cases & Error Handling`, the NFR Verification column of `spec.md`, `checklists/edge-cases.md`, `## Test Strategy` of `plan.md`.
 - No agent edits `specs/`. Spec wrong or incomplete: write `SPEC_PROBLEM: <file> <section> <reason>`, go back to the spec harness.
