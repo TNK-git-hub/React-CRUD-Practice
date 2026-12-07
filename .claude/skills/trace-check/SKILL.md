@@ -21,7 +21,8 @@ Glob to see whether the test files exist; do not read them.
 
 Collect:
 
-- from `spec.md`: every US-n, FR-n, NFR-n, and AC-n;
+- from `spec.md`: every US-n, FR-n, NFR-n, and AC-n, except those marked "Removed in
+  <version>" by `/feature-change` (they need no test; a task may still name them in Refs);
 - from `plan.md`: the rows of **Test strategy** (AC, Test file, Command) and of
   **Traceability** (Requirement, Tasks, Test files);
 - from `tasks.md`: every task's ID, Agent, Refs, Files, and Status.

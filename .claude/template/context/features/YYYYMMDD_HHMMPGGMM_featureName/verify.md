@@ -1,6 +1,7 @@
 # Feature Verification: <!-- Feature name, as in spec.md -->
 
 **Plan:** <!-- Path of the plan.md that was implemented -->
+**Version:** <!-- The spec Version this verification is for; a new Version gets a new verify.md -->
 **Date:** <!-- YYYY-MM-DD HH:MM of the last verification -->
 **Result:** <!-- PASS | FAIL -->
 

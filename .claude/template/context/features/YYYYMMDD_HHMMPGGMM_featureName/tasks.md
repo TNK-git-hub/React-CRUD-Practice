@@ -17,8 +17,10 @@
      Depends = task IDs that must be Done first, or "none".
      Parallel = yes if it can run at the same time as other tasks (no shared Files), else no.
      Done when = the check that proves the task is done.
-     Status = Todo | Done; always Todo when /feature-plan writes it; only /feature-implement
-     sets it to Done (the agents never change it). -->
+     Version = the spec Version in which the task was added or last changed.
+     Status = Todo | Done; always Todo when /feature-plan adds or changes a task (a delta
+     update after /feature-change keeps the other tasks as they are); only
+     /feature-implement sets it to Done (the agents never change it). -->
 
-| ID | Agent | Goal | Refs | Files | Depends | Parallel | Done when | Status |
-|----|-------|------|------|-------|---------|----------|-----------|--------|
+| ID | Agent | Goal | Refs | Files | Depends | Parallel | Done when | Version | Status |
+|----|-------|------|------|-------|---------|----------|-----------|---------|--------|

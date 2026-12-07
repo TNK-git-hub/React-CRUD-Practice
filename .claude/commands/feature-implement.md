@@ -30,20 +30,25 @@ Folder names: see `.claude/rules/naming.md`.
 2. If `techstack.md` → **Tooling** has no command to run the tests, tell the user to add
    one, and stop.
 3. If the folder's `spec.md` and `plan.md` both have **Status** `Implemented`, tell the
-   user the feature is already implemented, with the path of its `verify.md`, and stop.
+   user the feature is already implemented, with the path of its `verify.md`, that
+   `/feature-change` changes it, and stop.
 4. If the folder has no `plan.md` or `tasks.md`, or the **Status** of `spec.md` or
    `plan.md` is not `Approved`, tell the user to finish them with `/feature` or
    `/feature-plan` first, and stop.
 
 ## 3. Baseline
 
-If the folder has no `verify.md`, write it from the template
+If the folder has no `verify.md`, or its **Version** differs from the **Version** of
+`spec.md` (a spec with no **Version** line is version `1.0`; the earlier `verify.md` is
+kept in the snapshot folder written by `/feature-change`), write it from the template
 `.claude/template/context/features/YYYYMMDD_HHMMPGGMM_featureName/verify.md`: fill the
-header (feature name, **Plan** = path of `plan.md`, **Date** = now) and **Baseline** = the
+header (feature name, **Plan** = path of `plan.md`, **Version** = the spec's **Version**,
+**Date** = now) and **Baseline** = the
 output of `git status --porcelain` ("Clean" if it is empty, "Not a git repository" if
 there is no repository); leave the other sections as the template has them.
 
-If `verify.md` already exists (the implementation is resumed), keep its **Baseline**.
+If `verify.md` already exists for the same version (the implementation is resumed, or the
+spec was changed by `/feature-change` without a new version), keep its **Baseline**.
 
 ## 4. Run the tasks
 
@@ -70,7 +75,8 @@ Repeat until no task in `tasks.md` is `Todo`:
 ## 5. Verify
 
 When every task is `Done`, invoke the `verifier` subagent with the path of the feature
-folder. Write its report into `verify.md`: keep the **Baseline**, set **Date** to now and
+folder; it checks the whole feature, not only the tasks of the latest version. Write its
+report into `verify.md`: keep the **Baseline** and **Version**, set **Date** to now and
 **Result** to the one returned, and replace the sections from **Checks** to **Findings**
 with the ones returned.
 

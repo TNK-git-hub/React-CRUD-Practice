@@ -4,6 +4,7 @@
 **Owner:** <!-- Person or team responsible for this plan -->
 **Created:** <!-- YYYY-MM-DD -->
 **Spec:** <!-- Path of the spec.md this plan implements; the spec must be Approved -->
+**Version:** <!-- The spec's Version this plan implements -->
 
 ## 1. Technical approach
 <!-- How the feature will be built, why this way, and the options rejected with the reason.

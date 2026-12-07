@@ -39,7 +39,8 @@ Ask with AskUserQuestion (several calls if there are more than 4 questions):
 1. Name the folder `.claude/context/features/<ts>_<featureName>/` as `rules/naming.md`
    defines, and write `spec.md` in it from the template: keep its headings and their
    order, replace each hint with the content, and fill the tables as the hint above them
-   says. **Created** is today's date; **Status** is `Draft`.
+   says. **Created** is today's date; **Status** is `Draft`; **Version** is `1.0`, with
+   its row in **Version history** (Note: the first version; Changed IDs: all).
 2. Use only facts from the description, the answers, the requirements, and the
    constitution. Do not invent them. Whatever is still unresolved becomes a row OQ-n
    in **Open questions**.

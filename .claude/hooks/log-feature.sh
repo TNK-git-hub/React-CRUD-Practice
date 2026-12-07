@@ -21,17 +21,30 @@ ts=$(date +"%Y%m%d_%H%M%z" | sed -e 's/+\([0-9]\{4\}\)$/P\1/' -e 's/-\([0-9]\{4\
 # featureName from a feature folder name: drop the leading "<ts>_" (see rules/naming.md)
 name_of() { printf '%s' "$1" | sed 's/^[0-9]\{8\}_[0-9]\{4\}[PM][0-9]\{4\}_//'; }
 
-# Last status logged for a feature (and a phase, if given); empty if none
+# Last status logged for a feature, a version (if given) and a phase (if given); empty if none.
+# A line with no "ver" (written before versions existed) counts as version 1.0.
 last_status() {
-  jq -R -r --arg n "$1" --arg p "$2" \
-    'fromjson? | select(.name == $n and ($p == "" or .phase == $p)) | .status' "$log" 2>/dev/null | tail -n 1
+  jq -R -r --arg n "$1" --arg v "$2" --arg p "$3" \
+    'fromjson? | select(.name == $n and ($v == "" or (.ver // "1.0") == $v) and ($p == "" or .phase == $p)) | .status' \
+    "$log" 2>/dev/null | tail -n 1
 }
 
-# Append {ts,name,phase,status} unless it is already the last status of that feature and phase
+# Version of the last line logged for a feature; empty if none
+last_ver() {
+  jq -R -r --arg n "$1" 'fromjson? | select(.name == $n) | (.ver // "1.0")' "$log" 2>/dev/null | tail -n 1
+}
+
+# Append {ts,name,ver,phase,status} unless it is already the last status of that feature, version and phase
 add() {
-  [ "$(last_status "$1" "$2")" = "$3" ] && return 0
-  jq -c -n --arg ts "$ts" --arg n "$1" --arg p "$2" --arg s "$3" \
-    '{ts: $ts, name: $n, phase: $p, status: $s}' >> "$log" 2>/dev/null
+  [ "$(last_status "$1" "$2" "$3")" = "$4" ] && return 0
+  jq -c -n --arg ts "$ts" --arg n "$1" --arg v "$2" --arg p "$3" --arg s "$4" \
+    '{ts: $ts, name: $n, ver: $v, phase: $p, status: $s}' >> "$log" 2>/dev/null
+}
+
+# Value of the "**Version:**" line of a feature's spec.md; 1.0 if it has none
+ver_of() {
+  v=$(grep -m 1 '^\*\*Version:\*\*' "$1" 2>/dev/null | sed -e 's/^\*\*Version:\*\*//' -e 's/^ *//' -e 's/ *$//')
+  printf '%s' "${v:-1.0}"
 }
 
 # Value of the "**Status:**" line of a spec.md or plan.md
@@ -53,25 +66,32 @@ case "$tool" in
     base=${rest#*/}
     name=$(name_of "$folder")
     [ -n "$name" ] || exit 0
+    # Files in versions/v<version>/ are snapshots: base has a "/" and matches no case below
+    ver=$(ver_of "$project/$prefix$folder/spec.md")
 
     case "$base" in
       spec.md)
-        # 5a. First line of a feature: it has been opened
-        [ -z "$(last_status "$name" "")" ] && add "$name" open done
+        # 5a. First line of a feature: it has been opened; first line of a new version: a change
+        if [ -z "$(last_status "$name" "" "")" ]; then
+          add "$name" "$ver" open done
+        elif [ -z "$(last_status "$name" "$ver" "")" ]; then
+          add "$name" "$ver" change in-progress
+        fi
         case "$(status_of "$project/$rel")" in
-          Draft)       add "$name" spec in-progress ;;
-          Approved)    add "$name" spec done ;;
-          Implemented) add "$name" implement done ;;
+          Draft)       add "$name" "$ver" spec in-progress ;;
+          Approved)    add "$name" "$ver" spec done
+                       [ "$(last_status "$name" "$ver" change)" = in-progress ] && add "$name" "$ver" change done ;;
+          Implemented) add "$name" "$ver" implement done ;;
         esac ;;
       plan.md)
         case "$(status_of "$project/$rel")" in
-          Draft)       add "$name" plan in-progress ;;
-          Approved)    add "$name" plan done ;;
-          Implemented) add "$name" implement done ;;
+          Draft)       add "$name" "$ver" plan in-progress ;;
+          Approved)    add "$name" "$ver" plan done ;;
+          Implemented) add "$name" "$ver" implement done ;;
         esac ;;
       verify.md)
-        # 5b. First verify.md of a feature: its implementation has started
-        [ -z "$(last_status "$name" implement)" ] && add "$name" implement in-progress ;;
+        # 5b. First verify.md of a version: its implementation has started
+        [ -z "$(last_status "$name" "$ver" implement)" ] && add "$name" "$ver" implement in-progress ;;
     esac ;;
 
   Bash)
@@ -87,9 +107,14 @@ case "$tool" in
       name=$(name_of "$folder")
       [ -n "$name" ] || continue
       if [ "$rest" = "$folder" ]; then
-        [ -d "$project/$prefix$folder" ] || add "$name" spec cancelled
+        [ -d "$project/$prefix$folder" ] || add "$name" "$(last_ver "$name")" spec cancelled
       elif [ "$rest" = "$folder/plan.md" ]; then
-        [ -f "$project/$prefix$rest" ] || add "$name" plan cancelled
+        [ -f "$project/$prefix$rest" ] || add "$name" "$(ver_of "$project/$prefix$folder/spec.md")" plan cancelled
+      else
+        # A snapshot folder versions/v<version>/ deleted on /feature-change Cancel: the change is cancelled
+        case "$rest" in "$folder"/versions/v*)
+          [ -d "$project/$prefix$rest" ] || add "$name" "$(last_ver "$name")" change cancelled ;;
+        esac
       fi
     done ;;
 esac

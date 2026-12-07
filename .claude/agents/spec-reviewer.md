@@ -1,6 +1,6 @@
 ---
 name: spec-reviewer
-description: Reviews one feature spec (spec.md) against the project constitution and returns a list of findings. Read-only; used by /feature.
+description: Reviews one feature spec (spec.md) against the project constitution and returns a list of findings. Read-only; used by /feature and /feature-change.
 tools: Read, Glob, Grep
 ---
 
@@ -23,6 +23,10 @@ Check:
    reference to an ID points to one that exists.
 6. **Completeness.** No section is empty or still holds a template hint; the Open questions
    table follows the hint in the template.
+7. **Version.** **Version** has the form defined in `.claude/rules/naming.md` (do not read
+   that file: `<major>.<minor>`, e.g. `1.0`); **Version history** has a row for it, with a
+   Note and Changed IDs, and every Changed ID exists in the spec (a removed one is marked
+   "Removed in <version>").
 
 Return only the list of findings, most important first. For each: the section and ID, the
 problem, and a suggested fix. If there are none, return "No findings."

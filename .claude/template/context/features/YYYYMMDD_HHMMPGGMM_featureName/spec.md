@@ -3,6 +3,7 @@
 **Status:** <!-- Draft | In review | Approved | Implemented -->
 **Owner:** <!-- Person or team responsible for this spec -->
 **Created:** <!-- YYYY-MM-DD; matches the YYYYMMDD in the folder name -->
+**Version:** <!-- major.minor (see .claude/rules/naming.md); 1.0 for a new feature; raised only by /feature-change on an Implemented feature -->
 
 ## 1. Context
 <!-- The current situation and the problem this feature solves. Why is it needed now? -->
@@ -45,3 +46,13 @@
 
 | ID | Question | Affects | Status | Answer |
 |----|----------|---------|--------|--------|
+
+## 10. Version history
+<!-- One row per version, oldest first; /feature writes the row 1.0, /feature-change adds a
+     row each time it raises the version.
+     Date = YYYY-MM-DD the version was opened. Note = what changed and why, in one or two
+     sentences. Changed IDs = the US/FR/NFR/AC added, changed, or removed in this version
+     ("all" for 1.0). The files of the earlier version are kept in versions/v<version>/. -->
+
+| Version | Date | Note | Changed IDs |
+|---------|------|------|-------------|

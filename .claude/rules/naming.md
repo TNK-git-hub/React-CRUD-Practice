@@ -26,12 +26,20 @@ In templates and folder trees the literal placeholder `YYYYMMDD_HHMMPGGMM_` stan
 A short name is a few lowercase words in kebab-case, e.g. `add-harness-mod`,
 `product-review`.
 
+## Feature versions
+
+A feature's version is `<major>.<minor>` (e.g. `1.0`, `1.1`, `2.0`). A new feature starts at
+`1.0`. `/feature-change` on an Implemented feature raises it: major (minor back to `0`) when
+the change alters or removes behaviour or a contract of the earlier version, minor when it
+adds or fixes something smaller. `v<version>` is the version with a leading `v`, e.g. `v1.0`.
+
 ## Names in use
 
 | What | Name | Example |
 | --- | --- | --- |
 | Feature folder | `.claude/context/features/<ts>_<featureName>/` | `20261130_1645P0700_product-review/` |
 | Archived feature folder | `.claude/archive/features/<ts>_<featureName>/` (the same name it had in `context/features/`) | `20261130_1645P0700_product-review/` |
+| Feature version snapshot | `.claude/context/features/<ts>_<featureName>/versions/v<version>/` (the version the files had before the change) | `versions/v1.0/` |
 | Harness log | `.claude/archive/log/harness/<ts>_<short-name>.md` | `20261130_1430P0700_add-harness-mod.md` |
 
 `featureName` is the feature's short name. The archive entry for a line in

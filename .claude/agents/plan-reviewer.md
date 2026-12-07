@@ -26,7 +26,11 @@ Check:
 6. **Contracts.** **Interfaces and contracts** is exact enough to write tests from it
    (names, types, inputs, outputs, errors); flag vague or missing parts.
 7. **Assumptions.** Every OQ of the spec still Open appears under **Assumptions**.
-8. **IDs and completeness.** T-n are numbered without gaps or duplicates; Status is `Todo`
+8. **Version.** The **Version** of `plan.md` is the spec's **Version**. Every ID in the
+   Changed IDs of the spec's latest **Version history** row is served by a task with that
+   **Version**, unless the plan says why no task is needed (only when **Version** is above
+   `1.0`).
+9. **IDs and completeness.** T-n are numbered without gaps or duplicates; Status is `Todo`
    or `Done`; no section is empty or still holds a template hint.
 
 Return only the list of findings, most important first. For each: the file, the section

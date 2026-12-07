@@ -22,14 +22,18 @@ ARGUMENTS
      containing it), ask with AskUserQuestion which one is meant, offering those folders;
      otherwise, list the folders in `.claude/context/features/` and stop;
    - if the argument is empty, list the folders whose `spec.md` has **Status** `Approved`
-     and that have no `plan.md`, and ask the user to pick one with AskUserQuestion; if
+     and that have no `plan.md` or a `plan.md` with **Status** `Draft`, and ask the user to pick one with AskUserQuestion; if
      there are none, tell the user and stop.
 3. If the folder's `spec.md` **Status** is `Implemented`, tell the user the feature is
-   already implemented, with the path of its `verify.md`, and stop. If it is any other
+   already implemented, with the path of its `verify.md`, that `/feature-change` changes
+   it, and stop. If it is any other
    status but `Approved`, tell the user to finish it with `/feature` first, and stop.
-4. If the folder already holds `plan.md` or `tasks.md`, ask with AskUserQuestion whether to
-   overwrite them, update them, or stop. For overwrite or update, keep the current
-   content of both files in mind, to restore it on Cancel (step 7).
+4. If the folder already holds `plan.md` or `tasks.md`, keep the current content of both
+   files in mind, to restore it on Cancel (step 7). Then:
+   - if the spec was changed by `/feature-change` since the plan was written (its
+     **Version** differs from the plan's **Version**, or the plan's **Status** is `Draft`
+     and its tasks have `Done` rows), this is a **delta update** (step 5.5);
+   - otherwise ask with AskUserQuestion whether to overwrite them, update them, or stop.
 
 ## 2. Read
 
@@ -69,9 +73,18 @@ Ask with AskUserQuestion (several calls if there are more than 4 questions):
    invent them.
 3. Follow strict TDD in `tasks.md`, as its hint says: every `coder` task comes after the
    `test-writer` task that writes its tests (except a setup task, Refs = `setup`, as the hint
-   says), and every task's Status is `Todo`.
+   says), and every task's Status is `Todo` (in a delta update: every new or changed task).
 4. Every AC has a row in **Test strategy**; every US, FR, and NFR has a row in
    **Traceability**.
+5. **Version** in `plan.md` is the spec's **Version**; the **Version** column of each new
+   or changed task is that version too. For a delta update, change only what the changed
+   IDs need (the last row of the spec's **Version history**, or for a change that kept the
+   version, the sections that differ from the plan): update the plan's sections; add new
+   tasks as `Todo`; set an existing task whose Goal, Refs, Files, or Done when changes back
+   to `Todo`; keep the other tasks, `Done` ones included, as they are. For IDs that were
+   removed, add "Removed in <version>" to the Goal of their tasks (Status unchanged) and add
+   new tasks, in strict TDD order, that remove or change their tests and code. Keep
+   **Created**.
 
 ## 6. Review
 
