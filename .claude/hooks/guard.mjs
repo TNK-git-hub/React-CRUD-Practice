@@ -470,25 +470,30 @@ if (tool === "Bash") {
 
   // Test / typecheck commands: a strict allow-list; no match means block (it never falls through to "no write, so allow").
   // vitest filters files by a substring of the path (`pnpm test a` also runs hidden tests with an "a" in them), so an argument may only be
-  // a path starting with test/public/ (optionally prefixed with backend/ frontend/) or a flag (a value without "/", "..").
+  // a path starting with test/public/ (optionally prefixed with backend/ frontend/) and without ".." (test/public/../private/x)
+  // or one of the listed flags (TEST_FLAG), always in the --flag=value form (a value without "/", ".."). Every other flag is
+  // blocked: --root / --dir / --config / -r / -c make vitest skip the package config, and with it the script's --exclude.
   // A pnpm/npx/… command segment with a quoted string or "$" must match the pattern too (blocks `pnpm "test:pri"vate`, `pnpm $X`).
   const JS_TOOL = /^(pnpm|pnpx|npx|npm|yarn|bunx?|vitest|tsc)$/;
   const PKG_ALT = alt(PACKAGES.map(fold));
-  const ARG = String.raw`(--|--?[\w.-]+(=(?![^\s]*\.\.)[\w.:,@+*-]+)?|((${PKG_ALT})\/)?(${alt(PKG_TEST_DIRS.map(fold))})\/[\w./-]*)`;
+  // [nN], [pP]: the command is folded on a case-insensitive file system (see fold)
+  const TEST_FLAG = String.raw`--|(-t|--test[nN]ame[pP]attern)=(?![^\s]*\.\.)[\w.:,@+*-]+|--reporter=(default|verbose)`;
+  const ARG = String.raw`(${TEST_FLAG}|(?![^\s]*\.\.)((${PKG_ALT})\/)?(${alt(PKG_TEST_DIRS.map(fold))})\/[\w./-]*)`;
   const STRICT_TEST = new RegExp(
     String.raw`^pnpm(\s+--filter[\s=](${PKG_ALT}))?(\s+run)?\s+(test|typecheck|typecheck:test|ci:local)(\s+${ARG})*$`,
   );
   const segments = ops.split(/&&|\|\||\$\(|[;&|\n()`]/).map((s) => s.trim()).filter(Boolean);
   let testSegments = 0;
   for (const seg of segments) {
-    const words = seg.replace(/^((\w+=\S*|time|command|exec|nice|nohup|sudo)\s+)+/, "").split(/\s+/);
-    const prog = path.basename(words[0] || "");
+    // any word, not only the program: a wrapper with options of its own (env -i, nice -n 5, sudo -u x, time -p, xargs)
+    // must not hide `pnpm test --root=…` from the allow-list
+    const bases = seg.split(/\s+/).map((w) => path.basename(w));
     const testLike =
-      (JS_TOOL.test(prog) && (/\b(test|typecheck|vitest|tsc)\b/.test(seg) || /''|\$/.test(seg) || prog === "vitest" || prog === "tsc")) ||
-      (prog === "node" && /\b(vitest|tsc)\b/.test(seg));
+      (bases.some((b) => JS_TOOL.test(b)) && (/\b(test|typecheck|vitest|tsc)\b/.test(seg) || /''|\$/.test(seg))) ||
+      (bases.includes("node") && /\b(vitest|tsc)\b/.test(seg));
     if (!testLike) continue;
     if (!STRICT_TEST.test(seg)) {
-      block(`Test / typecheck command not in the allowed form: \`${seg}\`. Use only \`pnpm [--filter ${PACKAGES.join("|")}] test|typecheck|typecheck:test|ci:local [${PKG_TEST_DIRS.map((d) => `${d}/…`).join(" | ")}] [--flag]\`.`);
+      block(`Test / typecheck command not in the allowed form: \`${seg}\`. Use only \`pnpm [--filter ${PACKAGES.join("|")}] test|typecheck|typecheck:test|ci:local [${PKG_TEST_DIRS.map((d) => `${d}/…`).join(" | ")}] [-t=<scenario ID>] [--reporter=default|verbose]\` (other flags are not allowed).`);
     }
     testSegments++;
   }
