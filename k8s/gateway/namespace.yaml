@@ -1,0 +1,9 @@
+# Namespace of the self-hosted AI gateway (LiteLLM proxy + Postgres). See k8s/gateway/README.md.
+# Kept apart from the agent Jobs (namespace `default`), so their `envFrom: agent-secrets` never sits next to the
+# gateway Secrets. Pods reach the gateway at http://litellm.gateway.svc.cluster.local:4000.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gateway
+  labels:
+    app.kubernetes.io/part-of: ai-gateway
