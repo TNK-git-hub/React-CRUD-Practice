@@ -12,6 +12,8 @@ main session: splits a feature into tasks (each task its own group of files) →
         1. PLAN    code-planner + test-planner (read-only)          → /tmp/plan (outside the repo)
         2. RED     test-writer → gate: only test/public changed, the new tests must FAIL → commit "test: ..."
         3. GREEN   code-writer → gate: only src changed, no probing of the test environment, pnpm ci:local (≤2 fix rounds) → commit
+                   ci:local runs once per round, in run.sh only: writers may run only the tests of their task (-t=<ID> or a
+                   test/public file), stop-gate / code-gate skip on the pod signal (.claude/hooks/README.md)
         4. REVIEW  mutation score (Stryker) + code-reviewer + test-critic + security-reviewer → changes needed: back to 2/3 (≤2 rounds)
                    security CHANGES: test-writer writes a test proving each HIGH/MEDIUM vulnerability, code-writer fixes it;
                    security with SPEC_PROBLEM (permissions in the spec wrong/missing) → review stops, draft PR, back to the spec harness

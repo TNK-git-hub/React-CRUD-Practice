@@ -182,6 +182,46 @@ const cases = [
   ["main", "Bash", { command: "pnpm ci:local" }, A, "main pnpm ci:local"],
   ["main", "Bash", { command: "pnpm test 2>&1 | tail -40" }, A, "main pnpm test 2>&1 | tail -40"],
   ["main", "Bash", { command: "cd backend && pnpm test" }, A, "main cd backend && pnpm test"],
+  // ---- Bash: ".." in a path argument of a test / typecheck command (test/public/../private/…), every role ----
+  ...["main", "test-writer", "code-writer", "bug-investigator"].flatMap((who) => [
+    [who, "Bash", { command: "pnpm test test/public/../private/x.test.ts" }, B, `${who} pnpm test test/public/../<private>`],
+    [who, "Bash", { command: "pnpm --filter backend test test/public/../private/x.test.ts" }, B, `${who} pnpm --filter backend test test/public/../<private>`],
+    [who, "Bash", { command: "pnpm test backend/test/public/../private/x.test.ts" }, B, `${who} pnpm test backend/test/public/../<private>`],
+    [who, "Bash", { command: "pnpm test frontend/test/public/../private" }, B, `${who} pnpm test frontend/test/public/../<private dir>`],
+    [who, "Bash", { command: "pnpm --filter frontend test test/public/a/../../private -t=X-001-S1" }, B, `${who} pnpm test test/public/a/../../<private> -t=`],
+    [who, "Bash", { command: "pnpm --filter backend test test/public/.. " }, B, `${who} pnpm test test/public/.. (trailing ..)`],
+    [who, "Bash", { command: "pnpm --filter backend typecheck:test test/public/../../src" }, B, `${who} pnpm typecheck:test test/public/../../src`],
+    [who, "Bash", { command: "pnpm test test/public/a.test.ts test/public/../private/x.test.ts" }, B, `${who} pnpm test two paths, second with ..`],
+    [who, "Bash", { command: "pnpm --filter backend test test/public/a.test.ts" }, A, `${who} pnpm --filter backend test test/public/a.test.ts (still allowed)`],
+    [who, "Bash", { command: "pnpm test frontend/test/public/b.test.tsx" }, A, `${who} pnpm test frontend/test/public/... (still allowed)`],
+    [who, "Bash", { command: "pnpm --filter backend test test/public/" }, A, `${who} pnpm --filter backend test test/public/ (still allowed)`],
+    [who, "Bash", { command: "pnpm --filter backend test test/public/v1.2/a.test.ts -t=ABC-001-S1" }, A, `${who} pnpm test path with a single dot + -t= (still allowed)`],
+  ]),
+  // ---- Bash: test / typecheck flags are an allow-list (-t= / --testNamePattern=, --reporter=default|verbose, --), every role ----
+  // --root / --dir / --config make vitest skip the package config and the script's --exclude (hidden tests run)
+  ...["main", "test-writer", "code-writer", "bug-investigator"].flatMap((who) => [
+    ...["--root=test", "--root test", "-r=test", "-r test", "--dir=test", "--dir test", "--config=vite.config.ts",
+      "--config vite.config.ts", "-c=vite.config.ts", "-c vite.config.ts", "--typecheck", "--typecheck.enabled",
+      "--typecheck.include=**", "--typecheck.include **", "-u", "--update", "-w", "--watch", "--project=x", "-p x",
+      "--exclude=x", "--reporter=json", "--reporter=custom", "--reporter verbose", "--outputFile=out.json",
+      "-t ABC-001-S1", "--testNamePattern ABC-001-S1", "-t=ABC-001-S1 --root=test", "-- --root=test"].map((f) =>
+      [who, "Bash", { command: `pnpm --filter backend test ${f}` }, B, `${who} pnpm --filter backend test ${f} (flag not allowed)`]),
+    [who, "Bash", { command: "pnpm test --root=test" }, B, `${who} pnpm test --root=test (no --filter)`],
+    [who, "Bash", { command: "pnpm --filter frontend test test/public/a.test.ts --dir=test" }, B, `${who} pnpm test <public path> --dir=test`],
+    [who, "Bash", { command: "pnpm --filter backend typecheck:test --project=x" }, B, `${who} pnpm typecheck:test --project=x`],
+    [who, "Bash", { command: "pnpm --dir backend test" }, B, `${who} pnpm --dir backend test (pnpm option before test)`],
+    [who, "Bash", { command: "pnpm -C backend test" }, B, `${who} pnpm -C backend test (pnpm option before test)`],
+    [who, "Bash", { command: "VITEST_MODE=x pnpm --filter backend test" }, B, `${who} VITEST_*= prefix before pnpm test`],
+    [who, "Bash", { command: "env pnpm --filter backend test --root=test" }, B, `${who} env pnpm test --root=test (env wrapper)`],
+    [who, "Bash", { command: "env VITEST_MODE=x pnpm --filter backend test" }, B, `${who} env VITEST_*= pnpm test (env wrapper)`],
+    ...["env -i", "nice -n 5", "sudo -u x", "time -p", "echo x | xargs"].map((w) =>
+      [who, "Bash", { command: `${w} pnpm --filter backend test --root=test` }, B, `${who} ${w} pnpm test --root=test (wrapper with options)`]),
+    [who, "Bash", { command: "pnpm --filter backend test -t=ABC-001-S1" }, A, `${who} pnpm test -t=<ID> (allowed)`],
+    [who, "Bash", { command: "pnpm --filter backend test --testNamePattern=ABC-001-S1" }, A, `${who} pnpm test --testNamePattern=<ID> (allowed)`],
+    [who, "Bash", { command: "pnpm --filter frontend test -- -t=ABC-001-S1" }, A, `${who} pnpm test -- -t=<ID> (allowed)`],
+    [who, "Bash", { command: "pnpm --filter backend test test/public/a.test.ts --reporter=verbose" }, A, `${who} pnpm test <public path> --reporter=verbose (allowed)`],
+    [who, "Bash", { command: "pnpm --filter backend test -t=ABC-001-S1 --reporter=default" }, A, `${who} pnpm test -t=<ID> --reporter=default (allowed)`],
+  ]),
   // ---- Bash: not test commands, unchanged ----
   ["main", "Bash", { command: 'git commit -m "pnpm test:private"' }, A, 'main git commit -m "pnpm test:private"'],
   ["main", "Bash", { command: "git commit -q -F - <<'EOF'\nRun pnpm typecheck:private by hand\nEOF" }, A, "main git commit heredoc mentioning typecheck:private"],

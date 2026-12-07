@@ -24,6 +24,8 @@ import approval  # noqa: E402
 COPIED = (".claude/hooks/stop-gate.sh", ".claude/hooks/code-gate.sh", ".specify/scripts/approval.py",
           ".specify/scripts/harness_config.py", ".claude/harness.json", approval.TEMPLATE)
 BASH = shutil.which("bash") or "/bin/bash"  # absolute: some tests run the hook with a reduced PATH
+POD_TASK_LINE = "POD_TASK_FILE=/task/task.md"  # the read-only task mount of an agent pod (k8s/agents/job-template.yaml)
+POD = {"HARNESS_CI_GATE": "run.sh"}  # what run.sh puts on the `claude` command
 BUG = "20261125-price-filter-ignores-max"
 REPRO = "backend/test/public/price-filter.test.ts"
 REPRO_TEST = "it('PROD-002-S2 max filters', () => { expect(filter(100)).toBe(3); });\n"
@@ -83,6 +85,14 @@ class GateFixture(unittest.TestCase):
             dst = self.root / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(REPO / rel, dst)
+        # The pod signal's second condition is the fixed path /task/task.md: point the copied hooks at a file of this
+        # throwaway folder instead (not created here, see pod_task()), so no test depends on the machine's /task
+        self.task_file = base / "task" / "task.md"
+        for rel in (".claude/hooks/stop-gate.sh", ".claude/hooks/code-gate.sh"):
+            hook = self.root / rel
+            text = hook.read_text()
+            self.assertEqual(text.count(f"\n{POD_TASK_LINE}\n"), 1, f"{rel} must set {POD_TASK_LINE} on one line")
+            hook.write_text(text.replace(POD_TASK_LINE, f"POD_TASK_FILE={self.task_file}"))
         self.write("bugs/.gitkeep", "# bugs/\n")
         self.write("app.txt", "v1\n")
         self.bin.mkdir()
@@ -111,7 +121,7 @@ class GateFixture(unittest.TestCase):
     HOOK = ".claude/hooks/stop-gate.sh"
 
     def run_gate(self, payload: dict | None = None, pnpm_exit: int = 1, **env: str) -> tuple[int, str]:
-        e = {k: v for k, v in os.environ.items() if k != "SKIP_STOP_GATE"}
+        e = {k: v for k, v in os.environ.items() if k not in ("SKIP_STOP_GATE", "HARNESS_CI_GATE")}
         e.update(CLAUDE_PROJECT_DIR=str(self.root), PATH=f"{self.bin}{os.pathsep}{e.get('PATH', '')}",
                  FAKE_PNPM_EXIT=str(pnpm_exit), FAKE_PNPM_MARKER=str(self.marker))
         e.update(env)
@@ -132,6 +142,11 @@ class GateFixture(unittest.TestCase):
         change(cfg["stack"])
         p.write_text(json.dumps(cfg))
         self.commit("config")
+
+    def pod_task(self) -> None:
+        """The second condition of the pod signal: the task file of the pod's read-only mount exists."""
+        self.task_file.parent.mkdir(parents=True, exist_ok=True)
+        self.task_file.write_text("## Goal\nx\n")
 
     def with_app(self) -> None:
         self.write("package.json", '{"name": "app", "scripts": {"test": "x"}}\n')
@@ -248,6 +263,46 @@ class StopGateTest(GateFixture):
         code, err = self.run_gate(PATH=f"{self.bin}{os.pathsep}{no_python}")
         self.assertEqual(code, 2)
         self.assertIn("python3 not found", err)
+        self.assertFalse(self.pnpm_called())
+
+    # ---- agent pod: run.sh's ci_gate runs ci:local after the session ----
+    def test_pod_signal_skips_tests_and_says_so(self) -> None:
+        # bug caught: in the pod the full suite runs twice per round (here and in run.sh's ci_gate)
+        self.with_app()
+        self.write("app.txt", "v2\n")
+        self.pod_task()
+        code, err = self.run_gate(**POD)
+        self.assertEqual(code, 0)
+        self.assertFalse(self.pnpm_called())
+        self.assertIn("[stop-gate] run.sh runs the full gate (ci:local) after this session: skipping pnpm test here.", err)
+
+    def test_signal_needs_both_conditions(self) -> None:
+        # bug caught: one condition alone (an env var exported on a developer machine, or a stray /task) would switch
+        # the gate off outside the pod, where no ci_gate follows
+        self.with_app()
+        self.write("app.txt", "v2\n")
+        for name, env, task in (("env only", POD, False), ("task file only", {}, True),
+                                ("other value", {"HARNESS_CI_GATE": "1"}, True)):
+            with self.subTest(name):
+                if task:
+                    self.pod_task()
+                elif self.task_file.exists():
+                    self.task_file.unlink()
+                self.marker.unlink(missing_ok=True)
+                code, err = self.run_gate(**env)
+                self.assertEqual(code, 2)
+                self.assertEqual(self.pnpm_calls(), ["test"])
+                self.assertIn("pnpm test is failing", err)
+
+    def test_pod_signal_does_not_skip_config_validation(self) -> None:
+        # bug caught: an invalid harness.json would be let through in the pod instead of failing closed
+        self.with_app()
+        self.write("app.txt", "v2\n")
+        self.pod_task()
+        self.write(".claude/harness.json", "{not json")
+        code, err = self.run_gate(**POD)
+        self.assertEqual(code, 2)
+        self.assertIn(".claude/harness.json missing or invalid", err)
         self.assertFalse(self.pnpm_called())
 
     # ---- bug flow: waiting for the root-cause approval ----
@@ -387,6 +442,39 @@ class CodeGateTest(GateFixture):
     def test_invalid_config_blocks_the_gate(self) -> None:
         self.write(".claude/harness.json", "{not json")
         code, err = self.run_gate()
+        self.assertEqual(code, 2)
+        self.assertIn("[code-gate] .claude/harness.json missing or invalid", err)
+        self.assertFalse(self.pnpm_called())
+
+    def test_pod_signal_skips_the_gate_and_says_so(self) -> None:
+        # bug caught: once /work is trusted in the pod, lint + typecheck + tests would run here and again in ci_gate
+        self.with_app()
+        self.write("app.txt", "v2\n")
+        self.pod_task()
+        code, err = self.run_gate(**POD)
+        self.assertEqual(code, 0)
+        self.assertFalse(self.pnpm_called())
+        self.assertIn("[code-gate] run.sh runs the full gate (ci:local) after this session: skipping the 3 gate steps here.",
+                      err)
+
+    def test_signal_needs_both_conditions(self) -> None:
+        # bug caught: one condition alone would switch the gate off on a developer machine, where no ci_gate follows
+        self.with_app()
+        self.write("app.txt", "v2\n")
+        for name, env, task in (("env only", POD, False), ("task file only", {}, True),
+                                ("other value", {"HARNESS_CI_GATE": "1"}, True)):
+            with self.subTest(name):
+                if task:
+                    self.pod_task()
+                self.marker.unlink(missing_ok=True)
+                code, _ = self.run_gate(pnpm_exit=0, **env)
+                self.assertEqual(code, 0)
+                self.assertEqual(self.pnpm_calls(), ["lint", "--filter frontend typecheck", "test"])
+
+    def test_pod_signal_does_not_skip_config_validation(self) -> None:
+        self.pod_task()
+        self.write(".claude/harness.json", "{not json")
+        code, err = self.run_gate(**POD)
         self.assertEqual(code, 2)
         self.assertIn("[code-gate] .claude/harness.json missing or invalid", err)
         self.assertFalse(self.pnpm_called())

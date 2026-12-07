@@ -12,7 +12,9 @@ Write the tests following the plan you are given. Only create or edit files in `
 Do not edit production code. If a test fails and you suspect a bug in the code, stop and report the bug with the output; do not change the test to match wrong code.
 Test files must pass the strict type check too: run `pnpm --filter backend typecheck:test` / `pnpm --filter frontend typecheck:test`
 for each package you changed until there is no error left (no `any`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`).
-End with the output of the latest `pnpm test` and `typecheck:test` runs.
+Run only the tests you wrote or changed (`pnpm --filter <package> test test/public/<file>` or `-t=<scenario ID>`), not the
+whole suite: the full run comes after you (the main session, `ci_gate` of `k8s/agents/run.sh` in the pod).
+End with the output of the latest runs of those tests and of `typecheck:test`.
 
 ## When the task has a spec (`specs/changes/NNN-<feature>/`)
 Write the tests from the scenarios in `spec.md`: Given → input data, When → the call, Then → the assertion; expected values verbatim
