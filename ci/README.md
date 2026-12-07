@@ -34,5 +34,6 @@ package's lint config, so it can't add false lint errors to a local run.
 
 ## Agents
 
-The agent pods run `pnpm ci:local` after changing the code, and only open a PR if it passes.
+The agent pods run `pnpm ci:local` after changing the code, and only open a PR if it passes. In the pod it is run by
+`k8s/agents/run.sh` (`ci_gate`), once per round; the agents themselves run only the tests of their task.
 See [`k8s/agents/README.md`](../k8s/agents/README.md).

@@ -20,4 +20,4 @@ _(none yet: fill in when bootstrapping a new system)_
 
 ## Done when
 - _(none yet: fill in when bootstrapping a new system)_
-- `pnpm ci:local` prints CI PASSED.
+- `pnpm ci:local`, run by the pipeline after each agent, prints CI PASSED. Agents run only the tests of their task.

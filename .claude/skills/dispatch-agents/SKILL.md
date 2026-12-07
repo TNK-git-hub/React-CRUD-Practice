@@ -42,7 +42,7 @@ Create `k8s/agents/tasks/<job-id>.md` from the sample `k8s/agents/tasks/EXAMPLE.
 - **Behaviors to test** (mode full): input → expected output, each line must fail on the current code. For a bug: the exact input that triggers it and the correct output.
 - **Files you may change**: concrete paths in `frontend/src`, `backend/src`, `frontend/public` (the test-writer picks its own files in `test/public`).
 - **Out of scope**: what must not change.
-- **Done when**: the done criteria, always including "`pnpm ci:local` prints CI PASSED".
+- **Done when**: the done criteria, always including "`pnpm ci:local`, run by the pipeline after each agent, prints CI PASSED. Agents run only the tests of their task." (the agents cannot run `ci:local` or the whole suite in the pod: `run.sh` runs it once per round).
 
 `<job-id>`: lower-case letters, digits, `-`, short and describing the job (e.g. `example-task`). PR title: English, imperative, short.
 
