@@ -1,6 +1,6 @@
 ---
 description: Write the technical plan (plan.md) and task list (tasks.md) of a feature whose spec is Approved, with Q&A, a review by the plan-reviewer subagent, and approval by the user.
-argument-hint: "[featureName or feature folder name]"
+argument-hint: "<featureName or feature folder name>"
 allowed-tools: Read, Write, Edit, Glob, Grep, Agent, Skill, AskUserQuestion, Bash(date:*), Bash(rm .claude/context/features/*/plan.md .claude/context/features/*/tasks.md)
 ---
 
@@ -8,16 +8,19 @@ Write the plan of one feature in its folder in `.claude/context/features/`, from
 templates `.claude/template/context/features/YYYYMMDD_HHMMPGGMM_featureName/plan.md` and
 `tasks.md`. The feature is:
 
-$ARGUMENTS
+ARGUMENTS
 
 ## 1. Check the inputs
 
 1. If `.claude/context/constitution/` does not hold `mission.md`, `techstack.md`, and
    `roadmap.md`, tell the user to run `/onboard` first, and stop.
 2. Find the feature folder (folder names: see `.claude/rules/naming.md`):
-   - if the argument above names a feature (its `featureName` or the full folder name),
-     use the folder in `.claude/context/features/` that matches it; if none or several
-     match, list the candidates and ask with AskUserQuestion;
+   - if the argument above is not empty: if a folder in `.claude/context/features/`
+     matches it exactly (its `featureName` or its full folder name), use it; if several
+     match exactly, ask with AskUserQuestion which one is meant, offering those folders;
+     otherwise, if some folders have a name close to it (a few letters different, or
+     containing it), ask with AskUserQuestion which one is meant, offering those folders;
+     otherwise, list the folders in `.claude/context/features/` and stop;
    - if the argument is empty, list the folders whose `spec.md` has **Status** `Approved`
      and that have no `plan.md`, and ask the user to pick one with AskUserQuestion; if
      there are none, tell the user and stop.
