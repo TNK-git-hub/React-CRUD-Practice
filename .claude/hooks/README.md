@@ -82,9 +82,25 @@ In the pod the writers may run only `pnpm --filter <package> test -t=…` and `p
 (`TASK_TEST_CMDS` in `run.sh`); bare `pnpm test` and `pnpm ci:local` are not in their allowed tools. `guard.mjs` checks
 the form of a test command, not its scope: `-t=.` (a regex matching every test name) or a folder such as
 `test/public/` still runs the whole public suite of one package. The extra run costs time; `ci_gate` still decides. The
-package `test` script leaves hidden tests out, and the guard blocks arguments naming `test/private`, but not every
-path that resolves there: a path such as `test/public/../private/<file>` currently passes both `guard.mjs` and the
-allowed tools (`test/public/…` prefix). This is pre-existing and will be fixed in a separate guard PR.
+package `test` script leaves hidden tests out, and the guard blocks arguments naming `test/private`, and any path
+argument of a test / typecheck command that holds `..` (e.g. `test/public/../private/<file>`, with or without the
+`backend/` / `frontend/` prefix), for every role, the main session included.
+
+Flags of a test / typecheck command are an allow-list too: only `-t=<value>` / `--testNamePattern=<value>`, `--reporter=default`,
+`--reporter=verbose` and `--` (always the `=` form; a value without `/` or `..`). Every other flag is blocked, short aliases
+included, with one exception: on macOS the guard compares case-insensitively, so case variants of the allowed flags
+(e.g. `-T=…`, `--Reporter=Verbose`) also pass. Among the blocked flags: `--root` / `-r`, `--dir` and `--config` / `-c` make vitest skip the package config, so the `test` script's
+`--exclude` no longer matches and hidden tests run; `--typecheck.*`, `-u`, `-w`, `--project`, `--outputFile` and other
+reporters (a name vitest does not know is loaded as a module) are not needed by any role. A segment counts as a test command when ANY of its
+words is a JS tool (`pnpm`, `npx`, `vitest`, `tsc`, …), not only the first: `env -i`, `nice -n 5`, `sudo -u x`,
+`time -p` or `xargs` before `pnpm test` do not hide it. Side effect: an unquoted `grep vitest …` / `git grep tsc` /
+`ls …/vitest` is blocked as a test command not in the allowed form; quote the pattern or use Grep / Glob. A wrapper
+such as `timeout 600 pnpm test` is blocked too, for the same reason.
+
+The guard only recognises a program name written as a plain word. A test command whose program name is quoted
+(`"pnpm" test`), split by quotes (`pn''pm test`) or produced by `$(...)` or backticks is not recognised as a test
+command, so its flags and paths are not checked. This is pre-existing. The guard is an early warning, not the lock on
+hidden tests: the real fix is keeping `test/private` out of the agent's working directory (roadmap Phase 2).
 
 ## Editing a hook
 
