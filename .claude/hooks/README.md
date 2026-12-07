@@ -3,8 +3,8 @@
 | File | Hook | What it does |
 | --- | --- | --- |
 | `guard.mjs` | PreToolUse (every session and agent) | write areas per agent, harness files, `test/private`, test commands; fail-closed on a missing or invalid `.claude/harness.json` |
-| `stop-gate.sh` | Stop | runs `stack.commands.test` when files changed (skipped while a bug waits for the root-cause approval) |
-| `code-gate.sh` | SubagentStop of `code-writer` | runs the steps of `stack.commands.gate` in order |
+| `stop-gate.sh` | Stop | runs `stack.commands.test` when files changed (skipped while a bug waits for the root-cause approval, and on the pod signal) |
+| `code-gate.sh` | SubagentStop of `code-writer` (frontmatter) | runs the steps of `stack.commands.gate` in order (skipped on the pod signal) |
 | `lint-changed.mjs` | PostToolUse | lints the edited file with `stack.commands.lintFile` |
 | `allow_paths.py` | PreToolUse of the spec agents | the paths `spec-writer` / `planner` may write |
 | `guard-cases.mjs` | (test) | allow / block cases of `guard.mjs`, run twice (as is, and case-insensitive) |
@@ -33,6 +33,58 @@ node "$CLAUDE_PROJECT_DIR/.claude/hooks/guard.mjs" || exit 2
   `stop_hook_active` check.
 - Claude Code reads the `hooks` section of `settings.json` when a session starts: a change to it takes effect in the
   next session. A change to a hook's file is live at once (next section).
+
+## Frontmatter hooks are skipped in untrusted folders
+
+Claude Code runs the hooks of an agent's frontmatter only when the folder its definition comes from is trusted (the
+trust dialog was accepted once, `hasTrustDialogAccepted` in `~/.claude.json`). Otherwise it skips them silently, with
+`claude -p --agent <role>` and for subagents alike; the debug log says "Skipping frontmatter hooks for main-thread
+agent '<role>': the folder its definition file came from is not trusted". The hooks of `settings.json` still run there.
+The pod clones into `/work` on a fresh image and never trusts it, so no frontmatter hook runs in the pod. What still
+enforces each frontmatter hook when it is skipped:
+
+| Frontmatter hook | Skipped where | What still enforces it |
+| --- | --- | --- |
+| `code-gate.sh` (`code-writer`, Stop / SubagentStop) | the pod; any untrusted clone or worktree | pod: `ci_gate` of `k8s/agents/run.sh` (`ci:local`). Local: `stop-gate.sh` (`pnpm test`) when the main session stops, and the Definition of done of the root `CLAUDE.md` (lint, typecheck and tests, run by the main session); nothing runs lint / typecheck by itself |
+| `allow_paths.py` (`spec-writer`, PreToolUse) | any untrusted folder (these agents do not run in the pod) | `guard.mjs` (`settings.json`): the same write areas (`specs/changes/`, `.specify/feature.json`, the three `specs/_system/` files). `guard.mjs` does not check that those three files only get rows appended |
+| `allow_paths.py` (`planner`, PreToolUse, `edit-section:` rule) | same | `guard.mjs`: `planner` writes only `specs/changes/` and `.specify/feature.json`. The rule that the change's `spec.md` may only be edited between `## Architecture Decisions` and `## Clarifications` is not re-checked; `approval.py verify` still fails if a gated section changed |
+
+So a check that must hold in the pod goes into `settings.json` or `run.sh`, not into an agent's frontmatter.
+
+## Pod signal: run.sh gates after the session
+
+In the pod, `ci_gate` of `k8s/agents/run.sh` runs the full `ci:local` after every writer session, so `stop-gate.sh` and
+`code-gate.sh` exit 0 without running anything (and say so on stderr) when **both** hold:
+
+- `HARNESS_CI_GATE=run.sh` is in their environment. `run_agent` of `run.sh` puts it on the `claude` command only
+  (never exported). Hooks inherit the environment of the `claude` process, fixed when `run.sh` started it; an agent's
+  Bash tool is a child of that process and cannot change it. The `env` of `.claude/settings*.json` is a harness file
+  (`guard.mjs` blocks it).
+- `/task/task.md` exists: the read-only task mount of the pod (`k8s/agents/job-template.yaml`). An agent cannot create
+  it on a developer machine (`/` is read-only on macOS, root-owned on Linux). This covers the one route the first
+  condition leaves open: `guard.mjs` allows writes outside the project, so an agent could put `env` into
+  `~/.claude/settings.json` for a later session.
+
+Threat model: both conditions assume the agent does not run as root. Where it does (some containers run everything
+as root, and `/` is writable there), it could create `/task/task.md` itself and put `HARNESS_CI_GATE=run.sh` into the
+`env` of `~/.claude/settings.json` for a later session; both hooks would then skip with no `ci_gate` behind them. The
+signal is only safe where the agent cannot write `/` (a developer machine, or the pod, whose `ci_gate` runs anyway).
+
+Config validation runs first and still fails closed (`harness.json` invalid or `python3` missing → exit 2). Without the
+signal both hooks behave as before. `SKIP_STOP_GATE=1` (RED step, arbitration, review fixes of the test-writer) is
+unchanged and is checked before the signal. New in this change: `run_agent` of `run.sh` also sets `SKIP_STOP_GATE=1`
+for every read-only role. Tests: `test_stop_gate.py` (the task file path is
+replaced in the copied hooks).
+
+### Known limitation: a package-wide test run is still possible
+
+In the pod the writers may run only `pnpm --filter <package> test -t=…` and `pnpm --filter <package> test test/public/…`
+(`TASK_TEST_CMDS` in `run.sh`); bare `pnpm test` and `pnpm ci:local` are not in their allowed tools. `guard.mjs` checks
+the form of a test command, not its scope: `-t=.` (a regex matching every test name) or a folder such as
+`test/public/` still runs the whole public suite of one package. The extra run costs time; `ci_gate` still decides. The
+package `test` script leaves hidden tests out, and the guard blocks arguments naming `test/private`, but not every
+path that resolves there: a path such as `test/public/../private/<file>` currently passes both `guard.mjs` and the
+allowed tools (`test/public/…` prefix). This is pre-existing and will be fixed in a separate guard PR.
 
 ## Editing a hook
 

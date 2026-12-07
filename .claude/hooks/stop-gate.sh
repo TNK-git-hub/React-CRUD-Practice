@@ -30,6 +30,16 @@ TEST_CMD=()
 while IFS= read -r a; do TEST_CMD+=("$a"); done <<<"$test_argv"
 TEST_LABEL="${TEST_CMD[*]}"
 
+# Agent pod (k8s/agents/run.sh): ci_gate runs the full `ci:local` right after this session, so the tests are not run
+# here as well. Both conditions must hold: run.sh puts HARNESS_CI_GATE=run.sh on the `claude` command only (an agent
+# cannot change the environment of the claude process that runs this hook), and /task/task.md is the read-only task
+# mount of the pod (an agent on a developer machine cannot create it). Checked after the config (fail-closed above).
+POD_TASK_FILE=/task/task.md
+if [ "${HARNESS_CI_GATE:-}" = "run.sh" ] && [ -f "$POD_TASK_FILE" ]; then
+  echo "[stop-gate] run.sh runs the full gate (ci:local) after this session: skipping $TEST_LABEL here." >&2
+  exit 0
+fi
+
 # Harness skeleton without an app yet (no stack.appMarker, e.g. package.json): nothing to test
 [ -f "$marker" ] || exit 0
 

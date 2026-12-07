@@ -7,6 +7,8 @@
 #   2. RED     test-writer writes tests → gate: only test/public changed, the new tests must FAIL → commit "test: ..."
 #   3. GREEN   code-writer writes the code → gate: only src changed, no code that probes the test environment,
 #              pnpm ci:local passes (at most MAX_FIX_ATTEMPTS fix rounds) → commit
+#              ci_gate is the only full run of a round: writers run only the tests of their task (TASK_TEST_CMDS), and
+#              stop-gate / code-gate skip their runs on the pod signal (HARNESS_CI_GATE=run.sh + /task/task.md, run_agent)
 #              code-writer writes "TEST_WRONG: ..." → test-critic arbitrates (once per task): if the test is wrong, test-writer fixes that assertion
 #   4. REVIEW  mutation score (Stryker, run by the script) + code-reviewer + test-critic + security-reviewer (read-only)
 #              → changes needed: back to step 2/3 with the comments, at most REVIEW_ROUNDS rounds
@@ -139,14 +141,20 @@ ENV_SNIFF_RE='vitest|\bjest\b|__TEST__|NODE_ENV[[:space:]]*[!=]==?[[:space:]]*["
 
 # List exact commands; never "pnpm --filter:*" (it also allows "pnpm --filter x exec <any command>")
 TEST_CMDS=("Bash(pnpm test)" "Bash(pnpm --filter backend test:*)" "Bash(pnpm --filter frontend test:*)")
+# Writers run only the tests of their task: by scenario ID or by test file. The full suite (`pnpm test`, a package's
+# whole `test`) and `pnpm ci:local` are left out: ci_gate runs `ci:local` once after the writer (stop-gate and
+# code-gate skip in the pod, HARNESS_CI_GATE below). Known limit: `-t=.` or a folder after test/public/ still runs a
+# whole package (guard.mjs checks the form, not the scope; .claude/hooks/README.md).
+TASK_TEST_CMDS=("Bash(pnpm --filter backend test -t=*)" "Bash(pnpm --filter backend test test/public/*)"
+  "Bash(pnpm --filter frontend test -t=*)" "Bash(pnpm --filter frontend test test/public/*)")
 GIT_READ=("Bash(git status:*)" "Bash(git diff:*)" "Bash(git log:*)" "Bash(git show:*)")
 # strict type check of the test files (constitution Principle IV), also run by ci:local
 TYPECHECK_TEST=("Bash(pnpm --filter backend typecheck:test)" "Bash(pnpm --filter frontend typecheck:test)")
 TOOLS_PLANNER=("Read" "Glob" "Grep")
-TOOLS_TEST_WRITER=("Read" "Edit" "Write" "Glob" "Grep" "${TEST_CMDS[@]}" "${GIT_READ[@]}" "${TYPECHECK_TEST[@]}"
+TOOLS_TEST_WRITER=("Read" "Edit" "Write" "Glob" "Grep" "${TASK_TEST_CMDS[@]}" "${GIT_READ[@]}" "${TYPECHECK_TEST[@]}"
   "Bash(pnpm lint)" "Bash(pnpm --filter frontend typecheck)")
-TOOLS_CODE_WRITER=("Read" "Edit" "Write" "Glob" "Grep" "${TEST_CMDS[@]}" "${GIT_READ[@]}" "${TYPECHECK_TEST[@]}"
-  "Bash(pnpm ci:local)" "Bash(pnpm lint)" "Bash(pnpm --filter frontend lint)" "Bash(pnpm --filter frontend typecheck)"
+TOOLS_CODE_WRITER=("Read" "Edit" "Write" "Glob" "Grep" "${TASK_TEST_CMDS[@]}" "${GIT_READ[@]}" "${TYPECHECK_TEST[@]}"
+  "Bash(pnpm lint)" "Bash(pnpm --filter frontend lint)" "Bash(pnpm --filter frontend typecheck)"
   "Bash(pnpm --filter frontend build)" "Bash(pnpm --filter backend build)")
 TOOLS_REVIEWER=("Read" "Glob" "Grep" "${TEST_CMDS[@]}" "${GIT_READ[@]}" "${TYPECHECK_TEST[@]}" "Bash(pnpm lint)" "Bash(pnpm --filter frontend typecheck)")
 
@@ -158,18 +166,32 @@ If you believe a test is wrong, stop and explain why instead of working around i
 If you are sure an assertion contradicts the task (not just your implementation), also add one line per assertion:
 \`TEST_WRONG: <file>:<line> <why>\` at the start of a line in your answer. An independent reviewer then decides
 whether the test or the code is wrong (this happens at most once per task).
-When you are done, run \`pnpm ci:local\` (exactly that command) and fix what it reports until it prints CI PASSED."
+Before you finish, run only the tests of this task (\`pnpm --filter <package> test -t=<scenario ID>\` or
+\`pnpm --filter <package> test test/public/<file>\`), \`pnpm lint\` and \`pnpm --filter frontend typecheck\`, and fix what they report.
+Do not run the whole test suite or \`pnpm ci:local\` (they are not allowed here): the pipeline runs \`pnpm ci:local\`
+after you and sends you its output if it fails."
 
 RULES_TEST="Follow CLAUDE.md and the writing-good-tests skill. You may only create or change files in backend/test/public and frontend/test/public.
 Do not change production code, test config, package.json or .claude. Only mock slow or external things (HTTP, DB, Redis); never assert on mocks.
-Each test must name the bug it catches; expected values are fixed literals or computed by hand, never by calling the code under test."
+Each test must name the bug it catches; expected values are fixed literals or computed by hand, never by calling the code under test.
+Run only the tests you wrote or changed (\`pnpm --filter <package> test test/public/<file>\` or \`-t=<scenario ID>\`) and
+\`typecheck:test\` of each package you changed; do not run the whole test suite (not allowed here): the pipeline runs it."
 
 # ---------- helper ----------
-# run_agent <role> <output file> <prompt> <tools...>: a new session, its output saved to a file and printed in the log
+# Roles that never edit files: their tools have no Edit / Write (TOOLS_PLANNER, TOOLS_REVIEWER)
+READ_ONLY_ROLES=" code-planner test-planner code-reviewer test-critic security-reviewer "
+# run_agent <role> <output file> <prompt> <tools...>: a new session, its output saved to a file and printed in the log.
+# Environment of that one `claude` command only (never exported, so nothing else the script runs sees it):
+#   HARNESS_CI_GATE=run.sh  half of the pod signal of stop-gate.sh / code-gate.sh (the other half is /task/task.md): they
+#                           skip their test / gate runs because ci_gate runs `ci:local` afterwards
+#   SKIP_STOP_GATE=1        read-only roles: they change nothing, so the tests of a tree another agent left dirty (e.g.
+#                           test-critic during arbitration) are not theirs to run or to "fix"
 run_agent() {
   local agent="$1" out="$2" prompt="$3"; shift 3
+  local -a agent_env=(HARNESS_CI_GATE=run.sh)
+  [[ "$READ_ONLY_ROLES" == *" ${agent} "* ]] && agent_env+=(SKIP_STOP_GATE=1)
   log "agent ${agent} starting"
-  if ! claude -p --agent "$agent" "$prompt" --allowedTools "$@" > "$out" 2>&1; then
+  if ! env "${agent_env[@]}" claude -p --agent "$agent" "$prompt" --allowedTools "$@" > "$out" 2>&1; then
     log "agent ${agent} exited non-zero (gates below still decide)"
   fi
   sed 's/^/    | /' "$out"

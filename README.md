@@ -43,7 +43,7 @@ flowchart TD
     subgraph POD["Pod in kind: build (headless agents, no GitHub write token)"]
         D1 --> K1["PLAN<br/>code-planner + test-planner"]
         K1 --> K2["RED<br/>test-writer: new tests must FAIL"]
-        K2 --> K3["GREEN<br/>code-writer: pnpm ci:local passes"]
+        K2 --> K3["GREEN<br/>code-writer, then run.sh: pnpm ci:local passes"]
         K3 --> K4["REVIEW<br/>mutation + code-reviewer + test-critic + security-reviewer"]
         K4 -- "changes needed" --> K2
         K4 --> K5["EXPORT<br/>branch printed as an artifact in the log"]
@@ -77,7 +77,7 @@ public tests = `backend/test/public`, `frontend/test/public`; e2e = `frontend/te
 | `private-test-writer` | after the plan approval | you: `claude --agent private-test-writer` (own session, never a subagent, never in the pod) | `specs/` only | new `.ts` / `.tsx` files in the hidden-test areas; no Bash | session |
 | `code-planner`, `test-planner` | PLAN | `run.sh` (pod) or main session (fallback) | code, `spec.md`, `plan.md`, `tasks.md` | nothing (the pod keeps the plans in `/tmp/plan`) | pod / session |
 | `test-writer` | RED, and fixes after REVIEW | `run.sh` or main session | test plan, scenarios, Edge Cases, Test Strategy | pod: public tests; session: public tests + e2e | pod / session |
-| `code-writer` | GREEN, and fixes after REVIEW | `run.sh` or main session | code plan, `spec.md` (details, ADRs, Data Model), `plan.md`, `tasks.md` | src areas only; `code-gate.sh` runs the gate when it stops | pod / session |
+| `code-writer` | GREEN, and fixes after REVIEW | `run.sh` or main session | code plan, `spec.md` (details, ADRs, Data Model), `plan.md`, `tasks.md` | src areas only; runs only the tests of its task. Session: `code-gate.sh` runs the gate when it stops (trusted folder only). Pod: `ci_gate` of `run.sh` runs `ci:local` after it | pod / session |
 | `code-reviewer`, `test-critic`, `security-reviewer` | REVIEW | `run.sh` or main session | the diff, the spec | nothing (read-only) | pod / session |
 | `bug-investigator` | bug flow, step d | main session | code, `bugs/<id>/`, test output | nothing; may run `pnpm --filter <pkg> test -t=<scenario ID>` | session |
 | main session | always | you | everything except `test/private` and `.env` | `bugs/<id>/`, `k8s/agents/tasks/`; never `src/` or `test/`; asked for harness files and Bash writes to `specs/` | session |

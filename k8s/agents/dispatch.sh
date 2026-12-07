@@ -147,7 +147,7 @@ Fix bug \`${BUG}\` at the approved root cause (see the Bug section below), so th
 
 ## Done when
 - The reproduction test \`${REPRO}\` passes.
-- \`pnpm ci:local\` prints CI PASSED.
+- \`pnpm ci:local\`, run by the pipeline after each agent, prints CI PASSED. Agents run only the tests of their task.
 EOF
 elif [[ "$TASK_FILE" == "-" ]]; then
   [[ -n "$CHANGE" ]] || fail "task file '-' needs --change or --bug"
@@ -166,7 +166,7 @@ Implement ${SPEC_TASKS:+tasks ${SPEC_TASKS} of }change \`${CHANGE}\` exactly as 
 
 ## Done when
 - Every scenario listed below has a passing test whose name starts with its ID.
-- \`pnpm ci:local\` prints CI PASSED.
+- \`pnpm ci:local\`, run by the pipeline after each agent, prints CI PASSED. Agents run only the tests of their task.
 EOF
 fi
 [[ -s "$TASK_FILE" ]] || fail "task file '$TASK_FILE' not found or empty"
