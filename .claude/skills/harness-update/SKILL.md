@@ -1,6 +1,7 @@
 ---
 name: harness-update
 description: Use whenever the user asks to add, change, move, rename, or remove anything in the harness (files under .claude/ and docs/). After making the change, check the whole harness once and update every spot that must stay in sync, such as the structure in .claude/CLAUDE.md. Then write one harness log in .claude/archive/log/harness/ and append its line to .claude/change-summary/harness.jsonl.
+user-invocable: false
 ---
 
 Every change to the harness must leave it consistent. After the change the user asked for,

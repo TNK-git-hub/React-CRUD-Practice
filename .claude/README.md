@@ -36,7 +36,7 @@ Harness dùng lại được cho Spec-Driven Development (SDD) trong kỹ thuậ
 | `codebase-scan` | Dùng bởi `/onboard` (brownfield, toàn bộ dự án) và `/feature-plan` (brownfield, chỉ phần liên quan: từ khoá/module cộng file import một cấp): đọc code trong phạm vi (bỏ file sinh ra, file của bên thứ ba và `.env`), trả về stack, lệnh build/test/lint/format (kể cả lệnh test một file, lint/format ở chế độ chỉ kiểm tra; không chạy), module chính và entry point theo một format cố định; không ghi file; không hiện trong menu `/`. |
 | `run-checks` | Dùng bởi các agent `test-writer`, `coder`, `verifier`: chạy đúng lệnh test/lint/build/format ghi trong `techstack.md` → Tooling (một file test nếu có phạm vi; không đoán lệnh, không thêm `--write`/`--fix`), báo file bị đổi sau khi chạy, trả kết quả theo format cố định (PASS / FAIL / NO-COMMAND, số lượng, tối đa 20 lỗi, không kèm log đầy đủ); không hiện trong menu `/`. |
 | `trace-check` | Dùng bởi `plan-reviewer` (chế độ before-code) và agent `verifier` (chế độ after-code): chỉ đọc `spec.md`, `plan.md`, `tasks.md` của một feature; kiểm AC → Test strategy, US/FR/NFR → task và file test trong Traceability, task có tồn tại, Refs của task trỏ đúng ID trong spec (hoặc `setup`), file test ↔ Files của task `test-writer`; after-code kiểm thêm file test có tồn tại và task đã `Done`; trả về chế độ, số liên kết OK và danh sách GAPS; không chạy lệnh; không hiện trong menu `/`. |
-| `harness-update` | Dùng cho mọi thay đổi harness: thực hiện thay đổi, kiểm tra lại toàn bộ harness để đồng bộ các chỗ liên quan, rồi ghi một harness log trong `.claude/archive/log/harness/` và thêm một dòng tóm tắt vào `.claude/change-summary/harness.jsonl`. |
+| `harness-update` | Dùng cho mọi thay đổi harness: thực hiện thay đổi, kiểm tra lại toàn bộ harness để đồng bộ các chỗ liên quan, rồi ghi một harness log trong `.claude/archive/log/harness/` và thêm một dòng tóm tắt vào `.claude/change-summary/harness.jsonl`; không hiện trong menu `/`. |
 
 Chỉ tách một quy trình thành skill khi nó được dùng lại từ 2 nơi trở lên (kể cả nơi đã lên kế hoạch) hoặc cần kèm script. `run-checks` được dùng bởi `test-writer`, `coder`, `verifier`; `trace-check` bởi `plan-reviewer` và `verifier`.
 
@@ -59,24 +59,37 @@ flowchart TD
     O -->|greenfield| R["Đọc docs/requirements/<br/>+ README.md gốc (nếu có)"]
     S -->|+ requirements nếu có| R
     R --> C["Constitution: mission.md, techstack.md, roadmap.md"]
-    C --> FC["/feature &lt;mô tả&gt;: Q&amp;A, viết spec,<br/>spec-reviewer kiểm tra, Duyệt / Sửa lại / Huỷ"]
-    FC -->|Duyệt| F["Feature: spec.md (Approved) trong context/features/"]
-    F --> FP["/feature-plan: OQ, Q&amp;A, plan.md + tasks.md,<br/>plan-reviewer kiểm tra, Duyệt / Sửa lại / Huỷ"]
-    FP -->|Duyệt| PL["Plan: plan.md (Approved) + tasks.md (TDD chặt)"]
-    PL --> FI["/feature-implement &lt;featureName&gt;: test-writer → coder từng task,<br/>verifier kiểm tra → verify.md, Chấp nhận / Sửa / Dừng"]
-    FI -->|PASS, Chấp nhận| IM["Feature: spec.md + plan.md (Implemented)"]
+    C --> GC{"👤 HUMAN Gate<br/>trả lời câu hỏi còn thiếu,<br/>tự xem lại constitution<br/>(không có nút Duyệt)"}
+    GC --> FC["/feature &lt;mô tả&gt;: Q&amp;A, viết spec,<br/>spec-reviewer kiểm tra"]
+    FC --> GS{"👤 HUMAN Gate<br/>Duyệt / Sửa lại / Huỷ"}
+    GS -->|Sửa lại| FC
+    GS -->|Duyệt| F["Feature: spec.md (Approved) trong context/features/"]
+    F --> FP["/feature-plan: OQ, Q&amp;A, plan.md + tasks.md,<br/>plan-reviewer kiểm tra"]
+    FP --> GP{"👤 HUMAN Gate<br/>Duyệt / Sửa lại / Huỷ"}
+    GP -->|Sửa lại| FP
+    GP -->|Duyệt| PL["Plan: plan.md (Approved) + tasks.md (TDD chặt)"]
+    PL --> FI["/feature-implement &lt;featureName&gt;: test-writer → coder từng task<br/>(lỗi: Thử lại / Dừng), verifier kiểm tra → verify.md"]
+    FI --> GI{"👤 HUMAN Gate<br/>PASS: Chấp nhận / Dừng<br/>FAIL: Sửa / Dừng"}
+    GI -->|FAIL, Sửa| FI
+    GI -->|PASS, Chấp nhận| IM["Feature: spec.md + plan.md (Implemented)"]
     IM -->|xác nhận xong<br/>chưa quyết định| A["Chuyển nguyên thư mục sang archive/features/<br/>(cách kiểm định và lệnh chưa quyết định)"]
 
     H["Sửa harness"] --> M["/harness-mod &lt;thay đổi&gt;"]
     H --> D["/drift"]
-    M --> P["Q&amp;A, kiểm tra mâu thuẫn, kế hoạch:<br/>Duyệt / Sửa lại / Huỷ"]
+    M --> P["Q&amp;A, kiểm tra mâu thuẫn, kế hoạch"]
     D --> P
-    P -->|Duyệt| U["Skill harness-update"]
+    P --> GH{"👤 HUMAN Gate<br/>Duyệt / Sửa lại / Huỷ"}
+    GH -->|Sửa lại| P
+    GH -->|Duyệt| U["Skill harness-update"]
     U --> L["Harness log trong archive/log/harness/<br/>+ một dòng trong change-summary/harness.jsonl"]
 
     classDef undecided stroke-dasharray: 5 5
     class A undecided
+    classDef gate fill:#fff3cd,stroke:#d97706,stroke-width:2px,color:#000
+    class GC,GS,GP,GI,GH gate
 ```
+
+👤 HUMAN Gate = bước người dùng phải quyết định trước khi đi tiếp.
 
 ### 3. Cấu trúc thư mục
 
@@ -188,7 +201,7 @@ A reusable harness for Spec-Driven Development (SDD) in software engineering.
 | `codebase-scan` | Used by `/onboard` (brownfield, whole project) and `/feature-plan` (brownfield, a scope: keywords/modules plus files one import level away): reads the project code in scope (skipping generated and third-party files and `.env`), returns the stack, build/test/lint/format commands (also test one file, lint/format check-only; never run), main modules and entry points in a fixed format; writes no file; hidden from the `/` menu. |
 | `run-checks` | Used by the `test-writer`, `coder` and `verifier` agents: runs the exact test/lint/build/format command from `techstack.md` → Tooling (one test file for a scope; never guesses a command, never adds `--write`/`--fix`), reports files changed by the run, returns a fixed-format result (PASS / FAIL / NO-COMMAND, counts, at most 20 failures, no full log); hidden from the `/` menu. |
 | `trace-check` | Used by `plan-reviewer` (before-code mode) and the `verifier` agent (after-code mode): reads only one feature's `spec.md`, `plan.md`, `tasks.md`; checks AC → Test strategy, US/FR/NFR → tasks and test files in Traceability, tasks exist, task Refs → spec IDs (or `setup`), test files ↔ `test-writer` task Files; after-code also checks test files exist and tasks are `Done`; returns the mode, the OK link count and a GAPS list; runs no command; hidden from the `/` menu. |
-| `harness-update` | Used on every harness change: makes the change, re-checks the whole harness to sync related spots, then writes one harness log in `.claude/archive/log/harness/` and appends a summary line to `.claude/change-summary/harness.jsonl`. |
+| `harness-update` | Used on every harness change: makes the change, re-checks the whole harness to sync related spots, then writes one harness log in `.claude/archive/log/harness/` and appends a summary line to `.claude/change-summary/harness.jsonl`; hidden from the `/` menu. |
 
 A procedure becomes a skill only when it is reused from two or more places (planned ones count) or needs a bundled script. `run-checks` is used by `test-writer`, `coder` and `verifier`; `trace-check` by `plan-reviewer` and `verifier`.
 
@@ -211,24 +224,37 @@ flowchart TD
     O -->|greenfield| R["Read docs/requirements/<br/>+ root README.md (if any)"]
     S -->|+ requirements if any| R
     R --> C["Constitution: mission.md, techstack.md, roadmap.md"]
-    C --> FC["/feature &lt;description&gt;: Q&amp;A, write spec,<br/>spec-reviewer review, Approve / Revise / Cancel"]
-    FC -->|Approve| F["Feature: spec.md (Approved) in context/features/"]
-    F --> FP["/feature-plan: OQs, Q&amp;A, plan.md + tasks.md,<br/>plan-reviewer review, Approve / Revise / Cancel"]
-    FP -->|Approve| PL["Plan: plan.md (Approved) + tasks.md (strict TDD)"]
-    PL --> FI["/feature-implement &lt;featureName&gt;: test-writer → coder per task,<br/>verifier check → verify.md, Accept / Fix / Stop"]
-    FI -->|PASS, Accept| IM["Feature: spec.md + plan.md (Implemented)"]
+    C --> GC{"👤 HUMAN Gate<br/>answer missing questions,<br/>review the constitution yourself<br/>(no Approve step)"}
+    GC --> FC["/feature &lt;description&gt;: Q&amp;A, write spec,<br/>spec-reviewer review"]
+    FC --> GS{"👤 HUMAN Gate<br/>Approve / Revise / Cancel"}
+    GS -->|Revise| FC
+    GS -->|Approve| F["Feature: spec.md (Approved) in context/features/"]
+    F --> FP["/feature-plan: OQs, Q&amp;A, plan.md + tasks.md,<br/>plan-reviewer review"]
+    FP --> GP{"👤 HUMAN Gate<br/>Approve / Revise / Cancel"}
+    GP -->|Revise| FP
+    GP -->|Approve| PL["Plan: plan.md (Approved) + tasks.md (strict TDD)"]
+    PL --> FI["/feature-implement &lt;featureName&gt;: test-writer → coder per task<br/>(on error: Retry / Stop), verifier check → verify.md"]
+    FI --> GI{"👤 HUMAN Gate<br/>PASS: Accept / Stop<br/>FAIL: Fix / Stop"}
+    GI -->|FAIL, Fix| FI
+    GI -->|PASS, Accept| IM["Feature: spec.md + plan.md (Implemented)"]
     IM -->|confirmed done<br/>not decided yet| A["Folder moved whole to archive/features/<br/>(done check and command not decided yet)"]
 
     H["Change the harness"] --> M["/harness-mod &lt;changes&gt;"]
     H --> D["/drift"]
-    M --> P["Q&amp;A, conflict check, plan:<br/>Approve / Revise / Cancel"]
+    M --> P["Q&amp;A, conflict check, plan"]
     D --> P
-    P -->|Approve| U["harness-update skill"]
+    P --> GH{"👤 HUMAN Gate<br/>Approve / Revise / Cancel"}
+    GH -->|Revise| P
+    GH -->|Approve| U["harness-update skill"]
     U --> L["Harness log in archive/log/harness/<br/>+ one line in change-summary/harness.jsonl"]
 
     classDef undecided stroke-dasharray: 5 5
     class A undecided
+    classDef gate fill:#fff3cd,stroke:#d97706,stroke-width:2px,color:#000
+    class GC,GS,GP,GI,GH gate
 ```
+
+👤 HUMAN Gate = a step where the user must decide before the flow goes on.
 
 ### 3. Folder structure
 

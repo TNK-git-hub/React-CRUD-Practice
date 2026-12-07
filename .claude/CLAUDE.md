@@ -19,7 +19,7 @@ the README to match this file, never the other way round:
 ```
 .claude/
   CLAUDE.md
-  README.md              # harness overview, Vietnamese then English: tables of commands, agents, skills and rules, current flow as a Mermaid diagram, folder structure
+  README.md              # harness overview, Vietnamese then English: tables of commands, agents, skills and rules, current flow as a Mermaid diagram (each user decision marked as a 👤 HUMAN Gate), folder structure
   .gitignore             # ignores change-summary/event.jsonl (each machine writes its own)
   settings.json          # project permissions: denies reading .env files (common names, any folder) and Edit/Write of change-summary/event.jsonl; runs hooks/protect-env.sh and hooks/log-event.sh (PostToolUse, SessionStart, InstructionsLoaded)
   hooks/
@@ -79,7 +79,7 @@ the README to match this file, never the other way round:
     trace-check/
       SKILL.md           # used by plan-reviewer (before-code) and the verifier agent (after-code): reads only one feature's spec.md, plan.md, tasks.md (after-code: Glob for test files); checks AC → Test strategy, US/FR/NFR → Traceability tasks and test files, tasks exist, task Refs → spec IDs (or setup), test files ↔ test-writer task Files; after-code also test files exist and tasks Done; returns mode, OK link count and a GAPS list; runs no command; hidden from the / menu
     harness-update/
-      SKILL.md           # used on every harness change: re-checks the harness, syncs related spots (e.g. this layout), and writes the harness log and its line in change-summary/harness.jsonl
+      SKILL.md           # used on every harness change: re-checks the harness, syncs related spots (e.g. this layout), and writes the harness log and its line in change-summary/harness.jsonl; hidden from the / menu
 docs/
   requirements/          # the developer puts the customer's requirements here
 ```
