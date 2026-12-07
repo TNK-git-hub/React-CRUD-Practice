@@ -1,0 +1,134 @@
+# LiteLLM proxy (the gateway): Deployment + ClusterIP Service on port 4000. See k8s/gateway/README.md.
+# Image pinned by digest (G-22), loaded with `kind load image-archive`, never pulled (imagePullPolicy Never):
+#   ghcr.io/berriai/litellm-database:v1.108.22 (1.108 LTS line)
+#     index (multi-arch) sha256:052ce47710df7337cabf72087dc3c0c00dd382d93f348b95e3b849c230d6720a  <- verified by cosign (README step 4)
+#     linux/arm64        sha256:10026f846c214368da89153a4312e3ee7c736d97a6def6b7b30e96e614014af9  <- IN USE in the image: lines below
+# The arm64 manifest is the one listed for linux/arm64 in the cosign-verified index. `kind load` does not keep
+# registry digests: the node knows this digest only after the `ctr images tag` of README step 7.
+#
+# Needed in the namespace beforehand: Secret litellm-secrets, ConfigMap litellm-config (from config.yaml),
+# ConfigMap mwg-ca (CA of the company proxy).
+# Never set ANTHROPIC_API_KEY here (see config.yaml).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: litellm
+  namespace: gateway
+  labels:
+    app.kubernetes.io/name: litellm
+    app.kubernetes.io/part-of: ai-gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: litellm
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: litellm
+        app.kubernetes.io/part-of: ai-gateway
+    spec:
+      volumes:
+        - name: config
+          configMap:
+            name: litellm-config
+        - name: mwg-ca
+          configMap:
+            name: mwg-ca
+        - name: ca-bundle
+          emptyDir: {}
+      initContainers:
+        # Combined CA bundle = the image's default bundle + the MWG CA. LiteLLM v1.108.22 builds its TLS context
+        # from SSL_CERT_FILE when set, else from certifi.where() (litellm/llms/custom_httpx/http_handler.py), and
+        # the runtime image has no system ca-certificates package; so certifi's bundle IS the default one.
+        # Pointing SSL_CERT_FILE at mwg-ca.crt alone would break every TLS call that does not go through MWG.
+        - name: ca-bundle
+          image: ghcr.io/berriai/litellm-database@sha256:10026f846c214368da89153a4312e3ee7c736d97a6def6b7b30e96e614014af9
+          imagePullPolicy: Never
+          command:
+            - /app/.venv/bin/python
+            - -c
+            - |
+              import pathlib, certifi
+              base = pathlib.Path(certifi.where()).read_text()
+              mwg = pathlib.Path("/etc/mwg-ca/mwg-ca.crt").read_text()
+              if "BEGIN CERTIFICATE" not in mwg:
+                  raise SystemExit("mwg-ca.crt holds no PEM certificate")
+              out = pathlib.Path("/ca-bundle/ca-bundle.crt")
+              out.write_text(base.rstrip("\n") + "\n" + mwg)
+              print("ca-bundle: %d default + %d mwg certificates -> %s"
+                    % (base.count("BEGIN CERTIFICATE"), mwg.count("BEGIN CERTIFICATE"), out))
+          volumeMounts:
+            - { name: mwg-ca, mountPath: /etc/mwg-ca, readOnly: true }
+            - { name: ca-bundle, mountPath: /ca-bundle }
+          securityContext:
+            allowPrivilegeEscalation: false
+      containers:
+        - name: litellm
+          image: ghcr.io/berriai/litellm-database@sha256:10026f846c214368da89153a4312e3ee7c736d97a6def6b7b30e96e614014af9
+          imagePullPolicy: Never
+          # ENTRYPOINT docker/prod_entrypoint.sh execs `litellm "$@"`; these args replace the image's CMD.
+          args: ["--port", "4000", "--config", "/etc/litellm/config.yaml"]
+          ports:
+            - name: http
+              containerPort: 4000
+          env:
+            - name: LITELLM_MASTER_KEY
+              valueFrom:
+                secretKeyRef: { name: litellm-secrets, key: LITELLM_MASTER_KEY }
+            - name: LITELLM_SALT_KEY
+              valueFrom:
+                secretKeyRef: { name: litellm-secrets, key: LITELLM_SALT_KEY }
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: litellm-secrets, key: DATABASE_URL }
+            # Full name ending in .local: Ollama on a loopback address accepts only Host headers such as
+            # localhost, *.local and *.internal.
+            - { name: OLLAMA_API_BASE, value: "http://ollama.gateway.svc.cluster.local:11434" }
+            - { name: LITELLM_TELEMETRY_DISABLED, value: "true" }
+            # Use the model price map baked into the image; no fetch from GitHub at startup.
+            - { name: LITELLM_LOCAL_MODEL_COST_MAP, value: "True" }
+            - { name: LITELLM_MODE, value: PRODUCTION }
+            - { name: SSL_CERT_FILE, value: /ca-bundle/ca-bundle.crt }
+            # Defensive: for any code path that uses `requests` instead of httpx/aiohttp.
+            - { name: REQUESTS_CA_BUNDLE, value: /ca-bundle/ca-bundle.crt }
+            # The image also ships nodejs (Prisma CLI); Node adds this CA to its own defaults.
+            - { name: NODE_EXTRA_CA_CERTS, value: /etc/mwg-ca/mwg-ca.crt }
+          startupProbe:
+            httpGet: { path: /health/liveliness, port: http }
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet: { path: /health/liveliness, port: http }
+            periodSeconds: 20
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /health/readiness, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 2Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - { name: config, mountPath: /etc/litellm, readOnly: true }
+            - { name: mwg-ca, mountPath: /etc/mwg-ca, readOnly: true }
+            - { name: ca-bundle, mountPath: /ca-bundle, readOnly: true }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: litellm
+  namespace: gateway
+  labels:
+    app.kubernetes.io/name: litellm
+    app.kubernetes.io/part-of: ai-gateway
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: litellm
+  ports:
+    - name: http
+      port: 4000
+      targetPort: http

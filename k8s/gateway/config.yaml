@@ -1,0 +1,122 @@
+# LiteLLM proxy config: ghcr.io/berriai/litellm-database v1.108.22 (LTS line), pinned by digest in litellm.yaml.
+# Becomes ConfigMap `litellm-config` (README, "Apply"); after editing it, re-create the ConfigMap and run
+# `kubectl -n gateway rollout restart deploy/litellm`.
+#
+# Phase 1: no provider API keys. The aliases point at free local models served by Ollama on the Mac host
+# (reached through the ExternalName Service `ollama`, see ollama-host.yaml). Callers use only the aliases
+# strong / fast / judge (OpenAI format /v1/chat/completions and Anthropic format /v1/messages), so the provider
+# behind an alias can change here without touching any caller.
+#
+# Secrets and credentials come from the environment only (os.environ/...), never from this file.
+
+model_list:
+  # --- Aliases (what callers use) ---
+  - model_name: strong
+    litellm_params:
+      model: ollama_chat/llama3.2:1b
+      api_base: os.environ/OLLAMA_API_BASE
+  - model_name: fast
+    litellm_params:
+      model: ollama_chat/qwen2.5:0.5b
+      api_base: os.environ/OLLAMA_API_BASE
+  - model_name: judge
+    litellm_params:
+      model: ollama_chat/llama3.2:1b
+      api_base: os.environ/OLLAMA_API_BASE
+
+  # --- Fallback targets (router_settings.fallbacks). At v1.108.22 the proxy checks the caller's key before
+  #     each fallback (general_settings.enforce_fallback_model_access, default true): a key must list the
+  #     fallback targets of its aliases, or the fallback is skipped and the caller gets the primary's error. ---
+  - model_name: strong-fallback
+    litellm_params:
+      model: ollama_chat/qwen2.5:0.5b
+      api_base: os.environ/OLLAMA_API_BASE
+  - model_name: fast-fallback
+    litellm_params:
+      model: ollama_chat/llama3.2:1b
+      api_base: os.environ/OLLAMA_API_BASE
+  - model_name: judge-fallback
+    litellm_params:
+      model: ollama_chat/qwen2.5:0.5b
+      api_base: os.environ/OLLAMA_API_BASE
+
+  # --- Probe aliases: they exist for k8s/gateway/check.sh ONLY. Only the temporary keys check.sh creates (and
+  #     deletes) may list them; mac-interactive and pod-agent never do. ---
+  # fallback-probe: a realistic outage. A valid model behind a closed port, so the primary fails with a
+  # connection error (APIConnectionError, fallback-eligible) and a 200 can only come from fast-fallback.
+  - model_name: fallback-probe
+    litellm_params:
+      model: ollama_chat/qwen2.5:0.5b
+      api_base: http://127.0.0.1:1
+      timeout: 10
+  # budget-probe: a FAKE price (Ollama is otherwise $0), so a tiny key budget can actually be exceeded.
+  - model_name: budget-probe
+    litellm_params:
+      model: ollama_chat/qwen2.5:0.5b
+      api_base: os.environ/OLLAMA_API_BASE
+      input_cost_per_token: 0.001
+      output_cost_per_token: 0.001
+
+  # --- Claude Code on the Mac with the developer's own Claude subscription ---
+  # No api_key: LiteLLM forwards the client's subscription OAuth token (Authorization header) to direct
+  # anthropic/ deployments on /v1/messages and adds the OAuth beta header; the client authenticates to the
+  # gateway with its virtual key in x-litellm-api-key (docs: tutorials/claude_code_max_subscription, "Since
+  # v1.81.14"). Spend logs record used_client_oauth_token=true and cost at Anthropic API list prices.
+  - model_name: "anthropic/*"
+    litellm_params:
+      model: "anthropic/*"
+  # Claude Code sends bare model names (claude-...), which the anthropic/* entry may not match: check with
+  # `check.sh --claude`.
+  - model_name: "claude-*"
+    litellm_params:
+      model: "anthropic/claude-*"
+
+  # --- LATER, once the company issues provider keys: these replace the Ollama aliases above (and their
+  #     fallback targets). Model IDs are TODO on purpose: do not guess them. ---
+  # - model_name: strong
+  #   litellm_params:
+  #     model: anthropic/TODO-claude-opus-model-id
+  #     api_key: os.environ/GATEWAY_ANTHROPIC_API_KEY  # never ANTHROPIC_API_KEY: see the note below
+  # - model_name: fast
+  #   litellm_params:
+  #     model: deepseek/TODO-deepseek-v4-flash-model-id
+  #     api_key: os.environ/DEEPSEEK_API_KEY
+  # - model_name: judge
+  #   litellm_params:
+  #     model: openai/TODO-strong-openai-model-id
+  #     api_key: os.environ/OPENAI_API_KEY
+  #
+  # Note: ANTHROPIC_API_KEY must never be set in the gateway's environment. An Anthropic key present there is
+  # used upstream instead of the caller's subscription token (issue #42170), so subscription traffic would be
+  # billed to the company account.
+
+router_settings:
+  # No same-group retries: a failing primary goes straight to its fallback, so check.sh can see the fallback.
+  num_retries: 0
+  fallbacks:
+    - strong: ["strong-fallback"]
+    - fast: ["fast-fallback"]
+    - judge: ["judge-fallback"]
+    - fallback-probe: ["fast-fallback"]
+
+litellm_settings:
+  drop_params: true
+  request_timeout: 120
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+  # Every call writes one LiteLLM_SpendLogs row (key, alias, model, tokens, cost): G-15. Prompt and response
+  # bodies are NOT stored. Turn this on only for short debugging, then off again: it stores full prompts and
+  # answers (source code included) in Postgres.
+  store_prompts_in_spend_logs: false
+  # Spend-log retention 30 days (open source, no licence check at v1.108.22: litellm/proxy/db/
+  # db_transaction_queue/spend_log_cleanup.py). Manual psql cleanup as a fallback: README, "Spend-log retention".
+  maximum_spend_logs_retention_period: "30d"
+  maximum_spend_logs_retention_interval: "1d"
+  # Kept OFF: test subscription OAuth forwarding without it first (issue #42170 reports it was needed on
+  # 1.103.0rc1). Turning it on also forwards the clients' other x-* headers upstream.
+  # forward_client_headers_to_llm_api: true
+
+# Telemetry: off by default for self-hosted, and forced off by env LITELLM_TELEMETRY_DISABLED=true in
+# litellm.yaml (there is no config.yaml key for it).

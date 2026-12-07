@@ -1,0 +1,25 @@
+# G-12 (partial): only the litellm pods may reach Postgres on 5432. Every other pod (other namespaces included,
+# such as the agent Jobs in `default`) is refused. `kubectl exec` into the postgres pod is not network traffic
+# and keeps working (check.sh reads the spend logs that way).
+# Enforcement depends on the CNI: README, "Check that the NetworkPolicy is enforced", proves it with a probe pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-only-from-litellm
+  namespace: gateway
+  labels:
+    app.kubernetes.io/part-of: ai-gateway
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: litellm
+      ports:
+        - protocol: TCP
+          port: 5432

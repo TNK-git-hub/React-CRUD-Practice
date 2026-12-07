@@ -1,0 +1,90 @@
+# Postgres for the gateway: LiteLLM virtual keys, budgets and spend logs (LiteLLM_SpendLogs).
+# Image pinned by digest (G-22). It is loaded into kind with `kind load image-archive` (README), never pulled:
+# imagePullPolicy Never makes a digest that the node does not know fail loudly (ErrImageNeverPull).
+#   docker.io/library/postgres:17.7-bookworm
+#     index (multi-arch) sha256:86e0b703649d7a792bd9243ee28afc9d8f7c6b2b5638077c9d6882d4d472bbfd  <- pulled and pinned (no cosign signature: trusted by digest only)
+#     linux/arm64        sha256:7f64658eac6a7cbdad5ee9d52799b8fe137e2dd60e76368401924ab670495073  <- IN USE in the image: line below
+# The arm64 manifest is the one listed for linux/arm64 in that index. `kind load` does not keep registry digests:
+# the node knows this digest only after the `ctr images tag` of README step 7.
+# Storage: 2Gi PVC on the default StorageClass (kind: local-path). Data is lost with the cluster (accepted).
+# Only the litellm pods may reach port 5432 (networkpolicy.yaml).
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: gateway
+  labels:
+    app.kubernetes.io/name: postgres
+    app.kubernetes.io/part-of: ai-gateway
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: gateway
+  labels:
+    app.kubernetes.io/name: postgres
+    app.kubernetes.io/part-of: ai-gateway
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: postgres
+        app.kubernetes.io/part-of: ai-gateway
+    spec:
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres@sha256:7f64658eac6a7cbdad5ee9d52799b8fe137e2dd60e76368401924ab670495073
+          imagePullPolicy: Never
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - { name: POSTGRES_USER, value: litellm }
+            - { name: POSTGRES_DB, value: litellm }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-secrets, key: POSTGRES_PASSWORD }
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "litellm", "-d", "litellm"]
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "litellm", "-d", "litellm"]
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          app.kubernetes.io/name: postgres
+          app.kubernetes.io/part-of: ai-gateway
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 2Gi
