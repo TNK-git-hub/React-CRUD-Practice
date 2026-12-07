@@ -13,7 +13,7 @@ Harness dùng lại được cho Spec-Driven Development (SDD) trong kỹ thuậ
 | Lệnh | Chức năng |
 | --- | --- |
 | `/onboard` | Tạo constitution của dự án (mission, tech stack, roadmap) từ template, cho dự án mới (greenfield) hoặc dự án có sẵn (brownfield). |
-| `/feature <mô tả>` | Viết spec cho một feature mới: hỏi Q&A (tên feature, Owner, chỗ còn thiếu), viết `context/features/<ts>_<featureName>/spec.md` từ template, nhờ subagent `spec-reviewer` kiểm tra, sửa theo kết quả, rồi để người dùng Duyệt/Sửa lại/Huỷ (Huỷ thì xoá thư mục). Cần có constitution trước. |
+| `/feature <mô tả>` | Viết spec cho một feature mới: hỏi Q&A (tên feature, không trùng feature nào khác kể cả đã archive; Owner; chỗ còn thiếu), viết `context/features/<ts>_<featureName>/spec.md` từ template, nhờ subagent `spec-reviewer` kiểm tra, sửa theo kết quả, rồi để người dùng Duyệt/Sửa lại/Huỷ (Huỷ thì xoá thư mục). Cần có constitution trước. |
 | `/feature-plan [featureName]` | Viết plan cho một feature có spec đã `Approved`: hỏi các OQ còn Open (trả lời thì cập nhật spec, để mở thì ghi vào Assumptions), hỏi Q&A (Owner lấy từ spec, các chỗ kỹ thuật còn thiếu), với brownfield thì quét code liên quan bằng `codebase-scan`, viết `plan.md` và `tasks.md` (TDD chặt) từ template, nhờ subagent `plan-reviewer` kiểm tra, sửa, rồi Duyệt/Sửa lại/Huỷ (Huỷ thì xoá plan mới hoặc khôi phục plan cũ). |
 | `/feature-implement <featureName>` | Triển khai các task của một feature có spec và plan đã `Approved`. Tên feature là bắt buộc (sai chính tả một chút thì hỏi lại với các tên gần giống, không có thì liệt kê feature rồi dừng). Lần đầu tạo `verify.md` từ template với Baseline (`git status`); chạy lần lượt từng task `Todo` theo `Depends` bằng subagent `test-writer` hoặc `coder`, kiểm kết quả và file bị đổi (ngoài Files của task và `.claude/` là lỗi), rồi đánh `Done`; gặp lỗi thì hỏi Thử lại/Dừng (chạy lại lệnh để làm tiếp). Cuối cùng subagent `verifier` kiểm tra, báo cáo ghi vào `verify.md`: PASS thì Chấp nhận (spec và plan thành `Implemented`)/Dừng; FAIL thì Sửa (đưa task liên quan về `Todo`, chạy lại `coder`, kiểm lại)/Dừng. Không commit. |
 | `/harness-mod <thay đổi>` | Sửa harness theo mô tả: hỏi một vòng Q&A, rồi một vòng kiểm tra mâu thuẫn (hỏi thêm một lần nếu cần), hiện kế hoạch từng bước để người dùng Duyệt/Sửa lại/Huỷ, rồi áp dụng bằng skill `harness-update`. |
@@ -45,7 +45,7 @@ Chỉ tách một quy trình thành skill khi nó được dùng lại từ 2 n�
 | Rule | Khi nào được nạp | Nội dung |
 | --- | --- | --- |
 | `naming.md` | Luôn nạp | Nơi duy nhất định nghĩa cách đặt tên: tên có thời gian, short-name, thư mục feature, file harness log. |
-| `change-summary.md` | Khi đụng tới `.claude/change-summary/**` | Định dạng các file `.jsonl`, JSON viết gọn, chỉ thêm dòng mới, bảng `act`/`path`/`cmd` của `event.jsonl`. |
+| `change-summary.md` | Khi đụng tới `.claude/change-summary/**` | Định dạng các file `.jsonl`, JSON viết gọn, chỉ thêm dòng mới, bảng `act`/`path`/`cmd` của `event.jsonl`, bảng hành động → `phase`/`status` của `features.jsonl`. |
 | `templates.md` | Khi đụng tới `.claude/template/**` | Quy tắc mirror `template/X`; phần chưa quyết định là file rỗng hoặc chỉ có `.gitkeep`; bảng cần điền là bảng trống (chỉ dòng tiêu đề) nằm ngoài comment. |
 | `constitution.md` | Khi đụng tới `.claude/context/constitution/**` | Constitution ưu tiên hơn mọi thứ; chỉ sửa khi người dùng yêu cầu rõ. |
 
@@ -121,10 +121,11 @@ Quy ước vẽ lấy từ bản vẽ tay [`docs/diagram/ai-native-workflow.draw
 ├── CLAUDE.md           # hướng dẫn chung cho Claude, cấu trúc và quy tắc của harness
 ├── README.md           # file này: tổng quan harness
 ├── .gitignore          # bỏ qua change-summary/event.jsonl (mỗi máy tự ghi)
-├── settings.json       # quyền của dự án: chặn đọc file .env, chặn Edit/Write change-summary/event.jsonl; chạy hooks/protect-env.sh và hooks/log-event.sh (PostToolUse, SessionStart, InstructionsLoaded)
+├── settings.json       # quyền của dự án: chặn đọc file .env, chặn Edit/Write change-summary/event.jsonl và change-summary/features.jsonl; chạy hooks/protect-env.sh, hooks/log-event.sh (PostToolUse, SessionStart, InstructionsLoaded) và hooks/log-feature.sh (PostToolUse)
 ├── hooks/
 │   ├── protect-env.sh  # chặn đọc .env và mọi .env.* trừ .env.example
-│   └── log-event.sh    # ghi một dòng cho mỗi action của agent (và mỗi lần mở phiên, mỗi file hướng dẫn được nạp: CLAUDE.md, rules, @import) vào change-summary/event.jsonl
+│   ├── log-event.sh    # ghi một dòng cho mỗi action của agent (và mỗi lần mở phiên, mỗi file hướng dẫn được nạp: CLAUDE.md, rules, @import) vào change-summary/event.jsonl
+│   └── log-feature.sh  # ghi một dòng vào change-summary/features.jsonl mỗi khi một feature sang phase hoặc status mới (đọc Status của spec.md/plan.md, verify.md đầu tiên, hoặc lệnh rm khi Huỷ)
 ├── rules/              # rule của Claude Code: quy ước chỉ định nghĩa một lần, lệnh và skill trỏ tới đây
 │   ├── naming.md       # luôn nạp: cách đặt tên
 │   ├── change-summary.md  # định dạng change-summary/*.jsonl
@@ -135,7 +136,7 @@ Quy ước vẽ lấy từ bản vẽ tay [`docs/diagram/ai-native-workflow.draw
 │   └── features/       # một thư mục cho mỗi feature chưa archive (YYYYMMDD_HHMMPGGMM_featureName/): spec.md, plan.md, tasks.md, verify.md
 ├── change-summary/     # lịch sử tóm tắt, đọc trước; mỗi dòng một JSON
 │   ├── harness.jsonl   # một dòng cho mỗi lần sửa harness: ts (timestamp), name, changed
-│   ├── features.jsonl  # rỗng (định dạng chưa quyết định)
+│   ├── features.jsonl  # một dòng mỗi khi một feature sang phase (open, spec, plan, implement) hoặc status (in-progress, done, cancelled) mới: ts, name (featureName), phase, status; chỉ hook ghi; có commit
 │   └── event.jsonl     # một dòng cho mỗi action của agent và mỗi file hướng dẫn được nạp: ts (timestamp), ss (session), ag (agent), act (action), path, cmd (command); chỉ hook ghi; không commit
 ├── archive/            # lịch sử chi tiết: chỉ mở đúng mục cần xem, không đọc hết
 │   ├── features/       # thư mục feature đã xác nhận xong, chuyển nguyên từ context/features/, giữ nguyên tên
@@ -153,7 +154,7 @@ Quy ước vẽ lấy từ bản vẽ tay [`docs/diagram/ai-native-workflow.draw
 │   │           └── verify.md # template báo cáo kiểm cuối của verifier
 │   ├── change-summary/
 │   │   ├── harness.jsonl   # một dòng mẫu theo định dạng của change-summary/harness.jsonl
-│   │   ├── features.jsonl  # rỗng (định dạng chưa quyết định)
+│   │   ├── features.jsonl  # một dòng mẫu theo định dạng của change-summary/features.jsonl
 │   │   └── event.jsonl     # một dòng mẫu theo định dạng của change-summary/event.jsonl
 │   └── archive/
 │       ├── features/
@@ -203,7 +204,7 @@ A reusable harness for Spec-Driven Development (SDD) in software engineering.
 | Command | What it does |
 | --- | --- |
 | `/onboard` | Creates the project constitution (mission, tech stack, roadmap) from the templates, for a new (greenfield) or an existing (brownfield) project. |
-| `/feature <description>` | Writes the spec of a new feature: Q&A (feature name, Owner, missing points), writes `context/features/<ts>_<featureName>/spec.md` from the template, has the `spec-reviewer` subagent review it, fixes the findings, then lets the user Approve/Revise/Cancel (Cancel deletes the folder). Needs the constitution first. |
+| `/feature <description>` | Writes the spec of a new feature: Q&A (feature name, not used by any other feature, archived ones included; Owner; missing points), writes `context/features/<ts>_<featureName>/spec.md` from the template, has the `spec-reviewer` subagent review it, fixes the findings, then lets the user Approve/Revise/Cancel (Cancel deletes the folder). Needs the constitution first. |
 | `/feature-plan [featureName]` | Writes the plan of a feature whose spec is `Approved`: asks the spec's Open OQs (answered → spec updated, left open → Assumptions), Q&A (Owner proposed from the spec, missing technical points), scans the related code with `codebase-scan` for a brownfield project, writes `plan.md` and `tasks.md` (strict TDD) from the templates, has the `plan-reviewer` subagent review them, fixes the findings, then Approve/Revise/Cancel (Cancel deletes a new plan or restores the earlier one). |
 | `/feature-implement <featureName>` | Implements the tasks of a feature whose spec and plan are `Approved`. The feature name is required (a near miss → asks among close names; none → lists the features and stops). On the first run writes `verify.md` from the template with the Baseline (`git status`); runs the `Todo` tasks one at a time by `Depends` with the `test-writer` or `coder` subagent, checks the result and the files changed (outside the task's Files and `.claude/` = error), then sets `Done`; on an error asks Retry/Stop (running it again resumes). Then the `verifier` subagent checks the feature and its report goes into `verify.md`: PASS → Accept (spec and plan become `Implemented`)/Stop; FAIL → Fix (related tasks back to `Todo`, `coder` rerun, verify again)/Stop. Never commits. |
 | `/harness-mod <changes>` | Changes the harness as described: a Q&A round, then a conflict-check round (one follow-up if needed), shows a step-by-step plan to Approve/Revise/Cancel, then applies it with the `harness-update` skill. |
@@ -235,7 +236,7 @@ A procedure becomes a skill only when it is reused from two or more places (plan
 | Rule | When it is loaded | What it holds |
 | --- | --- | --- |
 | `naming.md` | Always | The only definition of names: time-stamped names, short names, feature folders, harness log files. |
-| `change-summary.md` | When `.claude/change-summary/**` is touched | Format of the `.jsonl` files, compact JSON, append-only, the `act`/`path`/`cmd` table of `event.jsonl`. |
+| `change-summary.md` | When `.claude/change-summary/**` is touched | Format of the `.jsonl` files, compact JSON, append-only, the `act`/`path`/`cmd` table of `event.jsonl`, the action → `phase`/`status` table of `features.jsonl`. |
 | `templates.md` | When `.claude/template/**` is touched | The `template/X` mirror rule; undecided parts are an empty file or `.gitkeep` only; a table to fill is an empty table (header row only) outside comments. |
 | `constitution.md` | When `.claude/context/constitution/**` is touched | The constitution overrides everything; change it only when the user explicitly asks. |
 
@@ -311,10 +312,11 @@ The drawing conventions come from the hand drawing [`docs/diagram/ai-native-work
 ├── CLAUDE.md           # main instructions for Claude: harness layout and rules
 ├── README.md           # this file: harness overview
 ├── .gitignore          # ignores change-summary/event.jsonl (each machine writes its own)
-├── settings.json       # project permissions: denies reading .env files and Edit/Write of change-summary/event.jsonl; runs hooks/protect-env.sh and hooks/log-event.sh (PostToolUse, SessionStart, InstructionsLoaded)
+├── settings.json       # project permissions: denies reading .env files and Edit/Write of change-summary/event.jsonl and change-summary/features.jsonl; runs hooks/protect-env.sh, hooks/log-event.sh (PostToolUse, SessionStart, InstructionsLoaded) and hooks/log-feature.sh (PostToolUse)
 ├── hooks/
 │   ├── protect-env.sh  # blocks reading .env and every .env.* except .env.example
-│   └── log-event.sh    # appends one line per agent action (and per session start and per loaded instruction file: CLAUDE.md, rules, @ imports) to change-summary/event.jsonl
+│   ├── log-event.sh    # appends one line per agent action (and per session start and per loaded instruction file: CLAUDE.md, rules, @ imports) to change-summary/event.jsonl
+│   └── log-feature.sh  # appends one line to change-summary/features.jsonl each time a feature reaches a new phase or status (from the Status of spec.md/plan.md, the first verify.md, or rm on Cancel)
 ├── rules/              # Claude Code rules: conventions defined once; commands and skills point here
 │   ├── naming.md       # always loaded: how things are named
 │   ├── change-summary.md  # format of change-summary/*.jsonl
@@ -325,7 +327,7 @@ The drawing conventions come from the hand drawing [`docs/diagram/ai-native-work
 │   └── features/       # one folder per feature not yet archived (YYYYMMDD_HHMMPGGMM_featureName/): spec.md, plan.md, tasks.md, verify.md
 ├── change-summary/     # short history, read first; one JSON object per line
 │   ├── harness.jsonl   # one line per harness change: ts (timestamp), name, changed
-│   ├── features.jsonl  # empty (format not decided yet)
+│   ├── features.jsonl  # one line each time a feature reaches a new phase (open, spec, plan, implement) or status (in-progress, done, cancelled): ts, name (featureName), phase, status; written only by the hook; committed
 │   └── event.jsonl     # one line per agent action and per loaded instruction file: ts (timestamp), ss (session), ag (agent), act (action), path, cmd (command); written only by the hook; not committed
 ├── archive/            # detailed history: open only the entry you need, never read it all
 │   ├── features/       # feature folders confirmed done, moved whole from context/features/ with the same name
@@ -343,7 +345,7 @@ The drawing conventions come from the hand drawing [`docs/diagram/ai-native-work
 │   │           └── verify.md # template of the verifier's final report
 │   ├── change-summary/
 │   │   ├── harness.jsonl   # one placeholder line in the format of change-summary/harness.jsonl
-│   │   ├── features.jsonl  # empty (format not decided yet)
+│   │   ├── features.jsonl  # one placeholder line in the format of change-summary/features.jsonl
 │   │   └── event.jsonl     # one placeholder line in the format of change-summary/event.jsonl
 │   └── archive/
 │       ├── features/

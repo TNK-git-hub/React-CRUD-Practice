@@ -54,8 +54,8 @@ only the files that changed:
    name format (P/M, GGMM, the `date` command, kebab-case). Any other harness file that
    does so is a finding (the fix replaces the explanation with a pointer to the rule).
    Allowed elsewhere: the `YYYYMMDD_HHMMPGGMM_` placeholder in paths and folder trees,
-   filled-in examples in templates, and the timestamp code in `hooks/log-event.sh` (with
-   its comment pointing to the rule).
+   filled-in examples in templates, and the timestamp code in `hooks/log-event.sh` and
+   `hooks/log-feature.sh` (with its comment pointing to the rule).
 
 Skip files in `docs/requirements/` other than `README.md`, and the generated constitution
 files: they are project content, not harness. If a generated constitution file is

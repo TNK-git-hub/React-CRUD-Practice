@@ -48,4 +48,29 @@ One line per agent action and per loaded instruction file:
 
 ## features.jsonl
 
-Empty; its format and which commands write it are not decided yet.
+One line each time a feature reaches a new phase or status:
+`{"ts":"YYYYMMDD_HHMMPGGMM","name":"<featureName>","phase":"<phase>","status":"<status>"}`
+
+- `ts` = when the line was written (not the feature folder's timestamp).
+- `name` = the feature's `featureName`: its folder name in `.claude/context/features/`
+  without the leading `<ts>_` (see `.claude/rules/naming.md`); `/feature` keeps it unique.
+- `phase` = `open` | `spec` | `plan` | `implement`; `status` = `in-progress` | `done` |
+  `cancelled`.
+- Appended only by `.claude/hooks/log-feature.sh` (PostToolUse on Write, Edit, Bash), only
+  for folders in `.claude/context/features/`, and only when the status differs from the
+  last line of that feature for that phase (so reruns, resumes and fix rounds add nothing).
+  Never write, edit, or delete it yourself. It is committed, like `harness.jsonl`.
+
+| Action | `phase` | `status` |
+| --- | --- | --- |
+| `spec.md` written or edited for a feature with no line yet | `open` | `done` |
+| `spec.md` written or edited with **Status** `Draft` | `spec` | `in-progress` |
+| `spec.md` **Status** set to `Approved` | `spec` | `done` |
+| `plan.md` written or edited with **Status** `Draft` | `plan` | `in-progress` |
+| `plan.md` **Status** set to `Approved` | `plan` | `done` |
+| `verify.md` written for a feature with no `implement` line yet | `implement` | `in-progress` |
+| `spec.md` or `plan.md` **Status** set to `Implemented` | `implement` | `done` |
+| Bash `rm` of the feature folder (`/feature` Cancel) | `spec` | `cancelled` |
+| Bash `rm` of its `plan.md` (`/feature-plan` Cancel) | `plan` | `cancelled` |
+
+**Status** `In review` adds no line.

@@ -26,7 +26,9 @@ Read the three constitution files, every file in `docs/requirements/` except `RE
 Ask with AskUserQuestion (several calls if there are more than 4 questions):
 
 - the feature's short name (`featureName`): propose one or two from the description, as
-  `rules/naming.md` defines;
+  `rules/naming.md` defines. A proposed name must not be the `featureName` of a folder in
+  `.claude/context/features/` or `.claude/archive/features/`; if it is, propose another
+  (`change-summary/features.jsonl` tells features apart by this name alone);
 - the spec's **Owner**;
 - every point the spec needs that the description, the requirements, and the constitution
   do not answer (scope, roles, limits, formats, error behaviour). Offer the options you see

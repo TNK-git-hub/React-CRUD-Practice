@@ -21,13 +21,14 @@ the README to match this file, never the other way round:
   CLAUDE.md
   README.md              # harness overview, Vietnamese then English: tables of commands, agents, skills and rules, current flow as a Mermaid diagram drawn with the conventions of docs/diagram/ai-native-workflow.drawio (each user decision marked as a 👤 HUMAN Gate), folder structure
   .gitignore             # ignores change-summary/event.jsonl (each machine writes its own)
-  settings.json          # project permissions: denies reading .env files (common names, any folder) and Edit/Write of change-summary/event.jsonl; runs hooks/protect-env.sh and hooks/log-event.sh (PostToolUse, SessionStart, InstructionsLoaded)
+  settings.json          # project permissions: denies reading .env files (common names, any folder) and Edit/Write of change-summary/event.jsonl and change-summary/features.jsonl; runs hooks/protect-env.sh, hooks/log-event.sh (PostToolUse, SessionStart, InstructionsLoaded) and hooks/log-feature.sh (PostToolUse)
   hooks/
     protect-env.sh       # PreToolUse hook on Read: blocks .env and every .env.* except .env.example (needs jq)
     log-event.sh         # PostToolUse (Read|Write|Edit|Bash|Grep|Glob|Agent|Skill|mcp__.*), SessionStart and InstructionsLoaded hook: appends one line per action and per loaded instruction file to change-summary/event.jsonl (needs jq)
+    log-feature.sh       # PostToolUse (Write|Edit|Bash) hook: appends one line to change-summary/features.jsonl when a feature in context/features/ reaches a new phase or status, read from the Status of spec.md/plan.md, the first verify.md, or rm on Cancel (needs jq)
   rules/                 # Claude Code rules: conventions defined once; commands and skills point here
     naming.md            # always loaded: the only definition of time-stamped names, short names, feature folder and harness log names
-    change-summary.md    # paths: .claude/change-summary/** — format of the .jsonl files, compact JSON, append-only, event.jsonl act/path/cmd table
+    change-summary.md    # paths: .claude/change-summary/** — format of the .jsonl files, compact JSON, append-only, event.jsonl act/path/cmd table, features.jsonl action → phase/status table
     templates.md         # paths: .claude/template/** — template/X mirror rule, undecided parts = empty file or .gitkeep, tables to fill = empty table (header row) outside comments
     constitution.md      # paths: .claude/context/constitution/** — the constitution overrides everything; change it only when the user explicitly asks
   context/
@@ -35,7 +36,7 @@ the README to match this file, never the other way round:
     features/            # one folder per feature (YYYYMMDD_HHMMPGGMM_featureName/, e.g. 20261130_1645P0700_product-review/): spec.md, plan.md, tasks.md, verify.md, later more (.gitkeep for now)
   change-summary/        # short history, read first; one JSON object per line, old lines never edited
     harness.jsonl        # one line per harness change: {"ts","name","changed":[...]}, appended by the harness-update skill
-    features.jsonl       # empty; format and writer not decided yet
+    features.jsonl       # one line per new phase or status of a feature: {"ts","name","phase","status"} (phase open|spec|plan|implement, status in-progress|done|cancelled), appended only by hooks/log-feature.sh; committed
     event.jsonl          # one line per agent action and per loaded instruction file: {"ts","ss","ag","act","path"[,"cmd"]}, appended only by hooks/log-event.sh; gitignored
   archive/               # detailed history; open only the entry you need, never read it all
     features/            # feature folders confirmed done, moved whole from context/features/ with the same name (.gitkeep always kept)
@@ -49,7 +50,7 @@ the README to match this file, never the other way round:
         YYYYMMDD_HHMMPGGMM_featureName/  # feature templates: spec.md, plan.md (approach, scope, contracts, test strategy and traceability tables, risks, assumptions, Definition of Done), tasks.md (task table, strict TDD, setup tasks, Status Todo | Done), verify.md (header with Result, Baseline, Checks table, Traceability, Definition of Done table, Files outside tasks, Findings) (name form: see rules/naming.md)
     change-summary/
       harness.jsonl      # one placeholder line in the format of change-summary/harness.jsonl
-      features.jsonl     # empty; format not decided yet
+      features.jsonl     # one placeholder line in the format of change-summary/features.jsonl
       event.jsonl        # one placeholder line in the format of change-summary/event.jsonl
     archive/
       features/
@@ -60,7 +61,7 @@ the README to match this file, never the other way round:
         event/           # .gitkeep only; log format not decided yet
   commands/
     onboard.md           # /onboard: creates the constitution from the templates
-    feature.md           # /feature <description>: Q&A, writes context/features/<ts>_<featureName>/spec.md from the template (Draft), has the spec-reviewer subagent review it (In review), fixes the findings, then Approve (Approved)/Revise (review again)/Cancel (deletes the folder)
+    feature.md           # /feature <description>: Q&A (featureName not used by another feature folder, active or archived), writes context/features/<ts>_<featureName>/spec.md from the template (Draft), has the spec-reviewer subagent review it (In review), fixes the findings, then Approve (Approved)/Revise (review again)/Cancel (deletes the folder)
     drift.md             # /drift: finds spots missed when the harness was changed, asks what to fix (Q&A round, then a conflict-check round), shows a plan for Approve/Revise/Cancel, applies the approved fixes with the harness-update skill
     feature-plan.md      # /feature-plan [featureName]: for an Approved spec; asks its Open OQs (answered → spec updated, stays Approved; left open → plan Assumptions), Q&A (Owner proposed from the spec), brownfield codebase-scan with a scope, writes plan.md and tasks.md from the templates (Draft), has the plan-reviewer subagent review them (In review), fixes the findings, then Approve (Approved)/Revise/Cancel (deletes them, or restores the earlier plan)
     feature-implement.md # /feature-implement <featureName>: required argument (exact match, or AskUserQuestion among close names, else lists features and stops); for an Approved spec and plan; writes verify.md from the template with the Baseline (git status) on the first run, kept on resume; runs the Todo tasks one at a time by Depends (test-writer or coder subagent), checks each result and the files changed (git status before/after; outside the task's Files and .claude/ = error), sets Status Done; on an error asks Retry/Stop; then the verifier subagent, report written to verify.md; PASS → Accept (spec and plan Implemented)/Stop; FAIL → Fix (tasks named by findings back to Todo, coder rerun, verify again)/Stop; never commits
@@ -97,7 +98,7 @@ phase table with a status column). A feature spec template is written at
 functional FR-n and non-functional NFR-n requirements, acceptance criteria AC-n in
 Given/When/Then, edge cases, open questions OQ-n (table with status)). Filled-in specs are stored in
 `context/features/YYYYMMDD_HHMMPGGMM_featureName/spec.md`, created by `/feature` (stops if there is no constitution; the
-user confirms the proposed `featureName` and gives the Owner; the spec moves Draft → In review → Approved, and to
+user confirms the proposed `featureName`, which no other feature folder, active or archived, uses, and gives the Owner; the spec moves Draft → In review → Approved, and to
 Implemented through `/feature-implement`). Plan templates are written next to it: `plan.md` (technical
 approach, scope of change, interfaces and contracts, test strategy and traceability tables,
 risks and rollback, assumptions, Definition of Done) and `tasks.md` (one task table, strict
@@ -144,8 +145,9 @@ Names (time-stamped names, short names, feature folders, harness logs) are defin
   `harness-update` skill; format in `rules/change-summary.md`.
 - `change-summary/event.jsonl` — one line per agent action and per loaded instruction file,
   appended only by `hooks/log-event.sh`; gitignored; format in `rules/change-summary.md`.
-- `change-summary/features.jsonl` — empty; its format and which commands write it are not
-  decided yet.
+- `change-summary/features.jsonl` — one line each time a feature reaches a new phase
+  (`open`, `spec`, `plan`, `implement`) or status (`in-progress`, `done`, `cancelled`),
+  appended only by `hooks/log-feature.sh`; committed; format in `rules/change-summary.md`.
 - `archive/log/harness/` — one file per harness change, written by the `harness-update`
   skill (also when `/drift` applies fixes through it) from its template; never edited
   afterwards; the folder always keeps its `.gitkeep`.
@@ -180,6 +182,9 @@ Rules:
   file, other `CLAUDE.md` files, rules, `@` imports) appear as `load` lines; what is loaded
   without a hook (the system prompt, skill descriptions, MCP server instructions, auto
   memory) does not appear.
+- The `hooks/log-feature.sh` hook records each feature's progress in
+  `change-summary/features.jsonl` (format in `rules/change-summary.md`). Never write, edit, or
+  delete that file yourself (Edit and Write of it are denied in `settings.json`).
 - On every change to the harness, follow the `harness-update` skill: after the change, check
   the whole harness once, update every spot that must stay in sync, then write the harness log
   and its line in `change-summary/harness.jsonl`.

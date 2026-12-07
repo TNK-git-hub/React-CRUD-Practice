@@ -55,8 +55,8 @@ name, term, and rule it touched. Then check:
    format (P/M, GGMM, the `date` command, kebab-case). Any other harness file that does so
    is a finding: replace the explanation with a pointer to the rule. Allowed elsewhere:
    the `YYYYMMDD_HHMMPGGMM_` placeholder in paths and folder trees, filled-in examples in
-   templates, the timestamp code in `hooks/log-event.sh` (with its comment pointing to the
-   rule), and old logs and lines in `.claude/archive/` and `.claude/change-summary/`.
+   templates, the timestamp code in `hooks/log-event.sh` and `hooks/log-feature.sh` (with its
+   comment pointing to the rule), and old logs and lines in `.claude/archive/` and `.claude/change-summary/`.
 
 ## 3. Apply the fixes
 
