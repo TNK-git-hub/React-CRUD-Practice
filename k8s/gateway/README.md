@@ -36,6 +36,88 @@ registries. The 1.108 LTS line starts on Nov 4, 2026, after the incident. Never 
 All commands below are for zsh, run from the repo root unless a step says otherwise. Explanations are in the prose
 above each block; command lines carry no comments.
 
+## Daily startup (after a reboot or closed terminals)
+
+Everything already lives in the cluster and in `~/.config/litellm`; after a reboot or closed terminals only the two
+terminals below need to be reopened. Never start Claude Code from a terminal where `LITELLM_MASTER_KEY` is exported.
+
+### Terminal A (leave it running)
+
+Start Docker Desktop; the kind node container restarts with it:
+
+```bash
+open -a Docker
+```
+
+Select the kind cluster:
+
+```bash
+kubectl config use-context kind-claude-demo
+```
+
+The node must be `Ready`:
+
+```bash
+kubectl get nodes
+```
+
+`litellm-…` and `postgres-0` must be `1/1 Running`. If `ErrImageNeverPull` appears after the cluster was recreated, redo
+step 7:
+
+```bash
+kubectl -n gateway get pods
+```
+
+Start the port-forward loop (step 12) and leave this terminal open:
+
+```bash
+while true; do kubectl -n gateway port-forward svc/litellm 4000:4000; sleep 2; done
+```
+
+### Terminal B (Claude Code)
+
+Run from any folder inside your clone of this repo: this moves to the repo root.
+
+```bash
+cd "$(git rev-parse --show-toplevel)"
+```
+
+The gateway must answer `I'm alive!`:
+
+```bash
+curl -s http://localhost:4000/health/liveliness
+```
+
+This must print `no master key here`; if it prints nothing, open a new terminal:
+
+```bash
+test -z "$LITELLM_MASTER_KEY" && echo "no master key here"
+```
+
+Remove any API key or model override, so Claude Code uses your subscription login:
+
+```bash
+unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_MODEL
+```
+
+Point Claude Code at the gateway:
+
+```bash
+export ANTHROPIC_BASE_URL=http://localhost:4000
+```
+
+Authenticate to the gateway with the `mac-interactive` virtual key:
+
+```bash
+export ANTHROPIC_CUSTOM_HEADERS="x-litellm-api-key: Bearer $(cat ~/.config/litellm/mac-interactive.key)"
+```
+
+Start Claude Code; `/status` must show your subscription login and the base URL `http://localhost:4000`:
+
+```bash
+claude
+```
+
 ## 1. Start and check the cluster
 
 Start Docker Desktop and wait until `docker info` answers. The kind node container restarts with Docker. You need
@@ -473,3 +555,5 @@ created or revoked a key), key rotation and per-model budgets per key are Enterp
 - MWG TLS proof is deferred: in step 10a MWG did not intercept `api.anthropic.com` from the cluster (the certifi-only
   control passed), so the MWG CA in the combined bundle is not yet proven necessary; repeat 10a against a host MWG
   intercepts on the day provider keys arrive.
+- Managed settings: with a custom `ANTHROPIC_BASE_URL`, Claude Code does not fetch managed settings or organization
+  policy (visible in `/status`). This matters once a Team/Enterprise plan with central policy is used.

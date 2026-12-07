@@ -319,6 +319,8 @@ if (( RUN_CLAUDE )); then
     alias="check-$STAMP-claude"
     # Exports are shell builtins: the key is in claude's environment, never in an argv.
     ( unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_MODEL
+      # claude runs tools and reads its environment: keep the gateway admin key out of it.
+      unset LITELLM_MASTER_KEY
       export ANTHROPIC_BASE_URL="$GATEWAY_URL"
       export ANTHROPIC_CUSTOM_HEADERS="x-litellm-api-key: Bearer $K"
       claude -p "Reply with the single word OK." >"$TMP/claude.out" 2>"$TMP/claude.err" )
