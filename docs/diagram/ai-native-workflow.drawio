@@ -1,6 +1,6 @@
 <mxfile host="65bd71144e">
     <diagram name="Page-1" id="NkJNX4aEwXE9ipXwYCAP">
-        <mxGraphModel dx="1547" dy="1084" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+        <mxGraphModel dx="795" dy="-653" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
             <root>
                 <mxCell id="0"/>
                 <mxCell id="1" parent="0"/>
@@ -138,8 +138,8 @@
                 <mxCell id="KX2khCVLl7iIE-1vYJPk-44" edge="1" parent="1" source="KX2khCVLl7iIE-1vYJPk-41" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;entryX=0.5;entryY=0;entryDx=0;entryDy=0;strokeColor=#8A94A6;strokeWidth=1.25;fontSize=11;fontColor=#5A626E;defaultLabelBackgroundColor=page;labelPadding=0 4;startSize=8;endArrow=blockThin;endFill=1;endSize=7;" target="KX2khCVLl7iIE-1vYJPk-43">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
-                <mxCell id="KX2khCVLl7iIE-1vYJPk-41" parent="1" style="rounded=0;whiteSpace=wrap;html=1;strokeColor=#9DB8F2;strokeWidth=1;fontSize=13;fontColor=#1B1F24;fillColor=#EEF4FF;" value="Sinh ra/sửa feature/YYYYMMDD_HHMMPGGMM_feature-name/&lt;b&gt;plan.md&lt;/b&gt;" vertex="1">
-                    <mxGeometry height="60" width="283" x="220.5" y="3174" as="geometry"/>
+                <mxCell id="KX2khCVLl7iIE-1vYJPk-41" parent="1" style="rounded=0;whiteSpace=wrap;html=1;strokeColor=#9DB8F2;strokeWidth=1;fontSize=13;fontColor=#1B1F24;fillColor=#EEF4FF;" value="Sinh ra/sửa&amp;nbsp;&lt;span style=&quot;color: rgb(27, 31, 36); background-color: rgb(241, 243, 244);&quot;&gt;-feature/YYYYMMDD_HHMMPGGMM_feature-name/&lt;/span&gt;&lt;b style=&quot;color: rgb(27, 31, 36); background-color: rgb(241, 243, 244); transition: none !important;&quot;&gt;plan.md&lt;/b&gt;&lt;div style=&quot;color: rgb(27, 31, 36); background-color: rgb(241, 243, 244); transition: none !important;&quot;&gt;&lt;span style=&quot;background-color: transparent; transition: none !important;&quot;&gt;-feature/YYYYMMDD_HHMMPGGMM_feature-name/&lt;/span&gt;&lt;b style=&quot;background-color: transparent; transition: none !important;&quot;&gt;tasks.md&lt;/b&gt;&lt;/div&gt;" vertex="1">
+                    <mxGeometry height="79" width="283" x="220.5" y="3155" as="geometry"/>
                 </mxCell>
                 <mxCell id="KX2khCVLl7iIE-1vYJPk-45" edge="1" parent="1" source="KX2khCVLl7iIE-1vYJPk-43" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeColor=#8A94A6;strokeWidth=1.25;fontSize=11;fontColor=#5A626E;defaultLabelBackgroundColor=page;labelPadding=0 4;startSize=8;endArrow=blockThin;endFill=1;endSize=7;" target="KX2khCVLl7iIE-1vYJPk-41">
                     <mxGeometry relative="1" as="geometry">
@@ -167,8 +167,8 @@
                 <mxCell id="KX2khCVLl7iIE-1vYJPk-43" parent="1" style="rhombus;whiteSpace=wrap;html=1;shapeInside=1;strokeColor=#d6b656;strokeWidth=1;fontSize=13;fillColor=#fff2cc;" value="Duyệt plan" vertex="1">
                     <mxGeometry height="147" width="139" x="292.5" y="3275" as="geometry"/>
                 </mxCell>
-                <mxCell id="KX2khCVLl7iIE-1vYJPk-48" parent="1" style="rounded=0;whiteSpace=wrap;html=1;strokeColor=#9DB8F2;strokeWidth=1;fontSize=13;fontColor=#1B1F24;fillColor=#EEF4FF;" value="Sinh ra&amp;nbsp;&lt;div&gt;-feature/YYYYMMDD_HHMMPGGMM_feature-name/&lt;b&gt;tasks.md&lt;/b&gt;&lt;/div&gt;&lt;div&gt;&lt;/div&gt;-feature/YYYYMMDD_HHMMPGGMM_feature-name/&lt;b&gt;verify.md&lt;/b&gt;" vertex="1">
-                    <mxGeometry height="96" width="283" x="220.5" y="3647" as="geometry"/>
+                <mxCell id="KX2khCVLl7iIE-1vYJPk-48" parent="1" style="rounded=0;whiteSpace=wrap;html=1;strokeColor=#9DB8F2;strokeWidth=1;fontSize=13;fontColor=#1B1F24;fillColor=#EEF4FF;" value="Sinh ra&amp;nbsp;&lt;div&gt;&lt;/div&gt;-feature/YYYYMMDD_HHMMPGGMM_feature-name/&lt;b&gt;verify.md&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="66" width="283" x="220.5" y="3647" as="geometry"/>
                 </mxCell>
                 <mxCell id="KX2khCVLl7iIE-1vYJPk-51" edge="1" parent="1" source="KX2khCVLl7iIE-1vYJPk-50" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;entryX=0.5;entryY=0;entryDx=0;entryDy=0;strokeColor=#8A94A6;strokeWidth=1.25;fontSize=11;fontColor=#5A626E;defaultLabelBackgroundColor=page;labelPadding=0 4;startSize=8;endArrow=blockThin;endFill=1;endSize=7;" target="KX2khCVLl7iIE-1vYJPk-48">
                     <mxGeometry relative="1" as="geometry"/>

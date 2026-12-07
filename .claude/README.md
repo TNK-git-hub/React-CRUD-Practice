@@ -52,44 +52,67 @@ Chỉ tách một quy trình thành skill khi nó được dùng lại từ 2 n�
 ### 2. Luồng làm việc hiện tại
 
 ```mermaid
+%%{init: {"flowchart": {"htmlLabels": false, "wrappingWidth": 500}, "themeVariables": {"fontFamily": "arial"}} }%%
 flowchart TD
-    G["Greenfield: yêu cầu trong docs/requirements/"] --> O["/onboard"]
-    B["Brownfield: repo có sẵn của khách"] --> O
-    O -->|brownfield| S["Skill codebase-scan: stack, lệnh, module, entry point"]
-    O -->|greenfield| R["Đọc docs/requirements/<br/>+ README.md gốc (nếu có)"]
-    S -->|+ requirements nếu có| R
-    R --> C["Constitution: mission.md, techstack.md, roadmap.md"]
-    C --> GC{"👤 HUMAN Gate<br/>trả lời câu hỏi còn thiếu,<br/>tự xem lại constitution<br/>(không có nút Duyệt)"}
-    GC --> FC["/feature &lt;mô tả&gt;: Q&amp;A, viết spec,<br/>spec-reviewer kiểm tra"]
-    FC --> GS{"👤 HUMAN Gate<br/>Duyệt / Sửa lại / Huỷ"}
-    GS -->|Sửa lại| FC
-    GS -->|Duyệt| F["Feature: spec.md (Approved) trong context/features/"]
-    F --> FP["/feature-plan: OQ, Q&amp;A, plan.md + tasks.md,<br/>plan-reviewer kiểm tra"]
-    FP --> GP{"👤 HUMAN Gate<br/>Duyệt / Sửa lại / Huỷ"}
-    GP -->|Sửa lại| FP
-    GP -->|Duyệt| PL["Plan: plan.md (Approved) + tasks.md (TDD chặt)"]
-    PL --> FI["/feature-implement &lt;featureName&gt;: test-writer → coder từng task<br/>(lỗi: Thử lại / Dừng), verifier kiểm tra → verify.md"]
-    FI --> GI{"👤 HUMAN Gate<br/>PASS: Chấp nhận / Dừng<br/>FAIL: Sửa / Dừng"}
-    GI -->|FAIL, Sửa| FI
-    GI -->|PASS, Chấp nhận| IM["Feature: spec.md + plan.md (Implemented)"]
-    IM -->|xác nhận xong<br/>chưa quyết định| A["Chuyển nguyên thư mục sang archive/features/<br/>(cách kiểm định và lệnh chưa quyết định)"]
+    ON(["/onboard"]) --> T{"Brownfield hay greenfield?"}
+    T -->|Brownfield| CS["Skill codebase-scan:<br/>stack, lệnh, module, entry point"]
+    T -->|Greenfield| RQ["Nạp docs/requirements/<br/>+ README.md gốc (nếu có)"]
+    CS -->|+ requirements nếu có| RQ
+    RQ --> C["Sinh ra / cập nhật context/constitution/:<br/>mission.md, techstack.md, roadmap.md<br/>(hỏi người dùng khi thiếu thông tin)"]
+    C --> GC{"👤 HUMAN Gate<br/>Đọc, Q&amp;A với AI"}
+    GC -->|"Sửa: chạy lại /onboard (cập nhật)"| ON
+    GC -->|OK| FE(["/feature &lt;mô tả&gt;"])
 
-    H["Sửa harness"] --> M["/harness-mod &lt;thay đổi&gt;"]
-    H --> D["/drift"]
-    M --> P["Q&amp;A, kiểm tra mâu thuẫn, kế hoạch"]
-    D --> P
-    P --> GH{"👤 HUMAN Gate<br/>Duyệt / Sửa lại / Huỷ"}
-    GH -->|Sửa lại| P
-    GH -->|Duyệt| U["Skill harness-update"]
+    FE --> FQ["Q&amp;A, sinh ra thư mục<br/>context/features/YYYYMMDD_HHMMPGGMM_featureName/"]
+    FQ --> SP["Sinh ra / sửa spec.md,<br/>subagent spec-reviewer kiểm tra"]
+    SP --> GS{"👤 HUMAN Gate<br/>Duyệt spec"}
+    GS -->|Chưa được: Sửa lại| SP
+    GS -->|Huỷ| XS["Xoá thư mục feature"]
+    GS -->|OK: Duyệt| FP(["/feature-plan [featureName]"])
+
+    FP --> PQ["OQ còn Open, Q&amp;A,<br/>codebase-scan nếu brownfield"]
+    PQ --> PT["Sinh ra / sửa plan.md + tasks.md (TDD chặt),<br/>subagent plan-reviewer kiểm tra"]
+    PT --> GP{"👤 HUMAN Gate<br/>Duyệt plan"}
+    GP -->|Chưa được: Sửa lại| PT
+    GP -->|Huỷ| XP["Xoá plan mới / khôi phục plan cũ"]
+    GP -->|OK: Duyệt| FI(["/feature-implement &lt;featureName&gt;"])
+
+    FI --> VB["Sinh ra verify.md (Baseline: git status)"]
+    VB --> TK["Từng task Todo theo Depends:<br/>subagent test-writer → coder<br/>(lỗi: hỏi Thử lại / Dừng)"]
+    TK --> VF["Subagent verifier kiểm tra<br/>→ báo cáo vào verify.md"]
+    VF --> GI{"👤 HUMAN Gate<br/>PASS: Chấp nhận / Dừng<br/>FAIL: Sửa / Dừng"}
+    GI -->|"FAIL, Sửa: task về Todo"| TK
+    GI -->|PASS, Chấp nhận| IM["spec.md + plan.md: Implemented"]
+    IM -.->|xác nhận xong<br/>chưa quyết định| A["Chuyển nguyên thư mục sang archive/features/<br/>(cách kiểm định và lệnh chưa quyết định)"]
+
+    HM(["/harness-mod &lt;thay đổi&gt;"]) --> HP["Q&amp;A, kiểm tra mâu thuẫn,<br/>lập kế hoạch"]
+    DR(["/drift"]) --> HP
+    HP --> GH{"👤 HUMAN Gate<br/>Duyệt kế hoạch"}
+    GH -->|Sửa lại| HP
+    GH -->|Duyệt| U["Skill harness-update: sửa, đồng bộ harness"]
     U --> L["Harness log trong archive/log/harness/<br/>+ một dòng trong change-summary/harness.jsonl"]
 
-    classDef undecided stroke-dasharray: 5 5
+    classDef human fill:#fff2cc,stroke:#d6b656,color:#000
+    classDef ai fill:#EEF4FF,stroke:#9DB8F2,color:#000
+    classDef aidecision fill:#dae8fc,stroke:#6c8ebf,color:#000
+    classDef undecided fill:#EEF4FF,stroke:#9DB8F2,color:#000,stroke-dasharray: 5 5
+    class ON,FE,FP,FI,HM,DR,GC,GS,GP,GI,GH human
+    class CS,RQ,C,FQ,SP,XS,PQ,PT,XP,VB,TK,VF,IM,HP,U,L ai
+    class T aidecision
     class A undecided
-    classDef gate fill:#fff3cd,stroke:#d97706,stroke-width:2px,color:#000
-    class GC,GS,GP,GI,GH gate
 ```
 
-👤 HUMAN Gate = bước người dùng phải quyết định trước khi đi tiếp.
+Quy ước vẽ lấy từ bản vẽ tay [`docs/diagram/ai-native-workflow.drawio`](../docs/diagram/ai-native-workflow.drawio); nội dung luồng theo các lệnh.
+
+| Ký hiệu | Ý nghĩa |
+| --- | --- |
+| Khối bo góc | Con người tác động: gõ lệnh slash |
+| Khối góc vuông | Tiến trình tự chạy |
+| Hình thoi | Quyết định |
+| Nền vàng | Việc do con người làm |
+| Nền xanh | Việc do AI agent làm (hình thoi xanh: AI tự quyết định) |
+| 👤 HUMAN Gate | Bước người dùng phải quyết định trước khi đi tiếp |
+| Viền nét đứt | Chưa quyết định |
 
 ### 3. Cấu trúc thư mục
 
@@ -162,6 +185,8 @@ flowchart TD
     └── harness-update/
         └── SKILL.md    # skill harness-update
 docs/
+├── diagram/
+│   └── ai-native-workflow.drawio  # bản vẽ tay của workflow: sơ đồ Mermaid ở trên dùng quy ước vẽ của nó, nội dung theo các lệnh
 └── requirements/       # dev đặt yêu cầu của khách vào đây
 ```
 
@@ -217,44 +242,67 @@ A procedure becomes a skill only when it is reused from two or more places (plan
 ### 2. Current flow
 
 ```mermaid
+%%{init: {"flowchart": {"htmlLabels": false, "wrappingWidth": 500}, "themeVariables": {"fontFamily": "arial"}} }%%
 flowchart TD
-    G["Greenfield: requirements in docs/requirements/"] --> O["/onboard"]
-    B["Brownfield: the customer's existing repo"] --> O
-    O -->|brownfield| S["codebase-scan skill: stack, commands, modules, entry points"]
-    O -->|greenfield| R["Read docs/requirements/<br/>+ root README.md (if any)"]
-    S -->|+ requirements if any| R
-    R --> C["Constitution: mission.md, techstack.md, roadmap.md"]
-    C --> GC{"👤 HUMAN Gate<br/>answer missing questions,<br/>review the constitution yourself<br/>(no Approve step)"}
-    GC --> FC["/feature &lt;description&gt;: Q&amp;A, write spec,<br/>spec-reviewer review"]
-    FC --> GS{"👤 HUMAN Gate<br/>Approve / Revise / Cancel"}
-    GS -->|Revise| FC
-    GS -->|Approve| F["Feature: spec.md (Approved) in context/features/"]
-    F --> FP["/feature-plan: OQs, Q&amp;A, plan.md + tasks.md,<br/>plan-reviewer review"]
-    FP --> GP{"👤 HUMAN Gate<br/>Approve / Revise / Cancel"}
-    GP -->|Revise| FP
-    GP -->|Approve| PL["Plan: plan.md (Approved) + tasks.md (strict TDD)"]
-    PL --> FI["/feature-implement &lt;featureName&gt;: test-writer → coder per task<br/>(on error: Retry / Stop), verifier check → verify.md"]
-    FI --> GI{"👤 HUMAN Gate<br/>PASS: Accept / Stop<br/>FAIL: Fix / Stop"}
-    GI -->|FAIL, Fix| FI
-    GI -->|PASS, Accept| IM["Feature: spec.md + plan.md (Implemented)"]
-    IM -->|confirmed done<br/>not decided yet| A["Folder moved whole to archive/features/<br/>(done check and command not decided yet)"]
+    ON(["/onboard"]) --> T{"Brownfield or greenfield?"}
+    T -->|Brownfield| CS["codebase-scan skill:<br/>stack, commands, modules, entry points"]
+    T -->|Greenfield| RQ["Load docs/requirements/<br/>+ root README.md (if any)"]
+    CS -->|+ requirements if any| RQ
+    RQ --> C["Write / update context/constitution/:<br/>mission.md, techstack.md, roadmap.md<br/>(asks the user when information is missing)"]
+    C --> GC{"👤 HUMAN Gate<br/>Read, Q&amp;A with AI"}
+    GC -->|"Fix: rerun /onboard (update)"| ON
+    GC -->|OK| FE(["/feature &lt;description&gt;"])
 
-    H["Change the harness"] --> M["/harness-mod &lt;changes&gt;"]
-    H --> D["/drift"]
-    M --> P["Q&amp;A, conflict check, plan"]
-    D --> P
-    P --> GH{"👤 HUMAN Gate<br/>Approve / Revise / Cancel"}
-    GH -->|Revise| P
-    GH -->|Approve| U["harness-update skill"]
+    FE --> FQ["Q&amp;A, create the folder<br/>context/features/YYYYMMDD_HHMMPGGMM_featureName/"]
+    FQ --> SP["Write / fix spec.md,<br/>spec-reviewer subagent review"]
+    SP --> GS{"👤 HUMAN Gate<br/>Approve spec"}
+    GS -->|Not yet: Revise| SP
+    GS -->|Cancel| XS["Delete the feature folder"]
+    GS -->|OK: Approve| FP(["/feature-plan [featureName]"])
+
+    FP --> PQ["Open OQs, Q&amp;A,<br/>codebase-scan for brownfield"]
+    PQ --> PT["Write / fix plan.md + tasks.md (strict TDD),<br/>plan-reviewer subagent review"]
+    PT --> GP{"👤 HUMAN Gate<br/>Approve plan"}
+    GP -->|Not yet: Revise| PT
+    GP -->|Cancel| XP["Delete the new plan / restore the earlier one"]
+    GP -->|OK: Approve| FI(["/feature-implement &lt;featureName&gt;"])
+
+    FI --> VB["Write verify.md (Baseline: git status)"]
+    VB --> TK["Each Todo task by Depends:<br/>test-writer → coder subagents<br/>(on error: asks Retry / Stop)"]
+    TK --> VF["verifier subagent check<br/>→ report in verify.md"]
+    VF --> GI{"👤 HUMAN Gate<br/>PASS: Accept / Stop<br/>FAIL: Fix / Stop"}
+    GI -->|"FAIL, Fix: tasks back to Todo"| TK
+    GI -->|PASS, Accept| IM["spec.md + plan.md: Implemented"]
+    IM -.->|confirmed done<br/>not decided yet| A["Folder moved whole to archive/features/<br/>(done check and command not decided yet)"]
+
+    HM(["/harness-mod &lt;changes&gt;"]) --> HP["Q&amp;A, conflict check,<br/>plan"]
+    DR(["/drift"]) --> HP
+    HP --> GH{"👤 HUMAN Gate<br/>Approve plan"}
+    GH -->|Revise| HP
+    GH -->|Approve| U["harness-update skill: change, sync the harness"]
     U --> L["Harness log in archive/log/harness/<br/>+ one line in change-summary/harness.jsonl"]
 
-    classDef undecided stroke-dasharray: 5 5
+    classDef human fill:#fff2cc,stroke:#d6b656,color:#000
+    classDef ai fill:#EEF4FF,stroke:#9DB8F2,color:#000
+    classDef aidecision fill:#dae8fc,stroke:#6c8ebf,color:#000
+    classDef undecided fill:#EEF4FF,stroke:#9DB8F2,color:#000,stroke-dasharray: 5 5
+    class ON,FE,FP,FI,HM,DR,GC,GS,GP,GI,GH human
+    class CS,RQ,C,FQ,SP,XS,PQ,PT,XP,VB,TK,VF,IM,HP,U,L ai
+    class T aidecision
     class A undecided
-    classDef gate fill:#fff3cd,stroke:#d97706,stroke-width:2px,color:#000
-    class GC,GS,GP,GI,GH gate
 ```
 
-👤 HUMAN Gate = a step where the user must decide before the flow goes on.
+The drawing conventions come from the hand drawing [`docs/diagram/ai-native-workflow.drawio`](../docs/diagram/ai-native-workflow.drawio); the content of the flow follows the commands.
+
+| Mark | Meaning |
+| --- | --- |
+| Rounded block | A person acts: types a slash command |
+| Sharp-cornered block | A step that runs on its own |
+| Rhombus | A decision |
+| Yellow fill | Done by a person |
+| Blue fill | Done by an AI agent (blue rhombus: the AI decides) |
+| 👤 HUMAN Gate | A step where the user must decide before the flow goes on |
+| Dashed border | Not decided yet |
 
 ### 3. Folder structure
 
@@ -327,6 +375,8 @@ flowchart TD
     └── harness-update/
         └── SKILL.md    # harness-update skill
 docs/
+├── diagram/
+│   └── ai-native-workflow.drawio  # hand drawing of the workflow: the Mermaid flow above uses its drawing conventions, its content follows the commands
 └── requirements/       # the developer puts the customer's requirements here
 ```
 

@@ -39,7 +39,9 @@ only the files that changed:
    `.claude/rules/` must be listed there.
 4. **README.** In `.claude/README.md`, the commands, agents, skills and rules tables, the Mermaid flow,
    and the folder tree, in both the Vietnamese and the English version, must match the
-   real files and `.claude/CLAUDE.md` (fix the README, never `.claude/CLAUDE.md`).
+   real files and `.claude/CLAUDE.md` (fix the README, never `.claude/CLAUDE.md`). The Mermaid
+   flow uses the drawing conventions (shapes, colors) of `docs/diagram/ai-native-workflow.drawio`;
+   its content follows the commands, not the drawing.
 5. **Templates.** Read `.claude/rules/templates.md` first. `.claude/template/` must mirror
    what the harness generates, as that rule defines. A missing template is a finding (the
    fix adds it); so is a template that no longer matches anything generated. Templates

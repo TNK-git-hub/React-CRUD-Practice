@@ -19,7 +19,7 @@ the README to match this file, never the other way round:
 ```
 .claude/
   CLAUDE.md
-  README.md              # harness overview, Vietnamese then English: tables of commands, agents, skills and rules, current flow as a Mermaid diagram (each user decision marked as a 👤 HUMAN Gate), folder structure
+  README.md              # harness overview, Vietnamese then English: tables of commands, agents, skills and rules, current flow as a Mermaid diagram drawn with the conventions of docs/diagram/ai-native-workflow.drawio (each user decision marked as a 👤 HUMAN Gate), folder structure
   .gitignore             # ignores change-summary/event.jsonl (each machine writes its own)
   settings.json          # project permissions: denies reading .env files (common names, any folder) and Edit/Write of change-summary/event.jsonl; runs hooks/protect-env.sh and hooks/log-event.sh (PostToolUse, SessionStart, InstructionsLoaded)
   hooks/
@@ -81,6 +81,8 @@ the README to match this file, never the other way round:
     harness-update/
       SKILL.md           # used on every harness change: re-checks the harness, syncs related spots (e.g. this layout), and writes the harness log and its line in change-summary/harness.jsonl; hidden from the / menu
 docs/
+  diagram/
+    ai-native-workflow.drawio  # hand drawing of the workflow: the README Mermaid flow uses its drawing conventions (shapes, colors); its content follows the commands
   requirements/          # the developer puts the customer's requirements here
 ```
 
