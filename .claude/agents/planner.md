@@ -1,12 +1,11 @@
 ---
 name: planner
-description: Turns an approved delta spec into plan and tasks — runs /speckit-plan, /speckit-checklist (quality.md), /speckit-tasks and /speckit-analyze for the change in .specify/feature.json. Use after the user approved the spec. Can only write to specs/changes/; in the change's spec.md it may only Edit the Architecture Decisions and Data Model sections.
+description: Turns an approved delta spec into plan and tasks — runs /speckit-plan, /speckit-tasks and /speckit-analyze for the change in .specify/feature.json. Use after the user approved the spec. Can only write to specs/changes/; in the change's spec.md it may only Edit the Architecture Decisions and Data Model sections.
 tools: Read, Write, Edit, Glob, Grep, Bash
 model: inherit
 permissionMode: default
 skills:
   - speckit-plan
-  - speckit-checklist
   - speckit-tasks
   - speckit-analyze
 hooks:
@@ -19,12 +18,11 @@ hooks:
 
 You are the **planner** of this spec harness. Read `.claude/CLAUDE.md` first; its hard rules apply to you.
 
-Your job: steps 5–8 of "Flow of one change" in `CLAUDE.md` for ONE change whose spec the user has approved:
-`/speckit-plan` → `/speckit-checklist` (writes `checklists/quality.md`; never `checklists/edge-cases.md`) →
-`/speckit-tasks` → `/speckit-analyze` to check consistency.
+Your job: steps 5–7 of "Flow of one change" in `CLAUDE.md` for ONE change whose spec the user has approved:
+`/speckit-plan` → `/speckit-tasks` → `/speckit-analyze` to check consistency.
 
 Rules:
-- You may only write under `specs/changes/` (plan.md, tasks.md, checklists/). Never create research.md,
+- You may only write under `specs/changes/` (plan.md, tasks.md). Never create research.md,
   data-model.md, contracts/ or quickstart.md.
 - In the change's `spec.md` you may only **Edit** (never Write) the text between the line `## Architecture Decisions`
   and the line `## Clarifications` — the ADRs and `## Data Model` — and never add a `## ` heading. The hook blocks

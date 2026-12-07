@@ -33,7 +33,7 @@ flowchart TD
         S1 --> S2["🧑 /speckit-clarify<br/>you answer the questions"]
         S2 --> S3["/spec-edge-cases<br/>scenario IDs, P1-P3"]
         S3 --> A1["🧑 approval.py approve --gate spec<br/>(your own terminal)"]
-        A1 --> P1["/speckit-plan, /speckit-checklist,<br/>/speckit-tasks, /speckit-analyze"]
+        A1 --> P1["/speckit-plan, /speckit-tasks,<br/>/speckit-analyze"]
         P1 --> A2["🧑 approval.py approve --gate plan<br/>(your own terminal)"]
         A2 --> H1["🧑 claude --agent private-test-writer<br/>hidden tests in test/private"]
     end
@@ -151,7 +151,7 @@ Example: change `001-example`, tasks `T001,T002`. Who: **you** (you type it), **
 | 2 | you | `/speckit-clarify` (main session only) | at most 5 questions answered, answers in `## Clarifications` |
 | 3 | you / Claude | `/spec-edge-cases` | scenarios `ABC-001-S1…` in `spec.md`, `checklists/edge-cases.md` |
 | 4 | **you, own terminal** | `python3 .specify/scripts/approval.py approve --change 001-example --gate spec` | asks y/N; writes `approval.json` + `.approved/`, sets `status: approved` |
-| 5 | you / Claude | `/speckit-plan`, `/speckit-checklist`, `/speckit-tasks`, `/speckit-analyze` | `plan.md`, `checklists/quality.md`, `tasks.md`; analyze reports no CRITICAL |
+| 5 | you / Claude | `/speckit-plan`, `/speckit-tasks`, `/speckit-analyze` | `plan.md`, `tasks.md`; analyze reports no CRITICAL |
 | 6 | **you, own terminal** | `python3 .specify/scripts/approval.py approve --change 001-example --gate plan` | gate plan recorded (prints a count when hidden tests became stale) |
 | 7 | **you, own session** | `claude --agent private-test-writer` | new files `<package>/test/private/001-example/<REQ-ID>.test.ts` |
 | 8 | Claude | `python3 .specify/scripts/approval.py verify --change 001-example` and `python3 .specify/scripts/spec_check.py --stage spec --change 001-example` | both exit 0; commit `specs/changes/001-example/` on branch `001-example` (no PR yet) |
@@ -219,7 +219,7 @@ specs/
     spec.md                           delta spec (ADDED / MODIFIED / REMOVED / RENAMED / MOVED, scenarios, ADRs, Data Model)
     plan.md                           plan with Test Strategy and Quickstart
     tasks.md                          tasks, each listing its scenario IDs
-    checklists/                       edge-cases.md (/spec-edge-cases), quality.md (/speckit-checklist)
+    checklists/                       requirements.md (/speckit-specify), edge-cases.md (/spec-edge-cases); quality.md only if /speckit-checklist is run by hand
     approval.json                     sha256 per approved gate (written only by approval.py approve)
     .approved/<gate>/                 normalized copy of what was approved (verify prints a diff against it)
   archive/NNN-<name>/               changes already merged into capabilities/
@@ -261,7 +261,7 @@ ci/                           local-ci.sh (the pipeline of `pnpm ci:local`)
 | --- | --- |
 | `/spec-bootstrap`, `/spec-archive <change>` | **you only** (Claude cannot invoke them) |
 | `/speckit-clarify` | you, in the main session (it asks you questions) |
-| `/speckit-specify`, `/spec-edge-cases`, `/speckit-plan`, `/speckit-checklist`, `/speckit-tasks`, `/speckit-analyze`, `/speckit-constitution` | you or Claude |
+| `/speckit-specify`, `/spec-edge-cases`, `/speckit-plan`, `/speckit-tasks`, `/speckit-analyze`, `/speckit-constitution`, `/speckit-checklist` (optional, not in the default flow) | you or Claude |
 | `/dispatch-agents`, `/bug-fix-flow` | you or Claude |
 
 **Scripts** (from the repo root)

@@ -372,7 +372,7 @@ Tell the user:
 - The checklist result.
 - Rows appended to `specs/_system/` (Features table, traceability, glossary), if any.
 - Next steps per `CLAUDE.md`: `/speckit-clarify` (main session) → `/spec-edge-cases` →
-  stop and wait for spec approval → `/speckit-plan` → `/speckit-checklist` (`checklists/quality.md`) →
+  stop and wait for spec approval → `/speckit-plan` →
   `/speckit-tasks` → `/speckit-analyze` → stop and wait for plan + tasks approval → handoff.
 
 ## Done When
