@@ -1,9 +1,6 @@
 ---
 description: Plan one change of the spec harness - plan.md (Technical Context, Constitution Check, Test Strategy, Quickstart) plus the Architecture Decisions and Data Model sections of the change's spec.md.
 handoffs:
-  - label: Create Checklist
-    agent: speckit.checklist
-    prompt: Create the quality checklist (checklists/quality.md) for the plan
   - label: Create Tasks
     agent: speckit.tasks
     prompt: Break the plan into tasks
@@ -151,8 +148,7 @@ Check if `.specify/extensions.yml` exists in the project root.
 
 Report: branch, IMPL_PLAN path, the ADR IDs written into spec.md (title + decision, one line each), whether
 `## Data Model` records a data change, the stack / type-checking mode (first change), open NEEDS CLARIFICATION, and the
-next steps per `.claude/CLAUDE.md`: `__SPECKIT_COMMAND_CHECKLIST__` (`checklists/quality.md`) →
-`__SPECKIT_COMMAND_TASKS__` → `__SPECKIT_COMMAND_ANALYZE__` → stop and wait for the user to approve plan and tasks.
+next steps per `.claude/CLAUDE.md`: `__SPECKIT_COMMAND_TASKS__` → `__SPECKIT_COMMAND_ANALYZE__` → stop and wait for the user to approve plan and tasks.
 
 ## Phases
 

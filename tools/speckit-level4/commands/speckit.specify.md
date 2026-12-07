@@ -371,7 +371,7 @@ Tell the user:
 - The checklist result.
 - Rows appended to `specs/_system/` (Features table, traceability, glossary), if any.
 - Next steps per `CLAUDE.md`: `__SPECKIT_COMMAND_CLARIFY__` (main session) → `/spec-edge-cases` →
-  stop and wait for spec approval → `__SPECKIT_COMMAND_PLAN__` → `__SPECKIT_COMMAND_CHECKLIST__` (`checklists/quality.md`) →
+  stop and wait for spec approval → `__SPECKIT_COMMAND_PLAN__` →
   `__SPECKIT_COMMAND_TASKS__` → `__SPECKIT_COMMAND_ANALYZE__` → stop and wait for plan + tasks approval → handoff.
 
 ## Done When

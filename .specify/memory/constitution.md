@@ -104,8 +104,8 @@ naming the base branch in one place keeps the harness portable between branches.
 ## Development workflow & quality gates
 
 - Flow of one change: specify → clarify → edge cases → **user approves spec** → plan →
-  checklist → tasks → analyze → **user approves plan & tasks** → handoff to the CODE and TEST
-  harnesses → archive → PR.
+  tasks → analyze → **user approves plan & tasks** → handoff to the CODE and TEST harnesses →
+  archive → PR.
 - Gates before opening a PR (all MUST pass):
   1. Every scenario in the delta spec has a test carrying exactly that scenario ID (Principle I).
   2. The stack's test suite is green.
@@ -132,4 +132,4 @@ naming the base branch in one place keeps the harness portable between branches.
   justified and explicitly accepted by the reviewer in the PR.
 - Day-to-day operating guidance for the agent: `.claude/CLAUDE.md`.
 
-**Version**: 1.4.0 | **Ratified**: 2026-11-11 | **Last Amended**: 2026-11-15
+**Version**: 1.5.0 | **Ratified**: 2026-11-11 | **Last Amended**: 2026-12-07

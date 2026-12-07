@@ -128,15 +128,10 @@ requirement, and declares any other feature it finds the behavior in. `/speckit-
    runner and commands, environment, naming, test level per scenario type, data safety — and `## Quickstart`) plus
    `## Architecture Decisions` (ADRs) and `## Data Model` in `spec.md`. No research.md, data-model.md, contracts/ or
    quickstart.md.
-6. `/speckit-checklist` → `checklists/quality.md`. The default checklist name is `quality.md`; never write to
-   `checklists/edge-cases.md` (it belongs to `/spec-edge-cases`). Reviewing `quality.md`: **every decision added to
-   the spec while resolving an item** (a rule in the details, a Clarifications answer) **comes with a scenario** — a
-   new `<ID>-S<n>`, its row in `## Edge Cases & Error Handling` and in Traceability — or names the existing scenario
-   that already tests it. A decision without a scenario has no test.
-7. `/speckit-tasks` → `tasks.md` from `.specify/templates/overrides/tasks-template.md`: no test tasks, every task lists
+6. `/speckit-tasks` → `tasks.md` from `.specify/templates/overrides/tasks-template.md`: no test tasks, every task lists
    `Scenarios: <ID,…>`, every scenario of `spec.md` belongs to at least one task.
-8. `/speckit-analyze` → fix CRITICAL findings in plan / tasks (spec problems: stop and report).
-9. **STOP — wait for the user to approve plan and tasks.** The user runs, in their own terminal,
+7. `/speckit-analyze` → fix CRITICAL findings in plan / tasks (spec problems: stop and report).
+8. **STOP — wait for the user to approve plan and tasks.** The user runs, in their own terminal,
    `python3 .specify/scripts/approval.py approve --change <change> --gate plan` (hashes `spec.md` + `plan.md` +
    `tasks.md`; refused while the spec gate is missing or no longer matches: approve the spec again first).
    **Hidden tests made stale** (change with `MODIFIED` / `REMOVED` requirements; approve prints a reminder with the
@@ -148,10 +143,14 @@ after a warning; quarantine moves them to
    `<package>/test/private/_stale/<change>/`, never deletes; `restore` moves them back), then has `private-test-writer`
    write new ones for the ADDED / MODIFIED requirements (one file per requirement). No agent runs `private_tests.py`
    (`guard.mjs` blocks it); `dispatch.sh` never copies `_stale/`.
-10. **HANDOFF** (see "Handoff"): `python3 .specify/scripts/approval.py verify --change <change>` and
-    `python3 .specify/scripts/spec_check.py --stage spec --change <change>` pass;
-    commit the change folder (with `approval.json` and `.approved/`) on branch `NNN-<name>`. Do not open the PR yet:
-    code and tests come first.
+9. **HANDOFF** (see "Handoff"): `python3 .specify/scripts/approval.py verify --change <change>` and
+   `python3 .specify/scripts/spec_check.py --stage spec --change <change>` pass;
+   commit the change folder (with `approval.json` and `.approved/`) on branch `NNN-<name>`. Do not open the PR yet:
+   code and tests come first.
+
+Optional, not part of the default flow: a person may run `/speckit-checklist` by hand (default file
+`checklists/quality.md`; never `checklists/edge-cases.md`, which belongs to `/spec-edge-cases`). No gate hashes it and
+no downstream agent reads it; a decision it adds to `spec.md` follows the decision → scenario hard rule.
 
 Do not use `specify workflow run speckit`: the core workflow still has an implement step.
 
@@ -163,7 +162,7 @@ CI (`ci` + `spec-check --stage spec`) → review → merge. Gate run locally fir
 
 ## Handoff
 
-The SPEC harness ends at step 10. What each downstream harness reads from `specs/changes/NNN-<name>/`:
+The SPEC harness ends at step 9. What each downstream harness reads from `specs/changes/NNN-<name>/`:
 
 | Harness | Reads |
 | --- | --- |
@@ -203,6 +202,9 @@ clarify / spec round. `/spec-archive` runs only after the CODE and TEST harnesse
   the capability is missing it — stop and report; do not point into the archive.
 - The planner may change the change's `spec.md` only by Edit between `## Architecture Decisions` and `## Clarifications`
   (ADRs, Data Model), never by Write; its hook (`allow_paths.py`, `edit-section:` rule) blocks everything else.
+- Every decision added to a change's `spec.md` (a rule in the details, a Clarifications answer, a resolved checklist
+  or analyze item) comes with a scenario — a new `<ID>-S<n>`, its row in `## Edge Cases & Error Handling` and in
+  Traceability — or names the existing scenario that already tests it. A decision without a scenario has no test.
 - Spec wrong or incomplete during plan / tasks: stop and report; never edit the spec to match the plan.
 - Red test: fix the code, never edit the test to make it green.
 - Never invent limits, numbers or permissions: mark unclear points `[NEEDS CLARIFICATION]`.

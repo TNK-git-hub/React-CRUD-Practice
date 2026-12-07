@@ -153,8 +153,7 @@ Check if `.specify/extensions.yml` exists in the project root.
 
 Report: branch, IMPL_PLAN path, the ADR IDs written into spec.md (title + decision, one line each), whether
 `## Data Model` records a data change, the stack / type-checking mode (first change), open NEEDS CLARIFICATION, and the
-next steps per `.claude/CLAUDE.md`: `/speckit-checklist` (`checklists/quality.md`) →
-`/speckit-tasks` → `/speckit-analyze` → stop and wait for the user to approve plan and tasks.
+next steps per `.claude/CLAUDE.md`: `/speckit-tasks` → `/speckit-analyze` → stop and wait for the user to approve plan and tasks.
 
 ## Phases
 

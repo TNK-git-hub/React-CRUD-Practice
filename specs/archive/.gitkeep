@@ -9,7 +9,8 @@
 #     ├── plan.md
 #     ├── tasks.md
 #     └── checklists/
-#         ├── quality.md
-#         └── edge-cases.md
+#         ├── requirements.md
+#         ├── edge-cases.md
+#         └── quality.md          (tuỳ chọn, chỉ khi đã chạy /speckit-checklist bằng tay)
 #
 # Sửa tay ở đây là sai: muốn đổi hành vi thì mở change mới trong specs/changes/.
