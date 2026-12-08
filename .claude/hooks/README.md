@@ -31,6 +31,13 @@ node "$CLAUDE_PROJECT_DIR/.claude/hooks/guard.mjs" || exit 2
   permission checks: a crash skips the gate but grants no access, so they have no `|| exit 2`. On a Stop hook it
   would even keep the agent from stopping on every attempt, since a script that cannot run never reaches its own
   `stop_hook_active` check.
+- Only exit 2 blocks a stop, so a gate can also vanish without a word: if the file a Stop command runs is missing
+  (exit 127, e.g. renamed or deleted) or has lost its exec bit (exit 126), Claude Code reports a hook error and lets
+  the stop through. `test_gate_shared.py` (`StopCallersTest`) guards against that: the Stop command of
+  `settings.json` and the frontmatter Stop command of `code-writer.md` must each run a file that exists, is tracked
+  by git with mode `100755` and is executable. Its `SharedBlocksTest` keeps the blocks both gates share
+  (`stop_hook_active`, the python3 check, the pod signal, the app marker, the nothing-changed check) identical, so a
+  fix to one gate is not forgotten in the other.
 - Claude Code reads the `hooks` section of `settings.json` when a session starts: a change to it takes effect in the
   next session. A change to a hook's file is live at once (next section).
 
