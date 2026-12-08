@@ -23,9 +23,11 @@ work). Per commit, the files it adds / modifies / deletes (no rename detection: 
      c. the test files of the test area that the RED commit adds / modifies, run at the RED commit per package:
         `cd <pkg> && <stack.commands.runFiles>` with {files} = the files relative to pkg and {report} = a temporary
         report (ts-pnpm-vitest: `pnpm exec vitest run <files> --reporter=default --reporter=json
-        --outputFile.json=<tmp>`, the files of run_new_tests in k8s/agents/run.sh). Read from the report only
-        (stack_adapter.parse_report): a package without a report (or whose report lists no test file) -> FAIL
-        "could not run"; no failed file in any package (stack_adapter.is_red) -> FAIL "new tests already pass before
+        --outputFile.json=<tmp>`, the command of the pod's RED gate: run.sh red_run -> stack_adapter.py red). Read from the report only
+        (stack_adapter.red_state, the same rule as the pod's RED gate): a package without a report, whose report
+        lists no test file or fewer test files than it was given (the runner's config left some out), or whose run
+        took longer than stack_adapter.DEFAULT_RED_TIMEOUT seconds -> FAIL "could not run"; no failed file in any
+        package (stack_adapter.is_red) -> FAIL "new tests already pass before
         the code change", or, when some tests could not run at all, FAIL "new tests do not run". What counts as a
         failed file is the runner's: vitest, a file in status "failed" (a file that fails to load counts: importing a
         module that does not exist yet is a valid RED); pytest, a failing assertion or a collection error of
@@ -163,24 +165,12 @@ def kinds(c: Commit, areas: Areas) -> str:
     return ",".join(k) or "empty"
 
 
-def read_report(runner: str, path: Path) -> tuple:
-    """(state, counts) from a report of `runner` (stack_adapter.parse_report): state fail (stack_adapter.is_red: a
-    failed file), load-error (not RED, but some tests could not run at all: pytest only, a vitest load error is a
-    failed file), pass, or not-run (no report, unreadable, or no test file in it)."""
-    report = sa.parse_report(runner, path)
-    if report is None:
-        return "not-run", f"no {sa.REPORT_SHORT[runner]}"
-    if not report["files"]:
-        return "not-run", f"the {sa.REPORT_SHORT[runner]} lists no test file"
-    failed = report["failed"]
-    passed = report["passed"]
-    counts = (f"files {report['failedFiles']} failed / {report['files']}; tests {'?' if failed is None else failed} "
-              f"failed, {'?' if passed is None else passed} passed")
-    if runner != "vitest":
-        counts += f"; load errors {report['loadErrors']}"
-    if sa.is_red(report):
-        return "fail", counts
-    return ("load-error" if report["loadErrors"] else "pass"), counts
+def read_report(runner: str, path: Path, expected: int | None = None) -> tuple:
+    """(state, counts) from a report of `runner`: stack_adapter.red_state, the one RED rule of CI and the pod. State
+    fail (a failed file), load-error (not RED, but some tests could not run at all: pytest only, a vitest load error
+    is a failed file), pass, or not-run (no report, unreadable, no test file in it, or fewer test files than the
+    `expected` ones given to the runner)."""
+    return sa.red_state(runner, path, expected)
 
 
 def tail(text: str, n: int) -> str:
@@ -188,16 +178,17 @@ def tail(text: str, n: int) -> str:
 
 
 def profile_runner(stack: dict):
-    """The default runner: stack.commands.runFiles in the package folder (stack_adapter.run_files)."""
+    """The default runner: stack.commands.runFiles in the package folder (stack_adapter.run_files), killed after
+    stack_adapter.DEFAULT_RED_TIMEOUT seconds (its report is then deleted: not-run)."""
     def run(wt: Path, pkg: str, files: list, report: Path, env: dict) -> str:
-        return sa.run_files(stack, wt / pkg, files, report, env)
+        return sa.run_files(stack, wt / pkg, files, report, env, timeout=sa.DEFAULT_RED_TIMEOUT)
     return run
 
 
 def run_tests(root: Path, red: Commit, by_pkg: dict, stack: dict, runner, out) -> tuple:
     """Run the RED commit's test files in a temporary worktree.
     Returns ({pkg: pass|fail|load-error|not-run}, error or "")."""
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_OAUTH_TOKEN"}
+    env = {k: v for k, v in os.environ.items() if k != sa.TOKEN_VAR}
     tmp = Path(tempfile.mkdtemp(prefix="red-check-"))
     wt = tmp / "wt"
     results = {}
@@ -218,7 +209,7 @@ def run_tests(root: Path, red: Commit, by_pkg: dict, stack: dict, runner, out) -
         for pkg, files in by_pkg.items():
             report = tmp / f"report-{pkg}{sa.REPORT_SUFFIX[kind]}"
             output = runner(wt, pkg, files, report, env)
-            state, counts = read_report(kind, report)
+            state, counts = read_report(kind, report, len(files))
             results[pkg] = state
             if state == "not-run":
                 print(f"{pkg}: {len(files)} file(s): COULD NOT RUN ({counts})\n{tail(output, 15)}", file=out)
@@ -302,7 +293,8 @@ def check(root: Path, base: str, head: str, runner=None, out=None) -> int:
     not_run = [p for p, r in results.items() if r == "not-run"]
     if not_run:
         return verdict(False, f"could not run the new tests of {', '.join(not_run)} at the RED commit {red.short} "
-                              f"(no {sa.REPORT_LABEL[areas.stack['runner']]})")
+                              f"(no {sa.REPORT_LABEL[areas.stack['runner']]}, one without a test file, test files "
+                              "the runner did not run, or a timeout: see the package line above)")
     if not any(r == "fail" for r in results.values()):
         load = [p for p, r in results.items() if r == "load-error"]
         if load:
