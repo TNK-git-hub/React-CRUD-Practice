@@ -158,7 +158,9 @@ After the handoff (other harnesses, not this one): CODE + TEST harnesses (`k8s/a
 [--tasks ...]`, see `k8s/agents/README.md`) → `/spec-archive <change>` in the main session (merges into
 `capabilities/`, moves the change to `archive/`) → PR into the base branch →
 CI (`ci` + `spec-check --stage spec`) → review → merge. Gate run locally first:
-`python3 .specify/scripts/spec_check.py --stage archive --change <change>` (adds the archived-change and test checks).
+`python3 .specify/scripts/spec_check.py --stage archive --change <change>` (adds the archived-change and test checks;
+a scenario counts as tested by the rule of `.specify/scripts/scenario_coverage.py`, the same as the pod's scenario gate:
+see "Test conventions" in the root `CLAUDE.md`; e2e tests do not count, a known limit).
 
 ## Handoff
 

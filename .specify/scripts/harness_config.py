@@ -15,8 +15,10 @@ Keys of `get`:
   pod.agentAreas            = areas.src + areas.testPublic    (what a pod branch may change; collect.sh)
   interactive.testWritable  = areas.testPublic + areas.testE2e (test-writer in the interactive session; guard.mjs)
   testFile                  = stack.testFile (run.sh, dispatch.sh, red_check.py, private_tests.py, guard.mjs)
-  scenarioTestCall          = stack.scenarioTestCall: regex of a test call up to the quote before the scenario ID
-                            (run.sh scenario_gate: grep -E "<this><ID>([^0-9]|$)"; private_tests.py)
+  scenarioTestCall          = stack.scenarioTestCall: regex of a test call up to the quote before the scenario ID.
+                            UNUSED: run.sh, spec_check.py and private_tests.py now use scenario_coverage.py (one
+                            rule, by stack.runner). The key stays required (guard.mjs checks it) until a later
+                            change removes it with a staged guard rollout.
   stack.<path>              any value of the stack profile, e.g. stack.appMarker, stack.runner,
                             stack.commands.gate.0.label (a list index is a number)
 
@@ -217,7 +219,7 @@ def check_stack(stack: object, packages: list) -> None:
     if not isinstance(marker, str) or not AREA_RE.match(marker) or any(s in (".", "..") for s in marker.split("/")):
         raise _err("stack.appMarker", "must be a relative path without '.', '..' or a trailing '/'")
     _check_regex("stack.testFile", stack["testFile"])
-    _check_regex("stack.scenarioTestCall", stack["scenarioTestCall"])
+    _check_regex("stack.scenarioTestCall", stack["scenarioTestCall"])  # unused (scenario_coverage.py), still checked
     _check_regex("stack.reqFromFileName", stack["reqFromFileName"], group="req")
     cmds = _check_keys("stack.commands", stack["commands"], COMMAND_KEYS)
     w = "stack.commands"

@@ -59,6 +59,8 @@ dependency (`package.json` is a harness file): use what is installed.
 - Do not read, edit or create files in `test/private/`.
 - Mock only slow or external things (HTTP, DB, Redis). Do not assert on mocks.
 - Do not change production code to make a test pass. If you suspect a bug, report it with evidence.
+- What makes a scenario count as tested (one rule, `.specify/scripts/scenario_coverage.py`, used by the pod's scenario gate, `spec_check.py --stage archive` and `private_tests.py`): a test in `<package>/test/public/`, in a file matching `stack.testFile`, whose name STARTS with the scenario ID: an `it(...)` / `test(...)` call whose last argument is a function (arrow, function expression or identifier), or a `describe(...)` that holds at least one such test (pytest: `@pytest.mark.scenario("<ID>")` on a `def test*`). It does not count when the ID is only in a comment, in another string, in a helper file, or after other text in the name; nor for `.skip`, `.todo`, `.fails`, `.skipIf`, `.runIf`, an options object with a `skip` / `todo` / `fails` / `skipIf` / `runIf` key, `xit` / `xtest` / `xdescribe`, a call whose last argument is not a function (`test('ID')`, `test('ID', { timeout: 5 })`, `test('ID', undefined)`: Vitest reports them as todo), an empty describe, or anything inside a skipped describe. Policy: the reader never counts a non-test that the old rule rejected, except a deliberately built JSX text that reads like a call; it does count real tests the old line-based grep missed (multi-line calls, comments before the name, multi-line `.each` tables). A file the reader cannot parse (also: a bracket left open) counts for nothing and is named in the report: in a `.test.tsx`, keep JSX text that holds a quote (`<p>Don't</p>`) or `//` (a URL) in a string literal.
+- Known limit: tests in `frontend/test/e2e/` (browser tests, allowed by the constitution) do not count for scenario coverage: CI does not run them. A scenario needs a test in `test/public/` as well.
 
 ## Agent workflow
 - The main session only orchestrates: it assigns work to subagents and collects their results. It does not edit `src/` or `test/` itself (the hook `.claude/hooks/guard.mjs` blocks it).
@@ -86,7 +88,7 @@ dependency (`package.json` is a harness file): use what is installed.
 - Layout of `specs/`: `_system/`, `capabilities/<domain>/<feature>/` (one living spec per feature; `states.md`, `rules.md`, `history.md` shared at domain level), `changes/NNN-<feature>/` (spec.md, plan.md, tasks.md, checklists/), `archive/`. Each folder is described in its `.gitkeep`.
 - CODE agents read `spec.md` (requirement details, `## Architecture Decisions`, `## Data Model`), `plan.md`, `tasks.md`. TEST agents read the scenarios, `## Edge Cases & Error Handling`, the NFR Verification column of `spec.md`, `checklists/edge-cases.md`, `## Test Strategy` of `plan.md`.
 - No agent edits `specs/`. Spec wrong or incomplete: write `SPEC_PROBLEM: <file> <section> <reason>`, go back to the spec harness.
-- The name of every test starts with a scenario ID, e.g. `it('ABC-003-S2 ...')`.
+- The name of every test starts with a scenario ID, e.g. `it('ABC-003-S2 ...')`. What counts as a test of a scenario: "Test conventions" above.
 - Dispatching to agents in a pod: `dispatch.sh ... --change NNN-<feature> [--tasks T001,T002]` (`k8s/agents/README.md`, section "Working from a spec").
 
 ## CI

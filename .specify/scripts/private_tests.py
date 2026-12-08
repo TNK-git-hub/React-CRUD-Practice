@@ -14,8 +14,9 @@ Which change: the MODIFIED / REMOVED requirement IDs of specs/changes/<change>/s
 once archived), read with the heading parser of spec_check.py (`#### MODIFIED <ID>` / `#### REMOVED <ID>`; RENAMED and
 MOVED keep the behaviour, so they do not count).
 Test files: the files whose name matches stack.testFile of the stack profile in .claude/harness.json. A test file ->
-the requirements of the scenario IDs in its test calls (stack.scenarioTestCall, the regex of run.sh's scenario_gate:
-describe / it / test names for vitest, @pytest.mark.scenario("<ID>") for pytest) plus the requirement of its name
+the requirements of the scenario IDs of its tests (scenario_coverage.ids_in_text, the rule of run.sh's scenario gate
+and spec_check: describe / it / test names for vitest, @pytest.mark.scenario("<ID>") on a test for pytest; comments,
+other strings, skipped / todo tests do not count; a file it cannot parse gives none) plus the requirement of its name
 (stack.reqFromFileName: `<REQ-ID>[-n].test.ts(x)` for vitest, `<req_id>[_n]_test.py` for pytest; the group "req" is
 upper-cased with "_" -> "-", e.g. abc_003_test.py -> ABC-003). State:
   unaffected  none of them is MODIFIED or REMOVED by the change
@@ -41,6 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness_config  # noqa: E402  (the hidden test folders and the stack profile: test files, test calls, file names)
+import scenario_coverage  # noqa: E402  (the scenario IDs of a test file: one rule with run.sh and spec_check)
 import spec_check  # noqa: E402  (the delta heading parser)
 
 STALE_DIR = "_stale"
@@ -98,11 +100,6 @@ def private_roots(root: Path) -> list[str]:
     return harness_config.get(config(root), "areas.testPrivate")
 
 
-def scenario_re(cfg: dict) -> re.Pattern:
-    """A scenario ID in a test call of the stack (stack.scenarioTestCall + the ID)."""
-    return re.compile(harness_config.get(cfg, "scenarioTestCall") + rf"(?P<sid>{spec_check.REQ_ID}-S\d+)(?![0-9])")
-
-
 def req_from_file_name(cfg: dict, name: str) -> str | None:
     """The requirement ID of a test file name (stack.reqFromFileName; "req" upper-cased, "_" -> "-"), or None."""
     m = re.match(harness_config.get(cfg, "stack.reqFromFileName"), name)
@@ -129,9 +126,28 @@ def test_files(root: Path) -> list[tuple[str, Path]]:
     return out
 
 
+def scenario_ids(f: Path, cfg: dict) -> set[str]:
+    """Scenario IDs of the tests of a hidden test file: the rule of scenario_coverage.py (the pod's scenario gate and
+    spec_check use the same). A file it cannot parse gives none (its requirement then comes from its name only)."""
+    try:
+        return scenario_coverage.ids_in_text(f.read_text(encoding="utf-8"), cfg["stack"]["runner"])
+    except (scenario_coverage.ParseError, UnicodeDecodeError, RecursionError):
+        return set()
+
+
+def not_parsed(root: Path) -> list[str]:
+    """Paths of the hidden test files scenario_coverage.py cannot parse (named by `stale`; never their content)."""
+    cfg, out = config(root), []
+    for _, f in test_files(root):
+        try:
+            scenario_coverage.ids_in_text(f.read_text(encoding="utf-8"), cfg["stack"]["runner"])
+        except (scenario_coverage.ParseError, UnicodeDecodeError, RecursionError):
+            out.append(f.relative_to(root).as_posix())
+    return out
+
+
 def file_reqs(f: Path, cfg: dict) -> set[str]:
-    text = f.read_text(encoding="utf-8", errors="replace")
-    reqs = {re.sub(r"-S\d+$", "", m.group("sid")) for m in scenario_re(cfg).finditer(text)}
+    reqs = {re.sub(r"-S\d+$", "", sid) for sid in scenario_ids(f, cfg)}
     req = req_from_file_name(cfg, f.name)
     if req:
         reqs.add(req)
@@ -273,6 +289,8 @@ def main(argv: list[str] | None = None) -> int:
             ids = delta_ids(root, args.change)
             print(f"Change {args.change}: MODIFIED {sorted(ids['MODIFIED']) or '-'}, REMOVED {sorted(ids['REMOVED']) or '-'}")
             print_table(classify(root, args.change), hint=True)
+            for path in not_parsed(root):
+                print(f"  not parsed (scenario IDs not read, requirement from the file name only): {path}")
             return 0
         if args.command == "quarantine":
             entries = classify(root, args.change)

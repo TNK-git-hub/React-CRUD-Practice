@@ -184,7 +184,7 @@ class SpecCheckTest(unittest.TestCase):
         self.write(CAT, SPEC)
         self.write("specs/capabilities/products/history.md", HISTORY.format(removed="| _(none yet)_ | | | | |"))
         self.write(f"specs/archive/{CHANGE}/spec.md", "---\nkind: delta\n---\n#### ADDED PROD-001: x\n")
-        self.write("tests/products/create.test.ts", TEST)
+        self.write("backend/test/public/products/create.test.ts", TEST)
         # the test folders searched for scenario IDs come from the agent areas: the repo's own config
         self.write(".claude/harness.json", (Path(__file__).resolve().parents[2] / ".claude/harness.json").read_text())
 
@@ -235,7 +235,7 @@ class SpecCheckTest(unittest.TestCase):
         self.assertIn("cannot find the test folders: .claude/harness.json not found", out)
 
     def test_pr_b_missing_test(self) -> None:
-        self.write("tests/products/create.test.ts", 'test("PROD-001-S1 creates", () => {});\n')
+        self.write("backend/test/public/products/create.test.ts", 'test("PROD-001-S1 creates", () => {});\n')
         code, out = self.run_check()
         self.assertEqual(code, 1)
         self.assertIn("scenario PROD-001-S2", out)
@@ -266,10 +266,38 @@ class SpecCheckTest(unittest.TestCase):
         self.assertIn("reuses an ID removed", out)
 
     def test_s1_not_satisfied_by_s10(self) -> None:
-        self.write("tests/products/create.test.ts", 'test("PROD-001-S10 x")\ntest("PROD-001-S2 y")\n')
+        self.write("backend/test/public/products/create.test.ts", 'test("PROD-001-S10 x", () => {})\ntest("PROD-001-S2 y", () => {})\n')
         code, out = self.run_check()
         self.assertEqual(code, 1)
         self.assertIn("scenario PROD-001-S1 ", out)
+
+    def test_test_call_without_a_function_is_todo_and_does_not_count(self) -> None:
+        # bug caught: the old rule (any mention in any file) counted `test("ID")`, which vitest reports as "todo"
+        self.write("backend/test/public/products/create.test.ts",
+                   'test("PROD-001-S1 creates")\ntest("PROD-001-S2 denies staff", () => {});\n')
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("scenario PROD-001-S1 ", out)
+        self.assertNotIn("scenario PROD-001-S2 ", out)
+
+    def test_scenario_id_only_in_a_comment_or_another_file_does_not_count(self) -> None:
+        # bug caught: the old rule counted an ID in a comment, a string, a helper file or the e2e folder
+        self.write("backend/test/public/products/create.test.ts",
+                   '// PROD-001-S1 to do\nconst s = "PROD-001-S1";\ntest("PROD-001-S2 denies staff", () => {});\n')
+        self.write("backend/test/public/products/helpers.ts", 'test("PROD-001-S1 creates", () => {});\n')
+        self.write("frontend/test/e2e/create.test.ts", 'test("PROD-001-S1 creates", () => {});\n')
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("scenario PROD-001-S1 ", out)
+        self.assertNotIn("scenario PROD-001-S2 ", out)
+
+    def test_unparsable_test_file_counts_for_nothing_and_is_named(self) -> None:
+        self.write("backend/test/public/products/create.test.ts",
+                   'test("PROD-001-S1 creates", () => {});\ntest("PROD-001-S2 denies staff, () => {});\n')
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("scenario PROD-001-S1 ", out)
+        self.assertIn("not parsed, counted for nothing: backend/test/public/products/create.test.ts", out)
 
     def test_comments_are_ignored(self) -> None:
         # a scenario ID inside an HTML comment (template sample) needs no test
@@ -297,7 +325,7 @@ class SpecCheckTest(unittest.TestCase):
 
     def test_no_tests_dir(self) -> None:
         import shutil
-        shutil.rmtree(self.root / "tests")
+        shutil.rmtree(self.root / "backend/test/public")
         code, out = self.run_check()
         self.assertEqual(code, 1)
         self.assertIn("PROD-001-S1", out)
@@ -307,7 +335,7 @@ class SpecCheckTest(unittest.TestCase):
 
     def test_spec_stage_passes_and_needs_no_tests(self) -> None:
         import shutil
-        shutil.rmtree(self.root / "tests")
+        shutil.rmtree(self.root / "backend/test/public")
         code, out = self.spec_stage()
         self.assertEqual(code, 0, out)
         self.assertIn("stage spec", out)
@@ -502,7 +530,7 @@ class SpecCheckTest(unittest.TestCase):
 
     def with_listing(self) -> None:
         self.write(self.LISTING, self.LISTING_SPEC)
-        self.write("tests/products/list.test.ts", 'test("PROD-003-S1 lists")\ntest("PROD-003-S2 denies")\n')
+        self.write("backend/test/public/products/list.test.ts", 'test("PROD-003-S1 lists", () => {})\ntest("PROD-003-S2 denies", () => {})\n')
 
     def test_domain_level_spec_refused(self) -> None:
         self.write("specs/capabilities/products/spec.md", SPEC)

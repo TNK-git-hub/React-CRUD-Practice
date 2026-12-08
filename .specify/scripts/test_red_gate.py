@@ -520,6 +520,7 @@ class RunShBlockTest(TmpCase):
         write_files(self.p.root, {
             ".specify/scripts/stack_adapter.py": adapter or (SCRIPTS / "stack_adapter.py").read_text(),
             ".specify/scripts/harness_config.py": (SCRIPTS / "harness_config.py").read_text(),
+            ".specify/scripts/scenario_coverage.py": (SCRIPTS / "scenario_coverage.py").read_text(),
             ".claude/harness.json": json.dumps(CONFIG),
             "api/test/public/old.test.ts": PASS, "api/test/public/gone.test.ts": PASS, **(files or {})})
         self.git("add", "-A")
