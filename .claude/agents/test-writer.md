@@ -20,5 +20,8 @@ End with the output of the latest runs of those tests and of `typecheck:test`.
 Write the tests from the scenarios in `spec.md`: Given → input data, When → the call, Then → the assertion; expected values verbatim
 from the spec (numbers, messages, error codes). Also read `## Edge Cases & Error Handling`, `checklists/edge-cases.md`,
 the `## Test Strategy` of `plan.md`. Every test name starts with a scenario ID, e.g. `it('ABC-003-S2 rejects min > max', ...)`:
-the pipeline checks that every assigned scenario has such a test. Do not edit `specs/`; when the spec is wrong or incomplete, write a line
+the pipeline checks that every assigned scenario has such a test (the rule: "Test conventions" in the root `CLAUDE.md`; the
+last argument of the call must be the test function). In a `.test.tsx`, put JSX text that holds a quote (`<p>Don't</p>`)
+or `//` (a URL) in a string literal (`<p>{"Don't"}</p>`): otherwise the file cannot be parsed and none of its tests
+count. Do not edit `specs/`; when the spec is wrong or incomplete, write a line
 `SPEC_PROBLEM: <file> <section> <reason>`.

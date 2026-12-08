@@ -141,6 +141,13 @@ grep -rnE '\b(ADDED|MODIFIED|REMOVED|RENAMED|MOVED)\b' specs/capabilities/ specs
 python3 .specify/scripts/spec_check.py --stage archive --change <change>
 ```
 
+`--stage archive` also checks that every scenario ID of `specs/capabilities/` has a test named after it, with the rule
+of `.specify/scripts/scenario_coverage.py` (the same as the pod's scenario gate; "Test conventions" in the root
+`CLAUDE.md`): only tests in the public test folders count, whose name STARTS with the ID; an ID only in a comment, a
+string or a helper file, a skipped / todo / no-function test, an empty describe and e2e tests do not. A `NOTE not
+parsed, counted for nothing: <file>` line names a test file the reader could not parse. A scenario reported without a
+test is a gap of the CODE / TEST harnesses: stop and report it; do not edit specs or tests here to get past it.
+
 Report:
 
 1. Change archived and where to (`specs/archive/<change>/`).

@@ -27,8 +27,11 @@
      spec that matches; plan.md + tasks.md present needs a gate plan that matches
 --stage archive — after /spec-archive (CODE + TEST harnesses done): all of the above, plus
   6. for a change branch (`NNN-<name>`): specs/changes/<change>/ is gone and specs/archive/<change>/ exists
-  7. every scenario ID in specs/capabilities/ is mentioned by some file under tests/ or a public / e2e test area of
-     .claude/harness.json (areas.testPublic, areas.testE2e)
+  7. every scenario ID in specs/capabilities/ has a test named after it in the public test area of
+     .claude/harness.json (areas.testPublic), by the rule of scenario_coverage.py (the pod's scenario gate uses the
+     same): a describe / it / test call with a function whose name starts with the ID (pytest: @pytest.mark.scenario
+     on a test). Comments, other strings, skipped / todo tests and empty describes do not count; e2e tests do not
+     count (known limit); a file that cannot be parsed counts for nothing and is named (NOTE line)
 
 Exit 0 = all checks pass; exit 1 = at least one failure (each printed, also as a GitHub annotation).
 """
@@ -44,6 +47,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import approval  # noqa: E402  (same folder: the gate hashes live in one place)
 import harness_config  # noqa: E402  (same folder: the agent areas of .claude/harness.json)
+import scenario_coverage  # noqa: E402  (same folder: the one scenario-coverage rule, shared with run.sh)
 
 CHANGE_RE = re.compile(r"^\d{3}-[a-z0-9]+(?:-[a-z0-9]+)*$")
 REQ_ID = r"[A-Z]{2,5}-\d{3}"
@@ -278,34 +282,30 @@ def check_ids(req_locs: dict[str, list[str]], removed: dict[str, str], nfr_locs:
 
 
 def test_dirs(root: Path) -> tuple[str, ...]:
-    """Folders searched for scenario IDs: "tests" (the harness's own unit tests) + the public and e2e test areas of
-    .claude/harness.json. The hidden test folders are never read."""
+    """Folders whose tests count for scenario coverage: the public test area of .claude/harness.json (the rule and the
+    refusals of scenario_coverage.py; the e2e area and the hidden test folders are never read)."""
     config = harness_config.load(root)
-    return ("tests", *harness_config.get(config, "areas.testPublic"), *harness_config.get(config, "areas.testE2e"))
+    return tuple(scenario_coverage.area_folders(config, "testPublic"))
 
 
 def check_tests(root: Path, scenarios: dict[str, str]) -> list[str]:
+    """Every scenario of the capabilities has a test named after it (scenario_coverage.py: the same rule as the pod's
+    scenario gate). Files that could not be parsed count for nothing and are named on stdout."""
     try:
         dirs = test_dirs(root)
+        ids, unparsed = scenario_coverage.scan(root, harness_config.load(root), "testPublic")
     except harness_config.ConfigError as e:
         return [f"cannot find the test folders: {e}"]
-    corpus = []
-    for d in dirs:
-        tests_dir = root / d
-        if not tests_dir.is_dir():
-            continue
-        for f in sorted(tests_dir.rglob("*")):
-            if f.is_file():
-                try:
-                    corpus.append(f.read_text(encoding="utf-8"))
-                except (UnicodeDecodeError, OSError):
-                    continue
-    text = "\n".join(corpus)
+    except scenario_coverage.Refused as e:
+        return [f"scenario coverage refused: {e}"]
+    except OSError as e:
+        return [f"cannot scan the test folders: {e}"]
+    for rel, why in unparsed:
+        print(f"NOTE {scenario_coverage.UNPARSED_LINE} {rel} ({why})")
     errors = []
     for sid, loc in sorted(scenarios.items()):
-        # PROD-003-S1 must not be satisfied by PROD-003-S10
-        if not re.search(rf"(?<![A-Za-z0-9-]){re.escape(sid)}(?!\d)", text):
-            errors.append(f"scenario {sid} ({loc}) has no test: no file under {', '.join(dirs)} mentions it")
+        if sid not in ids:
+            errors.append(f"scenario {sid} ({loc}) has no test: no test under {', '.join(dirs)} is named after it")
     return errors
 
 
