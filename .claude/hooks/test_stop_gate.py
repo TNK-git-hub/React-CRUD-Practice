@@ -479,6 +479,37 @@ class CodeGateTest(GateFixture):
         self.assertIn("[code-gate] .claude/harness.json missing or invalid", err)
         self.assertFalse(self.pnpm_called())
 
+    # ---- what code-gate does NOT skip (stop-gate does) ----
+    def test_ignores_skip_stop_gate(self) -> None:
+        # bug caught: SKIP_STOP_GATE (RED step of the test-writer) moved into code-gate would switch off the
+        # code-writer's lint + typecheck + tests whenever the variable leaks into its session
+        self.with_app()
+        self.write("app.txt", "v2\n")
+        code, _ = self.run_gate(pnpm_exit=0, SKIP_STOP_GATE="1")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.pnpm_calls(), ["lint", "--filter frontend typecheck", "test"])
+        self.marker.unlink()
+        code, err = self.run_gate(SKIP_STOP_GATE="1")
+        self.assertEqual(code, 2)
+        self.assertIn("pnpm lint is failing", err)
+
+    def test_ignores_a_pending_bug_record(self) -> None:
+        # bug caught: the bug-flow skip copied into code-gate would let the code-writer report a fix as done with
+        # failing gate steps while a bug record waits for its root-cause approval
+        self.with_app()
+        self.bug_record()
+        # precondition: the record is pending, so stop-gate skips its tests here
+        self.HOOK = StopGateTest.HOOK
+        code, err = self.run_gate()
+        self.assertEqual(code, 0)
+        self.assertIn(f"[stop-gate] bug {BUG} is waiting for the user to approve the root cause", err)
+        self.assertFalse(self.pnpm_called())
+        self.HOOK = CodeGateTest.HOOK
+        code, err = self.run_gate(pnpm_exit=0)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.pnpm_calls(), ["lint", "--filter frontend typecheck", "test"])
+        self.assertNotIn("waiting for the user", err)
+
 
 if __name__ == "__main__":
     unittest.main()
