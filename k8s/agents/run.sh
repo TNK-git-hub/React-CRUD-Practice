@@ -23,7 +23,8 @@
 # specs/changes/<change>/ (layout: specs/changes/.gitkeep) is appended to the task. CODE agents read
 # spec.md + plan.md + tasks.md, TEST agents read the scenarios + edge cases + Test Strategy. Two more gates:
 #   - nobody may change specs/ (checksum, including uncommitted spec files sent through the ConfigMap)
-#   - every scenario ID of the assigned tasks must have a test whose name starts with that ID (blocks approval at REVIEW)
+#   - every scenario ID of the assigned tasks must have a test whose name starts with that ID (blocks approval at REVIEW;
+#     the rule of .specify/scripts/scenario_coverage.py, run from the BASE_SHA snapshot: scenario_gate block)
 #
 # Bug (optional, dispatch.sh --bug <id>, MODE=full): steps f-g of the bug flow (skill bug-fix-flow), after the user
 # approved the root cause and the reproduction test in their own terminal (steps a-e stay interactive):
@@ -376,26 +377,31 @@ $(tail -n 150 /tmp/ci.log | strip_colors)" "${TOOLS_CODE_WRITER[@]}"
 # The adapter loads harness_config.py by its exact path, never through sys.path (no planted package folder,
 # harness_config.*.so or stdlib-named module in the snapshot folder is imported).
 # Before every run (snap_ok + SNAP_SUM): HARNESS_SNAP is a folder, not a symlink, that holds exactly stack_adapter.py,
-# harness_config.py and harness.json, each a regular file (not a symlink), and nothing else (no folder, no other or
-# hidden file); and the checksum of those three files is the one taken at setup. Anything else: the gate is not run.
+# harness_config.py, scenario_coverage.py and harness.json, each a regular file (not a symlink), and nothing else (no
+# folder, no other or hidden file); and the checksum of those files is the one taken at setup. Anything else: the gate
+# is not run.
 # This guards the adapter only: the test runner it starts still runs in the working tree, and files git ignores there
 # (node_modules, runner caches) can still change the runner's behaviour.
 # Known limit: agents and the gate run as the same user (root) in the pod, so code an agent runs can still tamper with
 # the gate in ways no check here sees: replace python3 or other system files, or leave a process running that changes
 # the snapshot between the check and the run. The fix is separate users for agents and the gate (roadmap Phase 2).
 # Needs: BASE_SHA, RED_TIMEOUT, TEST_RE, TEST_FILE_RE; the functions noenv, fail, strip_colors.
-RED_TOOLS=(.specify/scripts/stack_adapter.py .specify/scripts/harness_config.py .claude/harness.json)
+# The snapshot also holds scenario_coverage.py, the scenario gate's rule (scenario_gate block below): the same snapshot,
+# the same checks, the same python flags.
+RED_TOOLS=(.specify/scripts/stack_adapter.py .specify/scripts/harness_config.py .specify/scripts/scenario_coverage.py
+           .claude/harness.json)
 snap_sum() {
-  (cd "$HARNESS_SNAP" 2>/dev/null && sha256sum stack_adapter.py harness_config.py harness.json 2>/dev/null) \
+  (cd "$HARNESS_SNAP" 2>/dev/null \
+    && sha256sum stack_adapter.py harness_config.py scenario_coverage.py harness.json 2>/dev/null) \
     | sha256sum | awk '{print $1}'
 }
-# snap_ok: HARNESS_SNAP holds exactly the three RED tools as regular files and nothing else (see above)
+# snap_ok: HARNESS_SNAP holds exactly the RED_TOOLS as regular files and nothing else (see above)
 snap_ok() {
   local f names
   [[ -n "${HARNESS_SNAP:-}" && -d "$HARNESS_SNAP" && ! -L "$HARNESS_SNAP" ]] || return 1
   names="$(cd "$HARNESS_SNAP" && find . -mindepth 1 -maxdepth 1 -print | LC_ALL=C sort | tr '\n' ' ')" || return 1
-  [[ "$names" == "./harness.json ./harness_config.py ./stack_adapter.py " ]] || return 1
-  for f in stack_adapter.py harness_config.py harness.json; do
+  [[ "$names" == "./harness.json ./harness_config.py ./scenario_coverage.py ./stack_adapter.py " ]] || return 1
+  for f in stack_adapter.py harness_config.py scenario_coverage.py harness.json; do
     [[ -f "$HARNESS_SNAP/$f" && ! -L "$HARNESS_SNAP/$f" ]] || return 1
   done
 }
@@ -499,28 +505,43 @@ mutation_gate() {
   MUT_OK="$ok"
 }
 
-# Every scenario ID of the task must have at least one test (describe/it/test) whose name starts with that ID, in test/public.
-# Sets SCN_OK (1/0) and writes the report to /tmp/out/scenarios.txt. No spec / no scenarios → always OK.
+# >>> scenario_gate (self-contained with the red_gate block: .specify/scripts/test_scenario_coverage.py sources both)
+# Every scenario ID of the task must have a test named after it in the public test area, by the rule of
+# .specify/scripts/scenario_coverage.py (the same rule as spec_check.py --stage archive and private_tests.py: a
+# describe / it / test call with a function whose name starts with the ID; comments, other strings, skipped / todo
+# tests and empty describes do not count; a file it cannot parse counts for nothing and is named in the report).
+# It runs the BASE_SHA snapshot of the red_gate block (snap_ok + SNAP_SUM before every run, python3 -I -B -S with the
+# pycache prefix that cannot exist), never the working tree. It passes ONLY when the module prints exactly
+# "covered N/N" (N = the number of distinct scenario IDs) and exits 0; a refusal, a crash, a changed snapshot or any
+# other output fails. Sets SCN_OK (1/0) and writes the report to SCN_REPORT (default /tmp/out/scenarios.txt).
+# No spec / no scenarios -> always OK.
+# Needs: SCENARIOS, the red_gate block (HARNESS_SNAP, snap_ok, snap_sum, SNAP_SUM), noenv.
 scenario_gate() {
-  local report=/tmp/out/scenarios.txt id missing=() found=0
-  SCN_OK=1
-  if [[ -z "$SCENARIOS" ]]; then echo "no spec scenarios for this task" > "$report"; return 0; fi
-  for id in $SCENARIOS; do
-    if grep -rqE "${SCN_CALL_RE}${id}([^0-9]|$)" "${TEST_PUBLIC_DIRS[@]}" 2>/dev/null; then
-      found=$((found + 1))
+  local report="${SCN_REPORT:-/tmp/out/scenarios.txt}" n out="" rc=0
+  SCN_OK=0
+  if [[ -z "${SCENARIOS// }" ]]; then echo "no spec scenarios for this task" > "$report"; SCN_OK=1; return 0; fi
+  # shellcheck disable=SC2086  # SCENARIOS is a space-separated list of IDs
+  n="$(printf '%s\n' $SCENARIOS | LC_ALL=C sort -u | wc -l | tr -d ' ')"
+  : > "$report"
+  if ! snap_ok || [[ "$(snap_sum)" != "${SNAP_SUM:-}" ]]; then
+    echo "scenario gate: the snapshot of the gate tools (${HARNESS_SNAP:-none}) is missing or changed since setup, or holds other files: not run" > "$report"
+  else
+    # shellcheck disable=SC2086
+    out="$(noenv python3 -I -B -S -X pycache_prefix=/dev/null/pycache "${HARNESS_SNAP}/scenario_coverage.py" check \
+      --config "${HARNESS_SNAP}/harness.json" --root "$PWD" --area testPublic --report "$report" \
+      -- $SCENARIOS 2>"${report}.err")" || rc=$?
+    [[ -s "${report}.err" ]] && cat "${report}.err" >> "$report"
+    rm -f "${report}.err"
+    if [[ "$rc" == 0 && "$out" == "covered ${n}/${n}" ]]; then
+      SCN_OK=1
     else
-      missing+=("$id")
+      [[ -s "$report" ]] || echo "scenario gate: no report" >> "$report"
+      echo "scenario gate: not passed (exit ${rc}, output '${out:0:80}', expected 'covered ${n}/${n}')" >> "$report"
     fi
-  done
-  {
-    echo "scenarios with a test named after them: ${found}/$(wc -w <<<"$SCENARIOS" | tr -d ' ')"
-    if (( ${#missing[@]} )); then
-      SCN_OK=0
-      echo "missing (no describe/it/test whose name starts with the ID): ${missing[*]}"
-    fi
-  } > "$report"
+  fi
   sed 's/^/    /' "$report"
 }
+# <<< scenario_gate
 
 verdict() { { grep -Eo 'VERDICT: (APPROVE|CHANGES)' "$1" || true; } | tail -n 1 | awk '{print $2}'; }
 
@@ -562,7 +583,6 @@ hc() { noenv python3 .specify/scripts/harness_config.py get "$@"; }
 SRC_RE="$(hc pod.codeWritable --regex)" || fail "harness.json missing or invalid (see harness_config.py above)"
 TEST_RE="$(hc pod.testWritable --regex)" || fail "harness.json missing or invalid (see harness_config.py above)"
 TEST_FILE_RE="$(hc testFile --regex)" || fail "harness.json missing or invalid (see harness_config.py above)"
-SCN_CALL_RE="$(hc scenarioTestCall --regex)" || fail "harness.json missing or invalid (see harness_config.py above)"
 PACKAGES="$(hc packages --list | paste -sd' ' -)" || fail "harness.json missing or invalid (see harness_config.py above)"
 cfg_list="$(hc pod.codeWritable --list)" || fail "harness.json missing or invalid (see harness_config.py above)"
 mapfile -t SRC_DIRS <<<"$cfg_list"
@@ -577,7 +597,7 @@ git checkout -b "${BRANCH}"
 BASE_SHA="$(git rev-parse HEAD)"
 # The RED gate's tools, from BASE_SHA, before any agent runs (red_gate block). A base branch whose stack_adapter.py has no
 # `red` command (older than this run.sh) fails here, before any agent time is spent.
-snapshot_red_tools || fail "cannot copy ${RED_TOOLS[*]} from ${BASE_SHA:0:8} for the RED gate"
+snapshot_red_tools || fail "cannot copy ${RED_TOOLS[*]} from ${BASE_SHA:0:8} for the RED and scenario gates (a base branch without scenario_coverage.py is older than this run.sh: merge the harness change into ${BASE_BRANCH} first)"
 red_adapter red --help >/dev/null 2>&1 \
   || fail "stack_adapter.py on ${BASE_BRANCH} has no 'red' command (older than this run.sh): merge the harness change into ${BASE_BRANCH} first"
 log "RED gate tools: snapshot of ${BASE_SHA:0:8} in ${HARNESS_SNAP} (timeout ${RED_TIMEOUT} s per package)"
