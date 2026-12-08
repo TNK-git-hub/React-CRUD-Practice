@@ -319,6 +319,42 @@ class RedCheckTest(unittest.TestCase):
         self.assertIn("not found at the base commit", out)
 
 
+class ExpectedFilesTest(unittest.TestCase):
+    """The shared rule (stack_adapter.red_state) in CI: a report with fewer test files than the runner was given is
+    "could not run", even when a listed file fails (the pod's RED gate applies the same rule)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.repo = Repo(Path(self._tmp.name).resolve())
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def drop_tsx(self, wt, pkg, files, report, env):
+        """A runner whose config leaves out *.test.tsx (as a vitest include of test/**/*.test.ts does)."""
+        self.repo.calls.append({"pkg": pkg, "files": list(files)})
+        data = fake_report([f for f in files if not f.endswith(".tsx")], wt / pkg)
+        report.write_text(json.dumps(data))
+        return "fake output\n"
+
+    def test_failing_file_does_not_hide_a_file_that_never_ran(self) -> None:
+        self.repo.commit("test: add", {"api/test/public/a.test.ts": FAIL, "api/test/public/b.test.tsx": FAIL})
+        self.repo.commit("feat: code", {"api/src/app.ts": "x\n"})
+        self.repo.runner = self.drop_tsx
+        code, out = self.repo.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("COULD NOT RUN (the JSON report lists 1 of 2 test files, 1 NOT RUN", out)
+        self.assertIn("FAIL: could not run the new tests of api", out)
+
+    def test_every_file_listed_is_judged_as_before(self) -> None:
+        self.repo.commit("test: add", {"api/test/public/a.test.ts": FAIL, "api/test/public/c.test.ts": PASS})
+        self.repo.commit("feat: code", {"api/src/app.ts": "x\n"})
+        self.repo.runner = self.drop_tsx
+        code, out = self.repo.check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("api: 2 file(s): some fail - files 1 failed / 2", out)
+
+
 class CliTest(unittest.TestCase):
     def test_not_a_repository_is_a_usage_error(self) -> None:
         with tempfile.TemporaryDirectory() as d, redirect_stderr(io.StringIO()) as err:
