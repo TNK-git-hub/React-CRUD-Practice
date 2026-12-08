@@ -36,7 +36,8 @@
 #     DELETEd; approval.py verify runs again before the PR
 #
 # Gates are run by the script AFTER the agent has exited, against the SHA of the commit before that step (the script keeps the SHA, out of the agent's reach):
-# whatever way the agent uses to write files (Edit, Bash, running code through vitest...), it is still caught.
+# whatever way the agent uses to write files (Edit, Bash, running code through the test runner...), it is still caught.
+# The RED gate runs .specify/scripts/stack_adapter.py (a copy taken from BASE_SHA at setup): no runner is hard-coded here.
 # The last log line is always "==> RESULT: SUCCESS artifact=ready" or "==> RESULT: FAILED reason=<reason>[ artifact=ready]"
 # (artifact=ready: the ARTIFACT block above it holds the branch; collect.sh turns it into "RESULT: ... pr=<url>").
 set -euo pipefail
@@ -48,11 +49,12 @@ MODE="${MODE:-full}"
 MAX_FIX_ATTEMPTS="${MAX_FIX_ATTEMPTS:-2}"
 REVIEW_ROUNDS="${REVIEW_ROUNDS:-2}"
 MUTATION_MIN="${MUTATION_MIN:-70}"
+RED_TIMEOUT="${RED_TIMEOUT:-600}"   # seconds per package for the RED run (stack_adapter.py red --timeout)
 
 log() { echo "==> [${JOB_ID}] $*"; }
 stage() { echo; echo "==> [${JOB_ID}] ===== $* ====="; }
 strip_colors() { sed 's/\x1b\[[0-9;]*m//g'; }
-# Commands the SCRIPT runs that execute repo code (pnpm install / ci:local, vitest, stryker, node -e, approval.py) run
+# Commands the SCRIPT runs that execute repo code (pnpm install / ci:local, the RED runner, stryker, node -e, approval.py) run
 # without the Claude token, so code written by an agent cannot read it through them. Limit: commands an agent runs
 # itself through its Bash tool still inherit the token (`claude` needs it); `claude` is called as before.
 noenv() { env -u CLAUDE_CODE_OAUTH_TOKEN "$@"; }
@@ -132,6 +134,7 @@ BRANCH_PREFIX="agent/${JOB_ID}"
 [[ -n "${TASK// }" ]] || fail "empty task"
 [[ -n "${PR_TITLE// }" ]] || fail "empty PR title"
 [[ "$MODE" == full || "$MODE" == code-only ]] || fail "unknown MODE '$MODE'"
+[[ "$RED_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || fail "RED_TIMEOUT must be a number of seconds > 0, not '$RED_TIMEOUT'"
 
 # ---------- permissions per role (an allow-list, not a deny-list) ----------
 # Agent areas (SRC_RE, TEST_RE, PACKAGES, SRC_DIRS, TEST_PUBLIC_DIRS, TEST_FILE_RE): read from .claude/harness.json
@@ -359,57 +362,88 @@ $(tail -n 150 /tmp/ci.log | strip_colors)" "${TOOLS_CODE_WRITER[@]}"
   done
 }
 
-# Test files new / changed since <sha>, run per package; the log goes to a file.
-# Each package that runs also writes a vitest JSON report to RED_JSON/<pkg>.json and its name to RED_JSON/packages.txt
-# (read by red_state).
-RED_JSON=/tmp/out/red-json
-run_new_tests() {
-  local sha="$1" out="$2" pkg files rc=0
-  : > "$out"
-  rm -rf "$RED_JSON"; mkdir -p "$RED_JSON"
-  for pkg in $PACKAGES; do
-    files="$(changed_since "$sha" | grep -E "$TEST_RE" | grep -E "^${pkg}/" | grep -E "$TEST_FILE_RE" | sed "s|^${pkg}/||" || true)"
-    [[ -n "$files" ]] || continue
-    echo "## ${pkg}: $(echo "$files" | tr '\n' ' ')" >> "$out"
-    echo "$pkg" >> "$RED_JSON/packages.txt"
-    # shellcheck disable=SC2086
-    (cd "$pkg" && noenv pnpm exec vitest run $files --reporter=default --reporter=json \
-      --outputFile.json="$RED_JSON/${pkg}.json") >> "$out" 2>&1 || rc=1
+# >>> red_gate (self-contained: .specify/scripts/test_red_gate.py extracts this block and sources it)
+# The RED gate, the same for every stack profile: `stack_adapter.py red` runs the test files with
+# stack.commands.runFiles per package and decides with stack_adapter.red_state, the rule red_check.py applies in CI
+# (RED = a failed file; a package without a report, with fewer files in its report than it was given, or killed after
+# RED_TIMEOUT seconds = could not run). The gate passes ONLY on the exact word "failed".
+# It runs a SNAPSHOT taken from BASE_SHA at setup (snapshot_red_tools, before any agent runs), never the working tree:
+# agents, and the test code they run, can change files that assert_only does not see (an ignored __pycache__/*.pyc).
+# python3 -I: no PYTHON* variables, neither the script's nor the current folder on sys.path; -B: no .pyc is written;
+# pycache_prefix=/dev/null/pycache, a folder that cannot be created: no .pyc is read (an empty folder would not do: an
+# agent can create files in it, and python loads an unchecked-hash .pyc there without comparing it to the source).
+# python3 -S: no site module, so no site-packages and no .pth file is processed (the adapter imports only the stdlib).
+# The adapter loads harness_config.py by its exact path, never through sys.path (no planted package folder,
+# harness_config.*.so or stdlib-named module in the snapshot folder is imported).
+# Before every run (snap_ok + SNAP_SUM): HARNESS_SNAP is a folder, not a symlink, that holds exactly stack_adapter.py,
+# harness_config.py and harness.json, each a regular file (not a symlink), and nothing else (no folder, no other or
+# hidden file); and the checksum of those three files is the one taken at setup. Anything else: the gate is not run.
+# This guards the adapter only: the test runner it starts still runs in the working tree, and files git ignores there
+# (node_modules, runner caches) can still change the runner's behaviour.
+# Known limit: agents and the gate run as the same user (root) in the pod, so code an agent runs can still tamper with
+# the gate in ways no check here sees: replace python3 or other system files, or leave a process running that changes
+# the snapshot between the check and the run. The fix is separate users for agents and the gate (roadmap Phase 2).
+# Needs: BASE_SHA, RED_TIMEOUT, TEST_RE, TEST_FILE_RE; the functions noenv, fail, strip_colors.
+RED_TOOLS=(.specify/scripts/stack_adapter.py .specify/scripts/harness_config.py .claude/harness.json)
+snap_sum() {
+  (cd "$HARNESS_SNAP" 2>/dev/null && sha256sum stack_adapter.py harness_config.py harness.json 2>/dev/null) \
+    | sha256sum | awk '{print $1}'
+}
+# snap_ok: HARNESS_SNAP holds exactly the three RED tools as regular files and nothing else (see above)
+snap_ok() {
+  local f names
+  [[ -n "${HARNESS_SNAP:-}" && -d "$HARNESS_SNAP" && ! -L "$HARNESS_SNAP" ]] || return 1
+  names="$(cd "$HARNESS_SNAP" && find . -mindepth 1 -maxdepth 1 -print | LC_ALL=C sort | tr '\n' ' ')" || return 1
+  [[ "$names" == "./harness.json ./harness_config.py ./stack_adapter.py " ]] || return 1
+  for f in stack_adapter.py harness_config.py harness.json; do
+    [[ -f "$HARNESS_SNAP/$f" && ! -L "$HARNESS_SNAP/$f" ]] || return 1
   done
-  return "$rc"
 }
-
-# red_state <dir>: the RED result from the vitest JSON reports of run_new_tests / run_repro_test, same rule as read_report of
-# .specify/scripts/red_check.py. Prints "failed" (a test file in status "failed"; a file that fails to load counts:
-# importing a module that does not exist yet is a valid RED), "passed", or "none" (no package ran, or a package has no
-# report, an unreadable one, or one that lists no test file).
-red_state() {
-  noenv node -e '
-    const fs = require("fs"); const dir = process.argv[1];
-    let pkgs = [];
-    try { pkgs = fs.readFileSync(`${dir}/packages.txt`, "utf8").split("\n").filter(Boolean); } catch {}
-    let failed = 0;
-    for (const p of pkgs) {
-      let r = null;
-      try { r = JSON.parse(fs.readFileSync(`${dir}/${p}.json`, "utf8")); } catch {}
-      const t = r && Array.isArray(r.testResults) ? r.testResults : [];
-      if (!t.length) { console.log("none"); process.exit(0); }
-      failed += t.filter((x) => x && x.status === "failed").length;
-    }
-    console.log(!pkgs.length ? "none" : failed ? "failed" : "passed");
-  ' "$1"
+# snapshot_red_tools: RED_TOOLS as they are at BASE_SHA, into a new mktemp folder outside the repo (HARNESS_SNAP)
+snapshot_red_tools() {
+  local f
+  HARNESS_SNAP="$(mktemp -d "${TMPDIR:-/tmp}/red-tools.XXXXXX")" || return 1
+  for f in "${RED_TOOLS[@]}"; do
+    git show "${BASE_SHA}:${f}" > "${HARNESS_SNAP}/${f##*/}" || return 1
+  done
+  snap_ok || return 1
+  SNAP_SUM="$(snap_sum)"
 }
-
-# Bug mode: run only the reproduction test (it may already be on the base branch, so changed_since cannot find it)
-# Like run_new_tests, it writes the vitest JSON report to RED_JSON (read by red_state).
-run_repro_test() {
-  local out="$1" pkg="${REPRO%%/*}"
-  echo "## ${pkg}: ${REPRO#"${pkg}"/}" > "$out"
-  rm -rf "$RED_JSON"; mkdir -p "$RED_JSON"
-  echo "$pkg" > "$RED_JSON/packages.txt"
-  (cd "$pkg" && noenv pnpm exec vitest run "${REPRO#"${pkg}"/}" --reporter=default --reporter=json \
-    --outputFile.json="$RED_JSON/${pkg}.json") >> "$out" 2>&1
+red_adapter() { noenv python3 -I -B -S -X pycache_prefix=/dev/null/pycache "${HARNESS_SNAP}/stack_adapter.py" "$@"; }
+# new_test_files <sha>: test files (pod.testWritable + stack.testFile) added or modified since <sha>, and new untracked
+# ones; deleted files are left out (the runner would get a path that does not exist)
+new_test_files() {
+  { git diff --no-renames --name-only --diff-filter=AM "$1"; git ls-files --others --exclude-standard; } | sort -u \
+    | { grep -E "$TEST_RE" || true; } | { grep -E "$TEST_FILE_RE" || true; }
 }
+# red_run <log> <file>...: runs the files (repo-relative) through the snapshot, the runner output and the adapter's
+# messages go to <log>; prints the adapter's one word, or nothing (crash, snapshot changed, mktemp failed)
+red_run() {
+  local out="$1" dir state=""; shift
+  : > "$out"
+  if ! snap_ok || [[ "$(snap_sum)" != "${SNAP_SUM:-}" ]]; then
+    echo "RED gate: the snapshot of the RED tools (${HARNESS_SNAP:-none}) is missing or changed since setup, or holds other files: not run" >> "$out"
+    return 0
+  fi
+  dir="$(mktemp -d "${TMPDIR:-/tmp}/red-report.XXXXXX")" || { echo "RED gate: mktemp failed" >> "$out"; return 0; }
+  state="$(red_adapter red --config "${HARNESS_SNAP}/harness.json" --report-dir "$dir" --log "$out" \
+    --timeout "$RED_TIMEOUT" -- "$@" 2>>"$out")" || true
+  rm -rf "$dir"
+  printf '%s\n' "$state"
+}
+# red_require_failed <state> <log> <reason when the tests pass> <reason when they cannot run>: returns only when <state>
+# is exactly "failed"; anything else (passed, load-error, none, the empty output of a crash, any other text) fails
+red_require_failed() {
+  local state="$1" out="$2" passes="$3" cannot="$4"
+  if [[ "$state" == "failed" ]]; then return 0; fi
+  strip_colors < "$out" | tail -n 40
+  case "$state" in
+    passed) fail "$passes" ;;
+    load-error) fail "${cannot}: load errors that are not RED (RED is a failing assertion or an import of what does not exist yet)" ;;
+    *) fail "$cannot" ;;
+  esac
+}
+# <<< red_gate
 
 # Mutation score on the src lines added / changed since BASE_SHA (Stryker still runs whole files, only the changed part is scored). Sets MUT_OK (1/0) and writes the report to /tmp/out/mutation.txt
 mutation_gate() {
@@ -541,6 +575,12 @@ git config user.email "claude-k8s-agent@users.noreply.github.com"
 BRANCH="${BRANCH_PREFIX}-$(date +%s)"
 git checkout -b "${BRANCH}"
 BASE_SHA="$(git rev-parse HEAD)"
+# The RED gate's tools, from BASE_SHA, before any agent runs (red_gate block). A base branch whose stack_adapter.py has no
+# `red` command (older than this run.sh) fails here, before any agent time is spent.
+snapshot_red_tools || fail "cannot copy ${RED_TOOLS[*]} from ${BASE_SHA:0:8} for the RED gate"
+red_adapter red --help >/dev/null 2>&1 \
+  || fail "stack_adapter.py on ${BASE_BRANCH} has no 'red' command (older than this run.sh): merge the harness change into ${BASE_BRANCH} first"
+log "RED gate tools: snapshot of ${BASE_SHA:0:8} in ${HARNESS_SNAP} (timeout ${RED_TIMEOUT} s per package)"
 noenv pnpm --version   # corepack picks the pnpm version of "packageManager" in package.json
 
 # ---------- spec (optional) ----------
@@ -701,18 +741,11 @@ ${TASK}" "${TOOLS_PLANNER[@]}"
   if [[ -n "$BUG" ]]; then
   # Bug mode: no test-writer. The approved reproduction test must fail on the current code, for the same reasons as RED.
   stage "RED (bug mode): the approved reproduction test must fail on the current code"
-  # Decided by the JSON report (red_state), not by the exit code, as in the RED gate of mode full
-  run_repro_test /tmp/out/red.txt || true
-  case "$(red_state "$RED_JSON")" in
-    failed) ;;
-    passed)
-      strip_colors < /tmp/out/red.txt | tail -n 40
-      fail "reproduction test ${REPRO} already passes before any code change (it does not reproduce the bug)" ;;
-    *)
-      strip_colors < /tmp/out/red.txt | tail -n 40
-      fail "RED gate could not run the reproduction test" ;;
-  esac
-  grep -q 'No test files found' /tmp/out/red.txt && fail "RED gate could not run the reproduction test ${REPRO}"
+  # Only the reproduction test (it may already be on the base branch, so new_test_files may not list it). Decided by
+  # the adapter's word (red_gate block), never by an exit code, as in the RED gate of mode full
+  red_require_failed "$(red_run /tmp/out/red.txt "$REPRO")" /tmp/out/red.txt \
+    "reproduction test ${REPRO} already passes before any code change (it does not reproduce the bug)" \
+    "RED gate could not run the reproduction test ${REPRO}"
   strip_colors < /tmp/out/red.txt | tail -n 60 | sed 's/^/    /'
   log "RED: scenario coverage of the bug (${BUG_SCENARIO})"
   scenario_gate
@@ -741,19 +774,12 @@ ${RULES_TEST}" "${TOOLS_TEST_WRITER[@]}"
   assert_only "$BASE_SHA" "$TEST_RE" "test-writer"
   [[ -n "$(changed_since "$BASE_SHA")" ]] || fail "test-writer wrote no tests"
   log "RED gate: new tests must fail on the current code"
-  # Decided by the JSON reports (red_state), not by the exit code: vitest that cannot start also exits non-zero
-  run_new_tests "$BASE_SHA" /tmp/out/red.txt || true
-  [[ -s /tmp/out/red.txt ]] || fail "test-writer wrote no *.test.ts(x) files"
-  case "$(red_state "$RED_JSON")" in
-    failed) ;;
-    passed)
-      strip_colors < /tmp/out/red.txt | tail -n 40
-      fail "new tests already pass before any code change (they do not test the new behaviour)" ;;
-    *)
-      strip_colors < /tmp/out/red.txt | tail -n 40
-      fail "RED gate could not run the new tests" ;;
-  esac
-  grep -q 'No test files found' /tmp/out/red.txt && fail "RED gate found no runnable test files"
+  # Decided by the adapter's word (red_gate block), not by an exit code: a runner that cannot start also exits non-zero
+  mapfile -t RED_FILES < <(new_test_files "$BASE_SHA")
+  (( ${#RED_FILES[@]} )) || fail "test-writer wrote no test files (stack.testFile ${TEST_FILE_RE} in ${TEST_RE})"
+  red_require_failed "$(red_run /tmp/out/red.txt "${RED_FILES[@]}")" /tmp/out/red.txt \
+    "new tests already pass before any code change (they do not test the new behaviour)" \
+    "RED gate could not run the new tests"
   strip_colors < /tmp/out/red.txt | tail -n 60 | sed 's/^/    /'
   log "RED: spec scenario coverage (checked again at REVIEW, where it blocks approval)"
   scenario_gate
