@@ -1,0 +1,15 @@
+{
+  "files": {
+    "commands/speckit.clarify.md": "8fe0875a89a73c8c33da65eac95635b7bab05827ec8d23357a00bb3b59662a4c",
+    "commands/speckit.plan.md": "ac0bf135f4726c635c25ef15d2fdfb39e4d304babbb494ef60d707fa9e0b9693",
+    "commands/speckit.specify.md": "aea4b1b8d08a0ae81a5812b5ead1f87faf898ccfb359e3dc3fd23a99e114ab28",
+    "preset.yml": "5d979d00a28fc3dfb765787ac0e036b6e9ebd70c5351496ffc2ae990d71dd17c"
+  },
+  "preset": "speckit-level4",
+  "skills": {
+    ".claude/skills/speckit-clarify/SKILL.md": "483ec0d8e89d7e7715fe72f37075e4384952014c17c12db96f369322ae3a808d",
+    ".claude/skills/speckit-plan/SKILL.md": "d14e066f2e58fe189975e944126e0b6a0b77f9a6675bbd985828a8c8346b70ff",
+    ".claude/skills/speckit-specify/SKILL.md": "91878d3d47229d3f6e99e73bafb5fcc88e09bcbe7a67729ae8c847ef8629ee6b"
+  },
+  "version": "0.3.1"
+}
