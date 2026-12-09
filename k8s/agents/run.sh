@@ -622,19 +622,31 @@ if [[ -n "$CHANGE" ]]; then
     fi
   fi
   [[ -f "${SPEC_DIR}/spec.md" && -f "${SPEC_DIR}/tasks.md" ]] || fail "change '${CHANGE}': ${SPEC_DIR}/spec.md or tasks.md missing"
-  # Task line in tasks.md: "- [ ] T012 [P] [US1] ... — Scenarios: ABC-001-S1, ABC-001-S2"
-  TASK_LINES="$(grep -E '^[[:space:]]*- \[[ xX]\] T[0-9]+' "${SPEC_DIR}/tasks.md" || true)"
-  if [[ -n "$SPEC_TASKS" ]]; then
-    sel=""
-    for t in ${SPEC_TASKS//,/ }; do
-      l="$(grep -E "^[[:space:]]*- \[[ xX]\] ${t}([^0-9]|$)" <<<"$TASK_LINES" || true)"
-      [[ -n "$l" ]] || fail "task ${t} not found in ${SPEC_DIR}/tasks.md"
-      sel+="${l}"$'\n'
+  # The task lines and their scenario IDs were read on the host by dispatch.sh (spec_parse.py, from the approved
+  # tasks.md) and come as plain values: this script parses no markdown, it only checks the formats.
+  # task-lines.txt: one line per task, "- [ ] T012 [P] [US1] ... — Scenarios: ABC-001-S1, ABC-001-S2"
+  # scenarios.txt: exactly "-" when they list none, otherwise their scenario IDs on one line, separated by one space
+  # Both files are read byte for byte (no trailing newline dropped) and checked whole, before any agent runs: an empty
+  # file, a blank or malformed line, or a scenarios.txt that is neither "-" nor such a list fails closed.
+  # (.specify/scripts/test_run_task_files.py extracts this block, from the [[ -f line to SPEC_SUM=, and runs it.)
+  [[ -f /task/task-lines.txt && -f /task/scenarios.txt ]] \
+    || fail "task-lines.txt / scenarios.txt missing in the task ConfigMap (dispatch.sh is older than this run.sh)"
+  TASK_LINES="$(cat /task/task-lines.txt && printf x)" || fail "cannot read task-lines.txt"; TASK_LINES="${TASK_LINES%x}"
+  [[ -n "$TASK_LINES" ]] || fail "task-lines.txt is empty"
+  while IFS= read -r l; do
+    [[ "$l" =~ ^[[:space:]]*-\ \[[\ xX]\]\ T[0-9]+([^0-9]|$) ]] || fail "invalid task line in task-lines.txt: '${l:0:80}'"
+  done <<<"$TASK_LINES"
+  SCENARIOS="$(cat /task/scenarios.txt && printf x)" || fail "cannot read scenarios.txt"; SCENARIOS="${SCENARIOS%x}"
+  if [[ "$SCENARIOS" == "-" ]]; then
+    SCENARIOS=""
+  else
+    [[ "$SCENARIOS" =~ ^[^[:space:]]+(\ [^[:space:]]+)*$ ]] \
+      || fail "scenarios.txt must be \"-\" or scenario IDs separated by one space, got '${SCENARIOS:0:80}'"
+    read -r -a scn_ids <<<"$SCENARIOS"
+    for s in "${scn_ids[@]}"; do
+      [[ "$s" =~ ^[A-Z]{2,5}-[0-9]{3}-S[0-9]+$ ]] || fail "invalid scenario ID '$s' in scenarios.txt"
     done
-    TASK_LINES="$sel"
   fi
-  [[ -n "${TASK_LINES// }" ]] || fail "no tasks found in ${SPEC_DIR}/tasks.md"
-  SCENARIOS="$(grep -oE '[A-Z]{2,5}-[0-9]{3}-S[0-9]+' <<<"$TASK_LINES" | sort -u | paste -sd' ' - || true)"
   SPEC_SUM="$(spec_sum)"
   log "spec: change ${CHANGE}, tasks ${SPEC_TASKS:-all}, scenarios: ${SCENARIOS:-none}"
   TASK="${TASK}
