@@ -13,8 +13,9 @@ guard.mjs and .claude/harness.json). The test never copies the guard's regexes: 
   (c) every backticked `pnpm …` command in the docs and prompts (DOC_GLOBS) is accepted by the guard as the main
       session once its placeholders are filled in, except the prose of DOC_EXCEPTIONS that names a blocked command;
   (d) the guard's copy of the stack schema (STACK_KEYS, COMMAND_KEYS, PLACEHOLDERS, runners) equals harness_config.py
-      and stack_adapter.PARSERS; the install argv of the profile, run.sh and local-ci.sh agree, and ci.yml reads the
-      app marker of the profile, or the difference is listed in KNOWN_DRIFT.
+      and stack_adapter.PARSERS; run.sh runs stack.commands.install as read by harness_config.py (no copy of its
+      argv), local-ci.sh installs with exactly that argv, and every app check of ci.yml reads stack.appMarker with
+      harness_config.py, fails closed, and tests no hard-coded marker file.
 Every table entry carries a one-line reason. An entry that no longer applies fails too, so the tables cannot rot.
 Permission rules are matched conservatively: `X:*` matches any command starting with X (even `X:private`), `*`
 inside a rule matches anything.
@@ -150,13 +151,6 @@ DOC_EXCEPTIONS = {
     ("README.md", "pnpm test:private"): "tells the user to run hidden tests in their own terminal",
     ("README.md", "pnpm typecheck:private"): "tells the user to type-check hidden tests in their own terminal",
     ("ci/README.md", "pnpm test:private"): "tells the user to run hidden tests in their own terminal",
-}
-
-# Known differences between copies of the stack profile. PR 2 removes them (and these entries).
-KNOWN_DRIFT = {
-    "install:run.sh": "k8s/agents/run.sh installs with its own argv, not stack.commands.install (fixed in PR 2)",
-    "install:local-ci.sh": "ci/local-ci.sh installs with its own argv, not stack.commands.install (fixed in PR 2)",
-    "appMarker:ci.yml": "ci.yml hard-codes package.json instead of reading stack.appMarker (fixed in PR 2)",
 }
 
 # ---------------------------------------------------------------- the real guard, batched
@@ -315,6 +309,49 @@ def run_sh_installs(prefix: list[str]) -> list[list[str]]:
     return out
 
 
+BASH = shutil.which("bash") or "/bin/bash"
+# macOS ships bash 3.2 (no mapfile); run.sh runs on bash 5 in the pod. Only there is this stand-in defined.
+MAPFILE_SHIM = r'''
+if ! type mapfile >/dev/null 2>&1; then
+  mapfile() {
+    [ "$1" = -t ] || return 2
+    local __n=$2 __l __i=0
+    eval "$__n=()"
+    while IFS= read -r __l; do eval "$__n[\$__i]=\$__l"; __i=$((__i+1)); done
+  }
+fi
+'''
+
+
+def run_sh_install_lines() -> tuple[str, str, str]:
+    """From run.sh: its one-line helpers noenv / hc / hc_*, the block that reads INSTALL_ARGV (INSTALL_ARGV=() .. the
+    `log "install (stack.commands.install)` line) and the block that runs it (`if (( ${#INSTALL_ARGV[@]} ))` .. fi)."""
+    text = RUN_SH.read_text(encoding="utf-8")
+    helpers = re.findall(r"^(?:noenv|hc|hc_\w+)\(\) \{.*\}[ \t]*$", text, re.M)
+    assert any(h.startswith("noenv()") for h in helpers), "run.sh: no noenv() helper"
+    read = re.search(r"^INSTALL_ARGV=\(\)\n.*?^log \"install \(stack\.commands\.install\).*?$", text, re.S | re.M)
+    assert read, "run.sh: no INSTALL_ARGV=() .. log \"install (stack.commands.install)...\" block"
+    run = re.search(r"^if \(\( \$\{#INSTALL_ARGV\[@\]\} \)\); then\n.*?^fi$", text, re.S | re.M)
+    assert run, "run.sh: no `if (( ${#INSTALL_ARGV[@]} )); then .. fi` block"
+    return "\n".join(helpers), read.group(0), run.group(0)
+
+
+def ci_yml_app_steps() -> list[str]:
+    """The `run: |` script of every step with `id: app` in ci.yml (indentation removed)."""
+    lines = CI_YML.read_text(encoding="utf-8").splitlines()
+    starts = [i for i, ln in enumerate(lines) if re.match(r"\s*- name:", ln)] + [len(lines)]
+    out = []
+    for a, b in zip(starts, starts[1:]):
+        step = lines[a:b]
+        if not any(re.fullmatch(r"\s*id: app\s*", ln) for ln in step):
+            continue
+        run = next(i for i, ln in enumerate(step) if re.fullmatch(r"\s*run: \|\s*", ln))
+        body = [ln for ln in step[run + 1:] if ln.strip() and not ln.lstrip().startswith("#")]
+        indent = min(len(ln) - len(ln.lstrip()) for ln in body)
+        out.append("\n".join(ln[indent:] for ln in body))
+    return out
+
+
 def doc_files() -> list[Path]:
     files = set()
     for g in DOC_GLOBS:
@@ -392,7 +429,7 @@ class TablesTest(unittest.TestCase):
         # bug caught: an exception added without saying why, so nobody can tell later whether it still holds
         reasons = [e[-1] for e in MUST_BLOCK + NOT_FOR_ROLE + GUARD_ONLY_DENY]
         reasons += [r for scopes in PROFILE_SCOPE.values() for _, r in scopes.values()]
-        reasons += list(DOC_EXCEPTIONS.values()) + list(KNOWN_DRIFT.values())
+        reasons += list(DOC_EXCEPTIONS.values())
         for r in reasons:
             self.assertRegex(r, r"^[^\n]{10,}$")
 
@@ -493,30 +530,161 @@ class SchemaCopiesTest(unittest.TestCase):
         self.assertEqual(sorted(runners), sorted(hc.RUNNERS))
         self.assertEqual(sorted(stack_adapter.PARSERS), sorted(hc.RUNNERS))
 
-    def test_install_and_app_marker_agree_or_are_known_drift(self) -> None:
-        # bug caught: switching the profile changes install / app detection in one place but not the others
+    def test_install_argv_is_the_profile_everywhere(self) -> None:
+        # bug caught: switching the profile changes the install command in one place but not the others, or an
+        # install loses --frozen-lockfile (a pod / CI run that rewrites the lockfile instead of failing on it)
         stack = config()["stack"]
         install = stack["commands"]["install"]
-        drift = set()
-        if install is not None:
-            runs = run_sh_installs(install[:2])
-            self.assertTrue(runs, f"run.sh: no `noenv {' '.join(install[:2])} …` line found")
-            if any(r != install for r in runs):
-                drift.add("install:run.sh")
-            ci = [s for s in local_ci_steps() if s[:2] == install[:2]]
-            self.assertTrue(ci, f"local-ci.sh: no install step `{' '.join(install[:2])} …` found")
-            if any(s != install for s in ci):
-                drift.add("install:local-ci.sh")
-        yml = CI_YML.read_text(encoding="utf-8")
-        markers = set(re.findall(r"\[ -f (\S+) \]", yml))
-        self.assertTrue(markers, "ci.yml: no `[ -f <marker> ]` app check found")
-        if "appMarker" not in yml or markers != {stack["appMarker"]}:
-            drift.add("appMarker:ci.yml")
-        self.assertEqual(sorted(drift - set(KNOWN_DRIFT)), [], "new drift: fix it or add a KNOWN_DRIFT entry")
-        self.assertEqual(sorted(set(KNOWN_DRIFT) - drift), [], "this drift is fixed: delete its KNOWN_DRIFT entry")
-        for k, v in KNOWN_DRIFT.items():
-            self.assertIn("fixed in PR 2", v, k)
+        # a literal install line in run.sh (a copy of the argv) is drift; what run.sh reads and runs is checked by
+        # RunShInstallTest, by executing its lines
+        for prog in {"pnpm", "npm", "yarn", "pip", "uv", "poetry"}:
+            self.assertEqual(run_sh_installs([prog, "install"]), [], f"run.sh: a literal `noenv {prog} install …` line")
+        # what run.sh gets from that read is the profile's argv
+        out = subprocess.run([sys.executable, str(HERE / "harness_config.py"), "argv", "install", "--root", str(REPO)],
+                             capture_output=True, text=True)
+        if install is None:
+            self.assertEqual(out.returncode, 3, out.stderr)
+        else:
+            self.assertEqual((out.returncode, out.stdout.splitlines()), (0, install), out.stderr)
+        ci = [s for s in local_ci_steps() if s[:2] == ["pnpm", "install"]]
+        if install is None:
+            self.assertEqual(ci, [], "local-ci.sh installs, but stack.commands.install is null")
+            return
+        self.assertEqual(ci, [install], "local-ci.sh: the install step is not exactly stack.commands.install")
+        if install[0] == "pnpm":
+            self.assertIn("--frozen-lockfile", install, "stack.commands.install: pnpm without --frozen-lockfile")
 
+    def test_ci_yml_app_check_reads_the_app_marker_and_fails_closed(self) -> None:
+        # bug caught: ci.yml tests a hard-coded package.json (another profile's app never runs CI), or a missing /
+        # broken harness.json reads as "no app" and every app job is skipped green
+        steps = ci_yml_app_steps()
+        self.assertEqual(len(steps), 2, "ci.yml: expected the `id: app` step in jobs ci and red-check")
+        for body in steps:
+            lines = body.splitlines()
+            self.assertEqual(lines[0], "set -euo pipefail", body)
+            self.assertIn('marker="$(python3 .specify/scripts/harness_config.py get stack.appMarker)"', lines, body)
+            self.assertEqual(re.findall(r"\[ -f ([^\]]+) \]", body), ['"$marker"'], body)
+            self.assertNotIn("package.json", body)
+            self.assertNotIn("pyproject.toml", body)
+            self.assertNotRegex(body, r"\|\||2>/dev/null|\bset \+e\b", "the read must fail the step, never be swallowed")
+            self.assertIn('echo "present=true" >> "$GITHUB_OUTPUT"', body)
+            self.assertEqual(body.count("present=false"), 1, body)
+            # no marker is "skeleton" only when no file is tracked under areas.src (read fail-closed, same as above)
+            self.assertIn('src="$(python3 .specify/scripts/harness_config.py get areas.src --list)"', [ln.strip() for ln in lines], body)
+            self.assertIn('tracked="$(git ls-files -- "${src_dirs[@]}")"', [ln.strip() for ln in lines], body)
+            self.assertIn("::error::app code present but stack.appMarker $marker not found", body)
+            self.assertLess(body.index("git ls-files"), body.index("present=false"))
+            # present=false only in the else branch of the marker test, after the read
+            self.assertLess(body.index("harness_config.py get stack.appMarker"), body.index("present=false"))
+        self.assertEqual(sorted(set(re.findall(r"steps\.app\.outputs\.(\w+)", CI_YML.read_text(encoding="utf-8")))),
+                         ["present"])
+
+    def test_ci_yml_app_check_behaves_fail_closed(self) -> None:
+        # bug caught: the step sets present=false (skip) when harness.json is missing or invalid, or when app code is
+        # committed but the marker file is missing (a renamed / forgotten marker skips all app CI, green)
+        steps = ci_yml_app_steps()
+        self.assertEqual(len(steps), 2, "ci.yml: expected the `id: app` step in jobs ci and red-check")
+        for job, body in zip(("ci", "red-check"), steps):
+            with self.subTest(job=job):
+                self._check_app_step(body)
+
+    def _check_app_step(self, body: str) -> None:
+        cfg = config()
+        marker = cfg["stack"]["appMarker"]
+        src = cfg["areas"]["src"][-1]
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            git = ["git", "-c", "core.hooksPath=/dev/null", "-C", str(root)]
+            subprocess.run([*git, "init", "-q"], check=True)
+            (root / ".specify/scripts").mkdir(parents=True)
+            shutil.copy(HERE / "harness_config.py", root / ".specify/scripts/harness_config.py")
+
+            def run() -> tuple[int, str, str]:
+                out = root.parent / f"{root.name}.out"
+                out.write_text("")
+                p = subprocess.run([BASH, "-c", MAPFILE_SHIM + body], cwd=root, capture_output=True, text=True,
+                                   env={**os.environ, "GITHUB_OUTPUT": str(out)})
+                res = out.read_text()
+                out.unlink()
+                return p.returncode, res, p.stdout + p.stderr
+
+            rc, out, _ = run()  # no .claude/harness.json
+            self.assertNotEqual(rc, 0)
+            self.assertNotIn("present=", out)
+            (root / ".claude").mkdir()
+            (root / ".claude/harness.json").write_text("{not json")
+            rc, out, _ = run()
+            self.assertNotEqual(rc, 0)
+            self.assertNotIn("present=", out)
+            (root / ".claude/harness.json").write_text(json.dumps(cfg))
+            self.assertEqual(run()[:2], (0, "present=false\n"))  # good read, no marker, no src: skeleton
+            (root / src).mkdir(parents=True)
+            (root / src / "app.ts").write_text("export {}\n")
+            self.assertEqual(run()[:2], (0, "present=false\n"))  # untracked src file: still skeleton
+            subprocess.run([*git, "add", f"{src}/app.ts"], check=True)
+            rc, out, log = run()  # marker missing, src file tracked: app code without its marker
+            self.assertNotEqual(rc, 0, log)
+            self.assertNotIn("present=", out)
+            self.assertIn(f"::error::app code present but stack.appMarker {marker} not found", log)
+            self.assertIn(f"{src}/app.ts", log)
+            (root / marker).parent.mkdir(parents=True, exist_ok=True)
+            (root / marker).write_text("{}")
+            self.assertEqual(run()[:2], (0, "present=true\n"))
+
+
+class RunShInstallTest(unittest.TestCase):
+    """Executes run.sh's own install lines (helpers, INSTALL_ARGV read, install run) in bash against a temp repo."""
+
+    def run_lines(self, harness_json: str | None) -> tuple[int, list[str], list[str], str]:
+        """(exit code, INSTALL_ARGV, argv run by the install block, output) with harness_json as .claude/harness.json."""
+        helpers, read, run = run_sh_install_lines()
+        script = "\n".join([
+            "set -euo pipefail",
+            'fail() { echo "FAIL: $*" >&2; exit 97; }',
+            'log() { echo "LOG: $*" >&2; }',
+            "BASE_BRANCH=base",
+            MAPFILE_SHIM, helpers, read,
+            'for a in ${INSTALL_ARGV[@]+"${INSTALL_ARGV[@]}"}; do printf "ARGV:%s\\n" "$a"; done',
+            'noenv() { for a in "$@"; do printf "RUN:%s\\n" "$a"; done; }',  # record the install, never run it
+            run,
+        ])
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / ".specify/scripts").mkdir(parents=True)
+            shutil.copy(HERE / "harness_config.py", root / ".specify/scripts/harness_config.py")
+            if harness_json is not None:
+                (root / ".claude").mkdir()
+                (root / ".claude/harness.json").write_text(harness_json)
+            p = subprocess.run([BASH, "-c", script], cwd=root, capture_output=True, text=True)
+        lines = p.stdout.splitlines()
+        argv = [ln[5:] for ln in lines if ln.startswith("ARGV:")]
+        ran = [ln[4:] for ln in lines if ln.startswith("RUN:")]
+        return p.returncode, argv, ran, p.stdout + p.stderr
+
+    def test_valid_profile_installs_the_profile_argv(self) -> None:
+        # bug caught: run.sh calls harness_config.py wrongly (e.g. `get argv install`, exit 2) and every pod run
+        # fails at setup, or it runs another argv than stack.commands.install
+        cfg = config()
+        install = cfg["stack"]["commands"]["install"] or ["pnpm", "install", "--frozen-lockfile"]
+        cfg["stack"]["commands"]["install"] = install
+        rc, argv, ran, log = self.run_lines(json.dumps(cfg))
+        self.assertEqual((rc, argv, ran), (0, install, install), log)
+
+    def test_null_install_installs_nothing_and_does_not_fail(self) -> None:
+        # bug caught: exit 3 (install null) read as an error, so a profile without an install step can never run
+        cfg = config()
+        cfg["stack"]["commands"]["install"] = None
+        rc, argv, ran, log = self.run_lines(json.dumps(cfg))
+        self.assertEqual((rc, argv, ran), (0, [], []), log)
+        self.assertIn("stack.commands.install is null: nothing to install", log)
+
+    def test_invalid_harness_json_fails(self) -> None:
+        # bug caught: an unreadable harness.json reads as "nothing to install" and the pod goes on without deps
+        for content in ("{not json", None):
+            with self.subTest(harness_json=content):
+                rc, argv, ran, log = self.run_lines(content)
+                self.assertEqual((rc, ran), (97, []), log)
+                self.assertIn("FAIL: cannot read stack.commands.install", log)
 
 if __name__ == "__main__":
     unittest.main()
