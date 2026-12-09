@@ -52,6 +52,11 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# The one parser of the spec harness files (comments / code fences, frontmatter, task lines): the same rules as
+# spec_check.py, approval.py and dispatch.sh. This file lives in .claude/skills/spec-archive/scripts/ of the repo.
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / ".specify" / "scripts"))
+import spec_parse  # noqa: E402
+
 CHANGE_NAME_RE = re.compile(r"^\d{3}-[a-z0-9]+(?:-[a-z0-9]+)*$")
 NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")  # domain and feature names (kebab-case)
 REQ_ID = r"[A-Z]{2,5}-\d{3}"
@@ -113,23 +118,19 @@ def default_root() -> Path:
 
 
 def read(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
+    return spec_parse.read(path)
 
 
 def split_frontmatter(text: str) -> tuple[dict[str, str], list[str], list[str]]:
-    """Return (simple key->raw value map, frontmatter lines incl. fences, body lines)."""
+    """Return (simple key->raw value map, frontmatter lines incl. fences, body lines). The frontmatter rule of
+    spec_parse.py (approval.py's): lines that are exactly '---', at most one status line; anything else stops."""
     lines = text.split("\n")
-    if not lines or lines[0].strip() != "---":
+    fm = spec_parse.frontmatter(text)
+    if fm.errors:
+        raise ChangeError("; ".join(fm.errors))
+    if fm.end == -1:
         return {}, [], lines
-    for end in range(1, len(lines)):
-        if lines[end].strip() == "---":
-            meta: dict[str, str] = {}
-            for line in lines[1:end]:
-                m = re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", line)
-                if m:
-                    meta[m.group(1)] = re.sub(r"\s+#.*$", "", m.group(2)).strip()
-            return meta, lines[: end + 1], lines[end + 1 :]
-    raise ChangeError("frontmatter is not closed with '---'")
+    return fm.meta, lines[: fm.end + 1], lines[fm.end + 1 :]
 
 
 def parse_list(raw: str) -> list[str]:
@@ -148,32 +149,23 @@ def split_feature(key: str) -> tuple[str, str] | None:
 
 
 def comment_mask(lines: list[str]) -> list[bool]:
-    """True for lines inside (or opening/closing) an HTML comment or a code fence."""
-    mask, in_comment, in_fence = [], False, False
-    for line in lines:
-        stripped = line.strip()
-        inside = in_comment or in_fence
-        if stripped.startswith("```"):
-            in_fence = not in_fence
-            inside = True
-        elif not in_fence:
-            if "<!--" in line and "-->" not in line.split("<!--", 1)[1]:
-                in_comment, inside = True, True
-            elif in_comment and "-->" in line:
-                in_comment, inside = False, True
-            elif "<!--" in line:
-                inside = True
-        mask.append(inside)
-    return mask
+    """True for lines of which nothing is visible: inside an HTML comment or a code fence (spec_parse.py's rule:
+    comments first, inline ones too, then fences). Structure is read on visible_lines(), content copied as written."""
+    return spec_parse.hidden_mask(lines)
+
+
+def visible_lines(lines: list[str]) -> list[str]:
+    """Each line without its comments and fenced code (same count as `lines`)."""
+    return spec_parse.visible_lines(lines)
 
 
 def section_bounds(lines: list[str], heading: str) -> tuple[int, int]:
-    """(start, end) line indexes of the body of `## <heading>`; end is exclusive."""
-    mask = comment_mask(lines)
-    start = next((i for i, l in enumerate(lines) if not mask[i] and l.strip() == f"## {heading}"), None)
+    """(start, end) line indexes of the body of `## <heading>` (a visible heading at column 0); end is exclusive."""
+    vis = visible_lines(lines)
+    start = next((i for i, l in enumerate(vis) if l.startswith("## ") and l[3:].strip() == heading), None)
     if start is None:
         raise ChangeError(f"section '## {heading}' not found")
-    end = next((i for i in range(start + 1, len(lines)) if not mask[i] and lines[i].startswith("## ")), len(lines))
+    end = next((i for i in range(start + 1, len(lines)) if vis[i].startswith("## ")), len(lines))
     return start + 1, end
 
 
@@ -251,6 +243,7 @@ def parse_delta(path: Path, change: str) -> Delta:
 
     start, end = section_bounds(body, "Requirements")
     mask = comment_mask(body)
+    vis = visible_lines(body)
     ops: dict[str, list[DeltaOp]] = {}
     key: str | None = None
     current: DeltaOp | None = None
@@ -260,9 +253,9 @@ def parse_delta(path: Path, change: str) -> Delta:
             if current is not None:
                 current.body.append(line)
             continue
-        if line.startswith("### "):
+        if vis[i].startswith("### "):
             current = None
-            title = line[4:].strip()
+            title = vis[i][4:].strip()
             if title.lower().startswith("edge cases"):
                 key = None
                 continue
@@ -273,8 +266,8 @@ def parse_delta(path: Path, change: str) -> Delta:
                 raise ChangeError(f"{path}:{i + 1}: feature section '### {key}' appears twice")
             ops[key] = []
             continue
-        if ANY_H4_RE.match(line):
-            m = DELTA_HEAD_RE.match(line)
+        if ANY_H4_RE.match(vis[i]):
+            m = DELTA_HEAD_RE.match(vis[i])
             if key is None:
                 raise ChangeError(f"{path}:{i + 1}: requirement outside a '### <domain>/<feature>' section")
             if not m:
@@ -286,7 +279,7 @@ def parse_delta(path: Path, change: str) -> Delta:
             continue
         if current is not None:
             current.body.append(line)
-        elif key is not None and line.strip():
+        elif key is not None and vis[i].strip():
             raise ChangeError(f"{path}:{i + 1}: text in '### {key}' outside any requirement")
 
     for op_list in ops.values():
@@ -355,7 +348,8 @@ def parse_feature_text(text: str, label: str, domain: str, feature: str, path: P
 
     start, end = section_bounds(body, "Requirements")
     mask = comment_mask(body)
-    heads = [i for i in range(start, end) if not mask[i] and CAP_HEAD_RE.match(body[i])]
+    vis = visible_lines(body)
+    heads = [i for i in range(start, end) if not mask[i] and CAP_HEAD_RE.match(vis[i])]
     # Section tail = trailing blank / comment lines after the last real content line.
     last = end - 1
     while last >= start and (not body[last].strip() or mask[last]):
@@ -367,7 +361,7 @@ def parse_feature_text(text: str, label: str, domain: str, feature: str, path: P
     order: list[str] = []
     for n, h in enumerate(heads):
         stop = heads[n + 1] if n + 1 < len(heads) else tail_start
-        m = CAP_HEAD_RE.match(body[h])
+        m = CAP_HEAD_RE.match(vis[h])
         assert m
         if m.group(1) in blocks:
             raise ChangeError(f"{label}: requirement {m.group(1)} appears twice")
@@ -437,8 +431,9 @@ def parse_features_table(root: Path) -> dict[str, dict[str, str]]:
     path = root / "specs" / "_system" / "domain-model.md"
     if not path.is_file():
         return {}
-    lines = read(path).split("\n")
-    mask = comment_mask(lines)
+    raw = read(path).split("\n")
+    mask = comment_mask(raw)
+    lines = visible_lines(raw)
     out: dict[str, dict[str, str]] = {}
     domain: str | None = None
     header: list[str] | None = None
@@ -563,10 +558,11 @@ def parse_delta_nfrs(path: Path) -> list[NfrRow]:
     except ChangeError:
         return []
     mask = comment_mask(body)
+    vis = visible_lines(body)
     rows: list[NfrRow] = []
     header: list[str] | None = None
     for i in range(start, end):
-        line = body[i]
+        line = vis[i]
         if mask[i] or not line.lstrip().startswith("|"):
             if header is not None and rows and not line.strip():
                 break  # end of the first table
@@ -598,11 +594,12 @@ def parse_nfr_doc(text: str) -> tuple[list[str], dict[str, NfrTable], dict[str, 
     """(lines, section name -> its first table with an 'ID' column, NFR ID -> section)."""
     lines = text.split("\n")
     mask = comment_mask(lines)
+    vis = visible_lines(lines)
     tables: dict[str, NfrTable] = {}
     where: dict[str, str] = {}
     section: str | None = None
     current: NfrTable | None = None
-    for i, line in enumerate(lines):
+    for i, line in enumerate(vis):
         if mask[i]:
             continue
         if line.startswith("## "):
@@ -633,7 +630,7 @@ def parse_nfr_doc(text: str) -> tuple[list[str], dict[str, NfrTable], dict[str, 
         for nfr_id in table.rows:
             where[nfr_id] = name
     # IDs in other tables of the same section are still IDs in use
-    for i, line in enumerate(lines):
+    for i, line in enumerate(vis):
         if not mask[i] and line.lstrip().startswith("|"):
             first = split_row(line)[0].strip("`")
             if NFR_ID_RE.match(first):
@@ -949,11 +946,18 @@ def write_all(writes: dict[Path, str]) -> None:
 # --------------------------------------------------------------------------- status / archive
 
 
-def open_tasks(change_dir: Path) -> list[str]:
+def task_status(change_dir: Path) -> tuple[list[str], list[str]]:
+    """(open task lines, problems of tasks.md) by the task-line rule of spec_parse.py. A checkbox line that is not a
+    valid task line is a problem, never left out: every unchecked checkbox line shows up in one of the two lists."""
     tasks = change_dir / "tasks.md"
     if not tasks.is_file():
-        return []
-    return [l.strip() for l in read(tasks).split("\n") if re.match(r"^\s*[-*]\s+\[ \]", l)]
+        return [], []
+    found, problems = spec_parse.parse_tasks(read(tasks))
+    return [t.text.strip() for t in found if not t.done], problems
+
+
+def open_tasks(change_dir: Path) -> list[str]:
+    return task_status(change_dir)[0]
 
 
 def verify_synced(root: Path, change: str) -> None:
@@ -1006,8 +1010,10 @@ def archive(root: Path, change: str) -> Path:
         raise ChangeError(f"target {rel(root, dst)} already exists; refusing to overwrite")
     verify_synced(root, change)
     spec = src / "spec.md"
-    text = read(spec)
-    text = re.sub(r"(?m)^(status:\s*)\S+", r"\1archived", text, count=1)
+    try:
+        text = spec_parse.set_status(read(spec), "archived")  # the frontmatter's status line, never a line below it
+    except spec_parse.ParseError as exc:
+        raise ChangeError(f"{rel(root, spec)}: {'; '.join(exc.args[0])}") from exc
     write_lf(spec, text)
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(src), str(dst))
@@ -1034,7 +1040,9 @@ def main(argv: list[str] | None = None) -> int:
             change_dir = root / "specs" / "changes" / args.change
             if not change_dir.is_dir():
                 raise ChangeError(f"{rel(root, change_dir)} not found")
-            print(json.dumps({"change": args.change, "open_tasks": open_tasks(change_dir)}, ensure_ascii=False))
+            todo, problems = task_status(change_dir)
+            print(json.dumps({"change": args.change, "open_tasks": todo, "task_problems": problems},
+                             ensure_ascii=False))
         elif args.command == "sync":
             plan = build_sync(root, args.change, args.date or dt.date.today().isoformat())
             if not args.dry_run:

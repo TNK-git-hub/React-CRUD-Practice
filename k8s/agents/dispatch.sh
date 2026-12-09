@@ -70,22 +70,30 @@ case "$MODE" in full) DEADLINE=5400 ;; code-only) DEADLINE=2400 ;; *) fail "inva
 
 # --- spec (optional) ---
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-SPEC_ARGS=()
+SPEC_ARGS=(); SPEC_LITERALS=()
 if [[ -n "$CHANGE" ]]; then
   [[ "$CHANGE" =~ ^[0-9]{3}-[a-z0-9]+(-[a-z0-9]+)*$ ]] || fail "invalid --change '$CHANGE' (NNN-<feature>)"
   [[ -z "$SPEC_TASKS" || "$SPEC_TASKS" =~ ^T[0-9]+(,T[0-9]+)*$ ]] || fail "invalid --tasks '$SPEC_TASKS' (T001,T002)"
   CDIR="$ROOT/specs/changes/$CHANGE"
   [[ -f "$CDIR/spec.md" && -f "$CDIR/tasks.md" ]] || fail "specs/changes/$CHANGE/spec.md or tasks.md not found"
-  for t in ${SPEC_TASKS//,/ }; do
-    grep -qE "^[[:space:]]*- \[[ xX]\] ${t}([^0-9]|\$)" "$CDIR/tasks.md" || fail "task $t not found in specs/changes/$CHANGE/tasks.md"
-  done
   # plan + tasks must be approved by the user themselves (approval.py approve in their terminal) and unchanged since the approval
   python3 "$ROOT/.specify/scripts/approval.py" verify --change "$CHANGE" --gate plan --root "$ROOT" >&2 \
     || fail "plan not approved or changed since approval: run approval.py verify --change $CHANGE"
+  # The task lines and their scenario IDs, read here from the approved tasks.md by spec_parse.py (the rule spec_check.py
+  # checks: a hidden or malformed task line, an unknown task or a look-alike scenario ID stops here). The pod gets them as
+  # plain values (task-lines.txt, scenarios.txt) and parses no markdown.
+  TASK_LINES="$(python3 "$ROOT/.specify/scripts/spec_parse.py" task-lines "$CDIR/tasks.md" --tasks "$SPEC_TASKS")" \
+    || fail "specs/changes/$CHANGE/tasks.md: see spec_parse.py above (python3 .specify/scripts/spec_check.py --change $CHANGE)"
+  SCENARIOS="$(python3 "$ROOT/.specify/scripts/spec_parse.py" scenarios "$CDIR/tasks.md" --tasks "$SPEC_TASKS")" \
+    || fail "specs/changes/$CHANGE/tasks.md: see spec_parse.py above (python3 .specify/scripts/spec_check.py --change $CHANGE)"
+  [[ -n "${TASK_LINES// }" ]] || fail "no tasks found in specs/changes/$CHANGE/tasks.md"
   # specs/archive is not needed by the agents; leave out macOS junk files
   COPYFILE_DISABLE=1 tar -C "$ROOT" --exclude '.DS_Store' --exclude 'specs/archive' -czf "$TMP/spec.tgz" specs
   [[ "$(wc -c < "$TMP/spec.tgz")" -lt 900000 ]] || fail "specs/ is too big for a ConfigMap (max ~1 MiB)"
-  SPEC_ARGS=(--from-file=spec.tgz="$TMP/spec.tgz" --from-literal=change.txt="$CHANGE" --from-literal=tasks.txt="$SPEC_TASKS")
+  # scenarios.txt "-" = the selected tasks list no scenario (a ConfigMap value is never empty here)
+  SPEC_LITERALS=(--from-literal=change.txt="$CHANGE" --from-literal=tasks.txt="$SPEC_TASKS"
+    --from-literal=task-lines.txt="$TASK_LINES" --from-literal=scenarios.txt="${SCENARIOS:--}")
+  SPEC_ARGS=(--from-file=spec.tgz="$TMP/spec.tgz" "${SPEC_LITERALS[@]}")
 elif [[ -n "$SPEC_TASKS" ]]; then
   fail "--tasks needs --change"
 fi
@@ -107,11 +115,23 @@ if [[ -n "$BUG" ]]; then
   # root cause + report + reproduction test approved by the user (approval.py approve) and unchanged since
   python3 "$ROOT/.specify/scripts/approval.py" verify --bug "$BUG" --root "$ROOT" >&2 \
     || fail "root cause not approved or changed since approval: run approval.py verify --bug $BUG"
-  # report.md, section "## Reproduction test": "- Path: `<file>`", "- Name: `<scenario ID> ...`"
-  REPRO_SECTION="$(awk '/^## Reproduction test[[:space:]]*$/ { f = 1; next } /^##? / { f = 0 } f' "$BDIR/report.md")"
-  REPRO="$(sed -nE 's/^- Path: `([^`]+)`[[:space:]]*$/\1/p' <<<"$REPRO_SECTION" | head -n 1)"
-  REPRO_NAME="$(sed -nE 's/^- Name: `([^`]+)`[[:space:]]*$/\1/p' <<<"$REPRO_SECTION" | head -n 1)"
-  SCENARIO="$(sed -nE 's/^- \*\*Violated scenario:\*\*[^A-Z]*([A-Z]{2,5}-[0-9]{3}-S[0-9]+).*/\1/p' "$BDIR/report.md" | head -n 1)"
+  # report.md, read by spec_parse.py: the one "- **Violated scenario:**" line, and in the one "## Reproduction test"
+  # section the one "- Path: `<file>`" and "- Name: `<scenario ID> ...`" lines (a second line, a hidden or indented one,
+  # or a look-alike scenario ID stops here). The path must also be the one the root-cause gate hashed
+  # (approval.py repro-path): the pod runs exactly the reproduction test the user approved.
+  # On a failure the reason is what spec_parse.py printed on stderr (kept in $TMP/spec_parse.err), put into the RESULT line.
+  bug_field() { python3 "$ROOT/.specify/scripts/spec_parse.py" bug-report "$BDIR/report.md" --field "$1" 2>"$TMP/spec_parse.err"; }
+  bug_fail() {
+    local why; why="$(paste -sd ';' - < "$TMP/spec_parse.err" 2>/dev/null || true)"
+    fail "bugs/$BUG/report.md: cannot read the $1 field: ${why:-spec_parse.py failed without a message}"
+  }
+  REPRO="$(bug_field repro_path)" || bug_fail repro_path
+  REPRO_NAME="$(bug_field repro_name)" || bug_fail repro_name
+  SCENARIO="$(bug_field violated_scenario)" || bug_fail violated_scenario
+  HASHED="$(python3 "$ROOT/.specify/scripts/approval.py" repro-path --bug "$BUG" --root "$ROOT")" \
+    || fail "bugs/$BUG/report.md: approval.py cannot name the reproduction test it hashes (see above)"
+  [[ "$REPRO" == "$HASHED" ]] \
+    || fail "bugs/$BUG/report.md: Path '$REPRO' is not the reproduction test the root-cause gate hashed ('$HASHED')"
   # public test areas and the test-file pattern: .claude/harness.json
   TEST_RE="$(python3 "$ROOT/.specify/scripts/harness_config.py" get pod.testWritable --regex --root "$ROOT")" \
     || fail "harness.json missing or invalid (see harness_config.py above)"
@@ -178,7 +198,7 @@ render() {
 if [[ "$DRY" == 1 ]]; then
   # spec.tgz (binary) is not printed: only its content is listed
   kubectl create configmap "task-$JOB_ID" --from-file=task.md="$TASK_FILE" --from-literal=title.txt="$TITLE" \
-    ${CHANGE:+--from-literal=change.txt="$CHANGE" --from-literal=tasks.txt="$SPEC_TASKS"} \
+    ${SPEC_LITERALS[@]+"${SPEC_LITERALS[@]}"} \
     ${BUG:+--from-literal=bug.txt="$BUG" --from-literal=repro.txt="$REPRO" --from-literal=scenario.txt="$SCENARIO"} \
     --dry-run=client -o yaml
   if [[ -n "$CHANGE" ]]; then echo "# spec.tgz ($(wc -c < "$TMP/spec.tgz" | tr -d ' ') bytes):"; tar -tzf "$TMP/spec.tgz" | sed 's/^/#   /'; fi

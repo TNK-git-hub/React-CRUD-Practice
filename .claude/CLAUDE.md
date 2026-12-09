@@ -44,7 +44,8 @@ Where this file and the root `CLAUDE.md` disagree on code, tests, CI or git, the
                             tasks-template.md = no test tasks, every task lists its scenario IDs,
                             nfr-template.md = NFR tables incl. Verification)
   presets/                  installed presets (speckit-level4)
-  scripts/                  next_change.py, spec_check.py + Spec Kit core scripts
+  scripts/                  next_change.py, spec_check.py, spec_parse.py (the one parser of spec / tasks / bug-report
+                            files, used by spec_check.py, approval.py, change.py and dispatch.sh) + Spec Kit core scripts
 tools/speckit-level4/       local preset replacing the speckit.specify, speckit.clarify and speckit.plan commands
 .github/                    workflows/ci.yml (jobs: ci = pnpm ci:local, spec-check, red-check = red_check.py on PRs)
 docs/requirements/          source requirement documents (BA, customer), in English

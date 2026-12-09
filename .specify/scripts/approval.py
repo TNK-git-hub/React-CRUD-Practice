@@ -5,6 +5,8 @@
     python3 .specify/scripts/approval.py approve --bug <id> --gate root-cause --summary "<one line>"
     python3 .specify/scripts/approval.py verify  --change NNN-<name> [--gate spec|plan]   (default: every gate recorded)
     python3 .specify/scripts/approval.py verify  --bug <id>
+    python3 .specify/scripts/approval.py repro-path --bug <id>   (the reproduction test the root-cause gate hashes;
+                                                                 dispatch.sh sends exactly this one to the pod)
 
 approve runs only in the user's own terminal: it refuses when stdin or stdout is not a TTY (an agent has none), shows
 the gate, the files, the hash and a summary, and writes only after the answer "y" (no flag skips the question).
@@ -33,6 +35,9 @@ verify prints the reason per gate and a unified diff against the copy in .approv
 Callers treat every non-zero code as "not approved"; stop-gate.sh skips tests on 1 only (fail-closed on 2).
 Exit codes of approve: 0 approved; 1 not approved, refused or bad input; 2 no TTY.
 spec_check.py --stage spec uses check_gate() for open changes.
+The functions that compute a gate (read, normalize_spec, headings, root_cause_section, repro_test_path, materials,
+digest) do not use spec_parse.py on purpose: a digest of an existing approval must never move
+(test_approval_golden.py pins them). spec_parse.py gives only the counts of the summary.
 """
 
 from __future__ import annotations
@@ -64,9 +69,6 @@ REPRO_PATH_LINE_RE = re.compile(r"^- Path: `([^`]+)`\s*$")
 PLAN_START = "## Architecture Decisions"
 PLAN_END = "## Clarifications"
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
-REQ_HEAD_RE = re.compile(r"^####\s+(ADDED|MODIFIED|REMOVED|RENAMED|MOVED)\s+[A-Z]{2,5}-\d{3}\b")
-SCENARIO_RE = re.compile(r"^\s*- `[A-Z]{2,5}-\d{3}-S\d+`")
-TASK_RE = re.compile(r"^\s*- \[[ xX]\] T\d+")
 
 
 OK, PENDING, ERROR = 0, 1, 2  # verify exit codes (and check_gate() codes)
@@ -277,14 +279,16 @@ def check_gate(root: Path, folder: Path, gate: str) -> tuple[int, str, str]:
 
 
 def summary_of(gate: str, mats: list[tuple[str, str]], summary: str | None) -> str:
+    # Imported here, not at the top: verify (stop-gate.sh, run.sh, dispatch.sh) needs only this file and
+    # harness_config.py; spec_parse.py gives the counts shown by approve, never a hash.
+    import spec_parse  # same folder
     if gate == "spec":
-        lines = mats[0][1].split("\n")
-        reqs = sum(1 for line in lines if REQ_HEAD_RE.match(line))
-        scen = sum(1 for line in lines if SCENARIO_RE.match(line))
-        return f"{reqs} requirement(s), {scen} scenario(s)"
+        text = mats[0][1]
+        return f"{spec_parse.count_requirements(text)} requirement(s), {spec_parse.count_scenarios(text)} scenario(s)"
     if gate == "plan":
-        tasks = sum(1 for line in mats[2][1].split("\n") if TASK_RE.match(line))
-        return f"{tasks} task(s)"
+        tasks, problems = spec_parse.parse_tasks(mats[2][1])
+        return f"{len(tasks)} task(s)" + (f", {len(problems)} problem(s) in tasks.md (spec_check.py lists them)"
+                                          if problems else "")
     return summary or ""
 
 
@@ -398,8 +402,18 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--root", type=Path, default=None, help="repo root (default: auto)")
         if name == "approve":
             p.add_argument("--summary", help="one line, required for --gate root-cause")
+    p = sub.add_parser("repro-path", help="print the reproduction test the root-cause gate hashes (dispatch.sh)")
+    p.add_argument("--bug", required=True, help="bug folder in bugs/")
+    p.add_argument("--root", type=Path, default=None, help="repo root (default: auto)")
     args = parser.parse_args(argv)
     root = (args.root or default_root()).resolve()
+    if args.command == "repro-path":
+        try:
+            print(repro_test_path(root, read(folder_of(root, None, args.bug) / "report.md")))
+        except ApprovalError as e:
+            print(f"approval.py: {e}", file=sys.stderr)
+            return ERROR
+        return OK
     bad_input = ERROR if args.command == "verify" else 1
     allowed = BUG_GATES if args.bug is not None else CHANGE_GATES
     if args.gate and args.gate not in allowed:
