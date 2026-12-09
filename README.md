@@ -110,8 +110,8 @@ The pod (`run.sh`), CI (`ci/local-ci.sh`, `red_check.py`), the hooks and `dispat
 | Item | Used by |
 | --- | --- |
 | A pnpm workspace with the packages `backend/` and `frontend/` and the areas above (`.claude/harness.json`) | every gate |
-| `package.json` at the root (the app marker: without it the gates and the CI app jobs skip) with a `packageManager` field | stop-gate, code-gate, CI; corepack picks the pnpm version in the pod |
-| A committed `pnpm-lock.yaml` | `pnpm install --frozen-lockfile` (pod, CI, red-check, hidden tests) |
+| `package.json` at the root (the app marker, `stack.appMarker`: without it the gates and the CI app jobs skip; CI fails if `.claude/harness.json` cannot be read, or if the marker is missing while a file is tracked under an `areas.src` path) with a `packageManager` field | stop-gate, code-gate, CI; corepack picks the pnpm version in the pod |
+| A committed `pnpm-lock.yaml` | `pnpm install --frozen-lockfile --prefer-offline` (`stack.commands.install`: pod, CI, red-check, hidden tests) |
 | Root scripts `test` (public tests of both packages), `lint`, `ci:local` (runs `bash ci/local-ci.sh`) | stop-gate, code-gate, pod GREEN gate, CI |
 | `frontend` scripts `lint`, `typecheck`, `typecheck:test`, `build`; `backend` scripts `typecheck:test`, `build`; `test` in both | `ci/local-ci.sh`, code-gate, the agents' allowed commands |
 | `typecheck:private` in each package (type check of `test/private`); optionally `test:private` | `dispatch.sh` hidden tests; you, by hand |
