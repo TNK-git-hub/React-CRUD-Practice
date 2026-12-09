@@ -50,20 +50,45 @@ fi
 
 # Bug flow (skill bug-fix-flow): while a bug record with uncommitted changes is complete but its root-cause gate is
 # missing or changed, the session is waiting for the user (the reproduction test is red by design), so do not push
-# it to "fix" the test. "Waiting" is derived from approval.py only (no marker file): skip only on `verify` exit 1
-# (pending: report.md + the Root cause section are there). Exit 2 (missing file / heading, broken approval.json,
-# unexpected error) or any other code -> run the tests (fail-closed). Only folders named like a bug id count
-# (<YYYYMMDD>-<slug>), so another folder under bugs/ cannot switch the gate off; bugs/.gitkeep is ignored.
+# it to "fix" the test. "Waiting" is derived from approval.py only (no marker file). Only folders named like a bug id
+# count (<YYYYMMDD>-<slug>), so another folder under bugs/ cannot switch the gate off; bugs/.gitkeep is ignored.
+# What `approval.py verify --bug <id>` returns decides, fail-closed:
+#   0 (approved) or 2 (incomplete record: missing file / heading, broken approval.json, error approval.py caught)
+#     -> run the tests.
+#   1 -> pending (skip the tests) ONLY when the first line of its stdout is exactly the pending line of THIS bug id
+#     (fixed-string equality, no pattern built from the id). Python also exits 1 when approval.py crashes before
+#     main() (syntax error, failed import), so exit 1 alone never switches the gate off.
+#   1 with any other first line, or any other code -> approval.py crashed: block and say so.
 if [ -f .specify/scripts/approval.py ]; then
   bug_ids=$(git status --porcelain --untracked-files=all -- bugs/ \
     | sed -E 's/^.{3}//; s/.* -> //; s/^"//' \
     | sed -nE 's#^bugs/([0-9]{8}-[a-z0-9]+(-[a-z0-9]+)*)/.*#\1#p' | sort -u)
   for id in $bug_ids; do
-    "$PY" .specify/scripts/approval.py verify --bug "$id" --root "$CLAUDE_PROJECT_DIR" >/dev/null 2>&1
-    if [ "$?" -eq 1 ]; then
-      echo "[stop-gate] bug $id is waiting for the user to approve the root cause (the record is complete, approval.py verify --bug $id does not match yet): skipping $TEST_LABEL." >&2
-      exit 0
+    if ! err_file=$(mktemp "${TMPDIR:-/tmp}/stop-gate.XXXXXX"); then
+      echo "[stop-gate] cannot create a temporary file to run approval.py verify --bug $id: cannot tell whether the bug waits for the root-cause approval." >&2
+      exit 2
     fi
+    # Removed even when the hook is killed (the rm below covers the normal path and the next id of the loop). The
+    # trap runs no exit of its own, so the hook still exits with the 0 / 2 given to `exit`.
+    trap 'rm -f "$err_file"' EXIT
+    out=$("$PY" .specify/scripts/approval.py verify --bug "$id" --root "$CLAUDE_PROJECT_DIR" 2>"$err_file")
+    rc=$?
+    err=$(tail -n 20 "$err_file")
+    rm -f "$err_file"
+    first=${out%%$'\n'*}
+    if [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; then
+      continue
+    fi
+    if [ "$rc" -eq 1 ]; then
+      if [ "$first" = "FAIL bugs/$id: gate root-cause is not approved" ] \
+        || [ "$first" = "FAIL bugs/$id: gate root-cause changed since approval" ]; then
+        echo "[stop-gate] bug $id is waiting for the user to approve the root cause (the record is complete, approval.py verify --bug $id does not match yet): skipping $TEST_LABEL." >&2
+        exit 0
+      fi
+    fi
+    printf '%s\n' "[stop-gate] approval.py verify --bug $id crashed (exit $rc, its first line is not the pending line of this bug): cannot tell whether the bug waits for the root-cause approval, so the stop is blocked. Report this to the user; do NOT edit, weaken, skip or delete tests. First line: ${first:-(none)}. Stderr (last 20 lines):" >&2
+    [ -n "$err" ] && printf '%s\n' "$err" >&2
+    exit 2
   done
 fi
 
