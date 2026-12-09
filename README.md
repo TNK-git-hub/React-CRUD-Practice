@@ -246,8 +246,10 @@ CLAUDE.md                     CODE / TEST rules, commands, base branch line
                               harness_config.py, stack_adapter.py + unittests; bash/ (Spec Kit core scripts)
   templates/                  Spec Kit core templates; overrides/ = this harness's templates
   memory/constitution.md      project principles
-  presets/                    installed preset speckit-level4
-tools/speckit-level4/         source of that preset (replaces specify / clarify / plan)
+  presets/                    speckit-level4/ = the one copy of our preset (replaces specify / clarify / plan); edit it
+                              there, bump its version, run `python3 .specify/scripts/preset_lock.py update`, then `check`
+                              (procedure and warnings: .claude/CLAUDE.md, "Editing the preset")
+  presets.lock.json           hashes of the preset files and of the 3 skills rendered from it (preset_lock.py check)
 k8s/agents/                   run.sh, dispatch.sh, collect.sh, watch-pr.sh, job-template.yaml, tasks/EXAMPLE.md
 ci/                           local-ci.sh (the pipeline of `pnpm ci:local`)
 .github/workflows/ci.yml      jobs ci, spec-check, red-check

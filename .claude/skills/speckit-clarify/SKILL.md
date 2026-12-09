@@ -15,7 +15,7 @@ disable-model-invocation: false
 # Speckit Clarify Skill
 
 <!--
-Preset speckit-level4 (tools/speckit-level4/), replaces the core speckit.clarify command.
+Preset speckit-level4 (.specify/presets/speckit-level4/), replaces the core speckit.clarify command.
 Based on the core clarify command (Spec Kit 1.4.0); differs in 4 places, all in step 6 / 7 and the language note:
   1. Answers go into the sections of the rich delta spec (.specify/templates/overrides/spec-template.md):
      requirement statement / details, Success Criteria bullets, NFR table, Scope, Assumptions, Open Questions.
@@ -23,7 +23,9 @@ Based on the core clarify command (Spec Kit 1.4.0); differs in 4 places, all in 
      "_(unassigned)_"; /spec-edge-cases later turns it into a scenario. This command never writes scenarios.
   3. Success Criteria get plain "- **SC-NNN:**" bullets; no sub-heading is ever created.
   4. Never writes to "## Architecture Decisions" or "## Data Model" (filled by the plan step).
-Edit this file in tools/speckit-level4/ then run `specify preset update speckit-level4 --dev tools/speckit-level4`;
+Edit this file in .specify/presets/speckit-level4/ (the only copy; bump the version in preset.yml), then run
+`python3 .specify/scripts/preset_lock.py update` (re-renders the skill from a temporary copy and rewrites
+.specify/presets.lock.json); never point `specify preset update --dev` at the installed folder (it deletes it first);
 do NOT hand-edit .claude/skills/speckit-clarify/SKILL.md (generated file).
 -->
 
