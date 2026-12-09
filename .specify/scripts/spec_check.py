@@ -20,6 +20,11 @@
   3b. spec.md and plan.md of an open change are self-contained: no pointer instead of content
      ("as for change 001", "as in change 001", "same as change 001", "see research R2", "research.md") and no
      reference into specs/archive/ (an archived change is history, not a source)
+  3c. the frontmatter and tasks.md of an open change follow spec_parse.py (the one parser, also used by approval.py,
+     change.py and dispatch.sh): the frontmatter opens and closes with lines that are exactly '---' and has at most one
+     `status:` line; in tasks.md, every line that starts (after any indentation) with '-', '*' or '+', optional
+     blanks and '[ ]', '[x]', '[X]' or '[]' is a visible task line '- [ ] T<n> …' with a unique ID that holds no
+     look-alike of a scenario ID (other bracket lines, such as '1. [ ]' or '- [y]', are not read)
   4. every scenario of an open change, and every NFR row, is listed in its "## Traceability"
   5. no delta keyword (ADDED, MODIFIED, REMOVED, RENAMED, MOVED) in specs/capabilities/ or specs/_system/nfr.md
   5b. approvals (approval.py, approved by the user in a terminal) of every open change: any frontmatter status other
@@ -48,6 +53,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import approval  # noqa: E402  (same folder: the gate hashes live in one place)
 import harness_config  # noqa: E402  (same folder: the agent areas of .claude/harness.json)
 import scenario_coverage  # noqa: E402  (same folder: the one scenario-coverage rule, shared with run.sh)
+import spec_parse  # noqa: E402  (same folder: the one parser of spec / tasks / bug files)
 
 CHANGE_RE = re.compile(r"^\d{3}-[a-z0-9]+(?:-[a-z0-9]+)*$")
 REQ_ID = r"[A-Z]{2,5}-\d{3}"
@@ -95,21 +101,9 @@ def default_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def strip_comments(text: str) -> str:
-    """Drop HTML comments (template samples) but keep line numbers."""
-    return re.sub(r"<!--.*?-->", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
-
-
-def strip_fences(lines: list[str]) -> list[str]:
-    """Blank out fenced code blocks (JSON samples) but keep line numbers."""
-    out, fence = [], False
-    for line in lines:
-        if line.strip().startswith("```"):
-            fence = not fence
-            out.append("")
-        else:
-            out.append("" if fence else line)
-    return out
+# Comments and code fences: the rule of spec_parse.py (kept under these names for private_tests.py).
+strip_comments = spec_parse.strip_comments
+strip_fences = spec_parse.strip_fences
 
 
 def rel(root: Path, path: Path) -> str:
@@ -335,18 +329,16 @@ class ChangeSpec:
         self.root, self.path = root, path
         self.name = path.parent.name
         self.loc = rel(root, path)
-        raw = path.read_text(encoding="utf-8")
+        raw = spec_parse.read(path)
         self.raw = raw
-        self.meta: dict[str, str] = {}
+        fm = spec_parse.frontmatter(raw)  # approval.py's frontmatter rule; at most one status line
+        self.meta: dict[str, str] = fm.meta
+        self.fm_errors = fm.errors
+        self.status = fm.status
         body = raw
-        if raw.startswith("---\n"):
-            end = raw.find("\n---", 4)
-            if end != -1:
-                for line in raw[4:end].split("\n"):
-                    m = re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", line)
-                    if m:
-                        self.meta[m.group(1)] = re.sub(r"\s+#.*$", "", m.group(2)).strip()
-                body = "\n" * raw[: end + 4].count("\n") + raw[end + 4 :]
+        if fm.end != -1:
+            lines = raw.split("\n")
+            body = "\n".join([""] * (fm.end + 1) + lines[fm.end + 1:])
         self.offset = 0
         self.lines = strip_fences(strip_comments(body).split("\n"))
         self.sections = sections(self.lines)
@@ -435,10 +427,10 @@ def check_features(ch: ChangeSpec, caps: list[str], sections: list[str], cap: Ca
 
 
 def check_change(ch: ChangeSpec, types: set[str], cap: Capabilities | None = None) -> list[str]:
-    errors: list[str] = []
+    errors: list[str] = [f"{ch.loc}: {e}" for e in ch.fm_errors]
     meta = ch.meta
     if meta.get("kind", "").strip("\"'") != "delta":
-        return [f"{ch.loc}: frontmatter 'kind: delta' is missing"]
+        return errors + [f"{ch.loc}: frontmatter 'kind: delta' is missing"]
     if meta.get("change", "").strip("\"'") != ch.name:
         errors.append(f"{ch.loc}: frontmatter change must be '{ch.name}'")
     caps = [c.strip().strip("\"'") for c in meta.get("capabilities", "").strip("[]").split(",") if c.strip()]
@@ -658,6 +650,15 @@ def check_changes(root: Path, cap: Capabilities, nfr_where: dict[str, str]) -> l
     return errors
 
 
+def check_tasks(root: Path) -> list[str]:
+    """tasks.md of every open change: the task-line rule of spec_parse.py (dispatch.sh reads tasks with it)."""
+    errors: list[str] = []
+    for path in sorted((root / "specs/changes").glob("*/tasks.md")):
+        _, problems = spec_parse.parse_tasks(spec_parse.read(path))
+        errors += [f"{rel(root, path)}: {p}" for p in problems]
+    return errors
+
+
 def check_approvals(root: Path) -> list[str]:
     """Open changes only (not specs/archive/, not bugs/): an approved spec / a plan must match its approval.json gate."""
     errors: list[str] = []
@@ -666,8 +667,11 @@ def check_approvals(root: Path) -> list[str]:
         fix = f"the user runs `python3 .specify/scripts/approval.py approve --change {folder.name} --gate {{gate}}`" \
               f"; diff: `python3 .specify/scripts/approval.py verify --change {folder.name}`"
         wanted = []
-        status = ChangeSpec(root, path).meta.get("status", "")
-        if status and status not in PRE_APPROVAL_STATUSES:
+        ch = ChangeSpec(root, path)
+        status = ch.status or ""
+        if ch.fm_errors:  # status unreadable (e.g. two status lines): fail closed, the spec gate must match
+            wanted.append(("spec", "the frontmatter cannot be read"))
+        elif status and status not in PRE_APPROVAL_STATUSES:
             wanted.append(("spec", f"status is {status}"))
         if (folder / "plan.md").is_file() and (folder / "tasks.md").is_file():
             wanted.append(("plan", "plan.md and tasks.md exist"))
@@ -697,6 +701,7 @@ def run(root: Path, change: str, stage: str = "spec") -> list[str]:
     errors += check_ids(cap.req_locs, cap.removed, nfr_locs)
     errors += check_changes(root, cap, nfr_where)
     errors += check_pointers(root)
+    errors += check_tasks(root)
     errors += check_approvals(root)
     if stage == "archive":
         errors += check_tests(root, scenarios)

@@ -21,3 +21,5 @@ Skill `spec-archive` is derived from **OpenSpec**.
 - Archive folders keep the name `NNN-<name>` (no date prefix) and are never overwritten.
 - REMOVED IDs are recorded in `history.md` and can never be reissued.
 - A change may touch several domains, listed in the delta frontmatter `capabilities`.
+- `scripts/change.py` reads comments / code fences, the frontmatter and task lines with this repo's shared parser
+  `.specify/scripts/spec_parse.py` (the same rules as `spec_check.py`, `approval.py` and `dispatch.sh`).

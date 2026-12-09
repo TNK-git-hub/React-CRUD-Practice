@@ -48,6 +48,8 @@ S=.claude/skills/spec-archive/scripts/change.py
 python3 $S status --change <change>
 ```
 
+- `task_problems` not empty → **STOP**: show them verbatim; `tasks.md` has checkbox lines that are not valid task
+  lines (rule of `.specify/scripts/spec_parse.py`, also checked by `spec_check.py`). Fix `tasks.md` in the spec harness.
 - `open_tasks` not empty → show them and **ask the user** whether to archive anyway. No confirmation → stop.
 - No `tasks.md` → say so; continue.
 
