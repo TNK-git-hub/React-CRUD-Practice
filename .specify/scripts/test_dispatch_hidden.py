@@ -1,0 +1,485 @@
+"""Characterisation tests of how k8s/agents/dispatch.sh keeps the hidden tests (areas.testPrivate) on this machine.
+
+Run: python3 -m unittest discover -s .specify/scripts
+They pin TODAY's behaviour, so a later change of dispatch.sh, run.sh or job-template.yaml that leaks the hidden tests
+to the pod, or that stops running them on the PR's branch, fails here:
+  1. GoldenRunPrivateTest   run_private end to end (blocks sourced from dispatch.sh, as in test_dispatch_private.py):
+                            a real temporary git repo with a fake origin, fake gh / pnpm / date on PATH.
+  2. PrivateWiringTest      a copy of dispatch.sh with a fake kubectl: --no-private, or a result line without pr=,
+                            never starts the hidden run; the RESULT line stays last with the same exit code.
+  3. DryRunCanaryTest       dispatch.sh --dry-run (plain, --change, --bug) with canary files in every hidden area:
+                            no output line, ConfigMap value or tar listing names a hidden area or holds the canary;
+                            a --bug whose reproduction test is in a hidden area is refused.
+  4. PodManifestTest        job-template.yaml mounts only the script, task and CA ConfigMaps; the agent-script
+                            ConfigMap is built from run.sh alone; run.sh and the template name no hidden-test runner.
+  5. HiddenNotTrackedTest   git tracks no file under a hidden area.
+The hidden areas are read from .claude/harness.json, never written out here. approval.py is replaced by a stub in the
+temporary copies (verify passes, repro-path reads the report): approvals are not what these tests are about.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import harness_config as hc  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[2]
+DISPATCH = REPO / "k8s/agents/dispatch.sh"
+BASH = shutil.which("bash") or "/bin/bash"
+CONFIG = json.loads((REPO / ".claude/harness.json").read_text(encoding="utf-8"))
+HIDDEN: list[str] = hc.get(CONFIG, "areas.testPrivate")  # "<package>/<folder>", e.g. one per package
+PUBLIC: list[str] = hc.get(CONFIG, "pod.testWritable")
+GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main",
+       "-c", "commit.gpgsign=false"]
+SCRIPTS = (".claude/harness.json", ".specify/scripts/harness_config.py", ".specify/scripts/stack_adapter.py",
+           ".specify/scripts/spec_parse.py")
+
+
+def block(name: str) -> str:
+    text = DISPATCH.read_text(encoding="utf-8")
+    m = re.search(rf"^# >>> {name}\b.*?$(.*?)^# <<< {name}$", text, re.S | re.M)
+    assert m, f"block {name} not found in dispatch.sh"
+    return m.group(1)
+
+
+def function(name: str) -> str:
+    m = re.search(rf"^{name}\(\) \{{$.*?^\}}$", DISPATCH.read_text(encoding="utf-8"), re.S | re.M)
+    assert m, f"function {name} not found in dispatch.sh"
+    return m.group(0)
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run([*GIT, "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout
+
+
+def write(path: Path, text: str, mode: int | None = None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    if mode is not None:
+        path.chmod(mode)
+
+
+def copy_into(root: Path, *rels: str) -> None:
+    for rel in rels:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(REPO / rel, root / rel)
+
+
+def has_hidden(text: str) -> list[str]:
+    """The hidden areas named in text (case folded: macOS and Windows file systems ignore case)."""
+    low = text.casefold()
+    return [d for d in HIDDEN if d.casefold() in low]
+
+
+# "cwd" is the shell's $PWD (the path as dispatch.sh wrote it: on macOS mktemp gives /var/..., a link to /private/var/...)
+FAKE_LOGGER = """#!{python}
+import json, os, sys
+with open(os.environ["FAKE_CALLS"], "a") as log:
+    log.write(json.dumps({{"prog": "{prog}", "args": sys.argv[1:], "cwd": os.environ["PWD"]}}) + "\\n")
+"""
+
+# pnpm: install and typecheck:private pass; `exec vitest run <dir>` lists the files the hidden folder of the worktree
+# holds at that moment (the worktree is gone afterwards) and writes a passing vitest report with one file per test file.
+FAKE_PNPM = FAKE_LOGGER + """
+import re
+args = sys.argv[1:]
+if args[:3] == ["exec", "vitest", "run"]:
+    top = os.path.join(os.getcwd(), args[3])
+    seen = sorted(os.path.relpath(os.path.join(d, f), top) for d, _, fs in os.walk(top) for f in fs)
+    with open(os.environ["FAKE_SEEN"], "a") as log:
+        log.write(json.dumps({{"cwd": os.environ["PWD"], "files": seen}}) + "\\n")
+    tests = [f for f in seen if re.search(os.environ["FAKE_TEST_FILE"], os.path.basename(f))]
+    report = {{"numFailedTests": 0, "numPassedTests": len(tests), "testResults": [
+        {{"status": "passed", "assertionResults": [{{"status": "passed"}}]}} for _ in tests]}}
+    out = [a.split("=", 1)[1] for a in args if a.startswith("--outputFile.json=")]
+    open(out[0], "w").write(json.dumps(report))
+sys.exit(0)
+"""
+FAKE_GH_BRANCH = FAKE_LOGGER + """
+if sys.argv[1:3] == ["pr", "view"]:
+    print(os.environ["FAKE_BRANCH"])
+    sys.exit(0)
+sys.exit(1)
+"""
+FAKE_GH_FAILS = FAKE_LOGGER + "sys.exit(1)\n"
+FAKE_DATE = FAKE_LOGGER + "print('2026-01-02T03-04-05')\n"
+
+# kubectl: `create configmap … --dry-run=client -o yaml` prints the data the way kubectl does (literals and file
+# contents) and records it; get / logs answer as a pod that ended; everything else succeeds silently.
+FAKE_KUBECTL = FAKE_LOGGER + """
+args = sys.argv[1:]
+if args[:2] == ["create", "configmap"]:
+    data = {{}}
+    for a in args[3:]:
+        for flag in ("--from-literal=", "--from-file="):
+            if a.startswith(flag):
+                k, v = a[len(flag):].split("=", 1)
+                data[k] = v if flag == "--from-literal=" else open(v, "rb").read().decode("utf-8", "replace")
+    with open(os.environ["FAKE_CONFIGMAPS"], "a") as log:
+        log.write(json.dumps({{"name": args[2], "data": data}}) + "\\n")
+    if "--dry-run=client" in args:
+        print("apiVersion: v1\\nkind: ConfigMap\\nmetadata:\\n  name: " + args[2] + "\\ndata:")
+        for k, v in data.items():
+            print("  " + k + ": |\\n" + "".join("    " + line + "\\n" for line in v.splitlines()), end="")
+elif args[:1] == ["apply"]:
+    sys.stdin.read()
+elif args[:2] == ["get", "pods"]:
+    print("agent-pod-1")
+elif args[:2] == ["get", "pod"]:
+    print("Succeeded")
+elif args[:1] == ["logs"]:
+    print(os.environ["FAKE_POD_LOG"])
+sys.exit(0)
+"""
+
+# approval.py stub: verify passes; repro-path prints the Path of the bug's report.md, as spec_parse.py reads it.
+FAKE_APPROVAL = """import subprocess, sys
+from pathlib import Path
+a = sys.argv[1:]
+if a[0] == "verify":
+    sys.exit(0)
+if a[0] == "repro-path":
+    root = Path(a[a.index("--root") + 1])
+    report = root / "bugs" / a[a.index("--bug") + 1] / "report.md"
+    sys.exit(subprocess.call([sys.executable, str(root / ".specify/scripts/spec_parse.py"), "bug-report",
+                              str(report), "--field", "repro_path"]))
+sys.exit(2)
+"""
+
+
+class Sandbox(unittest.TestCase):
+    """A temporary git repo (root) with a bare origin, fake programs on PATH and every call they get logged."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name).resolve()
+        self.root = self.tmp / "root"
+        self.root.mkdir()
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        (self.tmp / "mktemp").mkdir()
+        self.calls_log = self.tmp / "calls.log"
+        self.env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
+                    "TMPDIR": str(self.tmp / "mktemp"), "FAKE_CALLS": str(self.calls_log),
+                    "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        self.origin = self.tmp / "origin.git"
+        subprocess.run([*GIT, "init", "-q", "--bare", str(self.origin)], check=True)
+        git(self.root, "init", "-q")
+        git(self.root, "remote", "add", "origin", str(self.origin))
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def fake(self, prog: str, body: str) -> None:
+        write(self.bin / prog, body.format(python=sys.executable, prog=prog), 0o755)
+
+    def calls(self, prog: str | None = None) -> list[dict]:
+        if not self.calls_log.exists():
+            return []
+        rows = [json.loads(line) for line in self.calls_log.read_text().splitlines()]
+        return [r for r in rows if prog is None or r["prog"] == prog]
+
+    def commit_all(self, message: str) -> None:
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", message)
+
+    def plant_hidden(self, name: str, content: str) -> None:
+        """In every hidden area: a test file, a helper, a nested test and a quarantined test, all holding content."""
+        for d in HIDDEN:
+            for rel in (f"ABC-001-{name}.test.ts", f"helper-{name}.ts", f"nested/ABC-002-{name}.test.ts",
+                        f"_stale/ABC-003-{name}.test.ts"):
+                write(self.root / d / rel, f"// {content}\n")
+
+
+# ---------------------------------------------------------------------------------------------------------------- 1
+class GoldenRunPrivateTest(Sandbox):
+    """run_private, end to end, on a PR branch pushed to a fake origin: the exact lines, pnpm calls and clean-up."""
+
+    BRANCH = "agent/golden-20260102"
+    STAMP = "2026-01-02T03-04-05"
+
+    def setUp(self) -> None:
+        super().setUp()
+        copy_into(self.root, *SCRIPTS)
+        write(self.root / "README.md", "base\n")
+        self.commit_all("base")
+        git(self.root, "checkout", "-q", "-b", self.BRANCH)
+        for pkg in CONFIG["packages"]:
+            write(self.root / pkg / "package.json", "{}\n")
+        self.commit_all("agent work")
+        git(self.root, "push", "-q", "origin", self.BRANCH)
+        git(self.root, "checkout", "-q", "main")
+        (self.root / "k8s/agents/logs").mkdir(parents=True)  # dispatch.sh makes it before run_private
+        self.plant_hidden("golden", "hidden test body")
+        self.seen_log = self.tmp / "seen.log"
+        self.fake("pnpm", FAKE_PNPM)
+        self.fake("gh", FAKE_GH_BRANCH)
+        self.fake("date", FAKE_DATE)
+        self.env |= {"FAKE_BRANCH": self.BRANCH, "FAKE_SEEN": str(self.seen_log),
+                     "FAKE_TEST_FILE": CONFIG["stack"]["testFile"]}
+
+    def run_private(self) -> subprocess.CompletedProcess:
+        script = (f'set -euo pipefail\nROOT="$1"; DIR="$1/k8s/agents"; JOB_ID=golden\n'
+                  f"{block('private_package')}\n{block('copy_private_tests')}\n{function('run_private')}\n"
+                  'run_private "$2" || echo "PRIVATE: SKIPPED (error while running hidden tests)"\n')
+        return subprocess.run([BASH, "-c", script, "x", str(self.root), "https://example.invalid/pull/7"],
+                              cwd=self.tmp, env=self.env, capture_output=True, text=True)
+
+    def test_golden_run(self) -> None:
+        r = self.run_private()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        plog_rel = f"k8s/agents/logs/golden-private-{self.STAMP}.log"
+        each = "files 2, load errors 0, tests 0 fail / 2 pass, type errors 0"  # ABC-001 + nested/ABC-002
+        joined = "; ".join(f"{d.split('/')[0]}: {each}" for d in HIDDEN)
+        self.assertEqual(r.stdout.splitlines(), [
+            f"Running hidden tests on {self.BRANCH} -> {plog_rel}",
+            f"PRIVATE: PASS ({joined})",
+        ])
+        self.assertTrue((self.root / plog_rel).is_file())
+
+        self.assertEqual([c["args"] for c in self.calls("gh")],
+                         [["pr", "view", "https://example.invalid/pull/7", "--json", "headRefName", "-q", ".headRefName"]])
+        pnpm = self.calls("pnpm")
+        wt = Path(pnpm[0]["cwd"])
+        # mktemp -d (macOS ignores TMPDIR there): a fresh folder outside the repo
+        self.assertNotEqual(wt, self.root)
+        self.assertNotIn(self.root, wt.parents)
+        want = [{"prog": "pnpm", "args": ["install", "--frozen-lockfile", "--prefer-offline"], "cwd": str(wt)}]
+        for d in HIDDEN:
+            pkg, sub = d.split("/", 1)
+            want += [
+                {"prog": "pnpm", "cwd": str(wt / pkg),
+                 "args": ["exec", "vitest", "run", sub, "--passWithNoTests", "--reporter=default", "--reporter=json",
+                          f"--outputFile.json={wt}/private-{pkg}.json"]},
+                {"prog": "pnpm", "cwd": str(wt / pkg), "args": ["typecheck:private"]},
+            ]
+        self.assertEqual(pnpm, want)
+
+        # what the runner found in each hidden folder of the worktree: everything but _stale/
+        seen = [json.loads(line) for line in self.seen_log.read_text().splitlines()]
+        self.assertEqual(seen, [{"cwd": str(wt / d.split("/")[0]),
+                                 "files": ["ABC-001-golden.test.ts", "helper-golden.ts",
+                                           "nested/ABC-002-golden.test.ts"]} for d in HIDDEN])
+
+        # the worktree is gone and git knows only the main one; the hidden tests stay where they were
+        self.assertFalse(wt.exists())
+        listed = [line for line in git(self.root, "worktree", "list", "--porcelain").splitlines()
+                  if line.startswith("worktree ")]
+        self.assertEqual(listed, [f"worktree {self.root}"])
+        for d in HIDDEN:
+            self.assertTrue((self.root / d / "_stale/ABC-003-golden.test.ts").is_file())
+
+
+# ------------------------------------------------------------------------------------------------------- 2 and 3
+class DispatchCopy(Sandbox):
+    """A copy of dispatch.sh (same bytes) in a temporary repo whose base branch is pushed to a fake origin."""
+
+    BASE = "harness-base"
+
+    def setUp(self) -> None:
+        super().setUp()
+        copy_into(self.root, *SCRIPTS, "k8s/agents/dispatch.sh", "k8s/agents/run.sh", "k8s/agents/job-template.yaml")
+        write(self.root / ".specify/scripts/approval.py", FAKE_APPROVAL)
+        write(self.root / "CLAUDE.md", f"## Branches\n- Base branch: `{self.BASE}`. Change branches start from it.\n")
+        write(self.root / "task.md", "## Goal\nDo the thing.\n")
+        git(self.root, "checkout", "-q", "-b", self.BASE)
+        self.commit_all("base")
+        git(self.root, "push", "-q", "origin", self.BASE)
+        self.configmaps = self.tmp / "configmaps.log"
+        self.fake("kubectl", FAKE_KUBECTL)
+        self.env |= {"FAKE_CONFIGMAPS": str(self.configmaps)}
+
+    def dispatch(self, *args: str, pod_log: str = "") -> subprocess.CompletedProcess:
+        return subprocess.run([BASH, str(self.root / "k8s/agents/dispatch.sh"), *args], cwd=self.root,
+                              env={**self.env, "FAKE_POD_LOG": pod_log}, capture_output=True, text=True)
+
+    def configmap_values(self) -> list[dict]:
+        if not self.configmaps.exists():
+            return []
+        return [json.loads(line) for line in self.configmaps.read_text().splitlines()]
+
+
+class PrivateWiringTest(DispatchCopy):
+    PR = "https://example.invalid/pull/9"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.plant_hidden("wiring", "hidden")  # run_private would go on to gh if it were called
+        self.fake("gh", FAKE_GH_FAILS)
+
+    def check(self, result: str, flags: tuple, started: bool) -> None:
+        r = self.dispatch("wiring", "task.md", "--title", "T", *flags, pod_log=f"==> {result}")
+        lines = r.stdout.splitlines()
+        self.assertEqual(lines[-1], result, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 0 if result.startswith("RESULT: SUCCESS") else 1)
+        private = [line for line in lines if line.startswith("PRIVATE:") or line.startswith("Running hidden tests")]
+        if started:
+            # the positive control: same setup, the hidden run starts (and is skipped by the failing gh)
+            self.assertEqual(private, ["PRIVATE: SKIPPED (cannot read PR branch)"])
+            self.assertEqual(len(self.calls("gh")), 1)
+        else:
+            self.assertEqual(private, [])
+            self.assertEqual(self.calls("gh"), [])
+            self.assertEqual(sorted(p.name for p in (self.root / "k8s/agents/logs").iterdir()
+                                    if "-private-" in p.name), [])
+
+    def test_success_with_pr_starts_the_hidden_run(self) -> None:
+        self.check(f"RESULT: SUCCESS pr={self.PR}", (), started=True)
+
+    def test_failed_with_draft_pr_starts_the_hidden_run(self) -> None:
+        self.check(f"RESULT: FAILED reason=review pr={self.PR}", (), started=True)
+
+    def test_no_private_never_starts_it(self) -> None:
+        self.check(f"RESULT: SUCCESS pr={self.PR}", ("--no-private",), started=False)
+
+    def test_no_private_with_draft_pr_never_starts_it(self) -> None:
+        self.check(f"RESULT: FAILED reason=review pr={self.PR}", ("--no-private",), started=False)
+
+    def test_result_without_pr_never_starts_it(self) -> None:
+        self.check("RESULT: FAILED reason=ci failed", (), started=False)
+
+    def test_success_without_pr_never_starts_it(self) -> None:
+        self.check("RESULT: SUCCESS branch=agent/x", (), started=False)
+
+
+class DryRunCanaryTest(DispatchCopy):
+    CHANGE = "001-canary"
+    BUG = "20260102-canary"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.canary = f"canary-{uuid.uuid4().hex}"
+        self.plant_hidden(self.canary, self.canary)
+        cdir = self.root / "specs/changes" / self.CHANGE
+        write(cdir / "spec.md", "---\nkind: delta\nstatus: approved\n---\n# Spec\n")
+        write(cdir / "tasks.md", "# Tasks\n\n- [ ] T001 do it — Scenarios: ABC-001-S1\n")
+        self.repro = f"{PUBLIC[0]}/ABC-001-repro.test.ts"
+        write(self.root / self.repro, "// public reproduction test\n")
+        self.write_bug(self.repro)
+
+    def write_bug(self, repro: str) -> None:
+        bdir = self.root / "bugs" / self.BUG
+        write(bdir / "report.md", "# Bug\n\n- **Violated scenario:** `ABC-001-S1`\n\n## Reproduction test\n\n"
+                                  f"- Path: `{repro}`\n- Name: `ABC-001-S1 reproduces the bug`\n")
+        write(bdir / "investigation.md", "# Investigation\n\n## Root cause\nx\n")
+
+    def assert_no_leak(self, r: subprocess.CompletedProcess) -> None:
+        for line in (r.stdout + r.stderr).splitlines():
+            self.assertEqual(has_hidden(line), [], line)
+            self.assertNotIn(self.canary, line)
+        for cm in self.configmap_values():
+            for key, value in cm["data"].items():
+                self.assertEqual(has_hidden(value), [], key)
+                self.assertNotIn(self.canary, value, key)
+        # a dry run creates nothing: every kubectl call is a client-side dry run
+        self.assertTrue(all("--dry-run=client" in c["args"] for c in self.calls("kubectl")), self.calls("kubectl"))
+
+    def dry(self, *args: str) -> subprocess.CompletedProcess:
+        r = self.dispatch(*args, "--title", "T", "--dry-run")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.splitlines()[-1].startswith("RESULT: DRY-RUN "), r.stdout)
+        return r
+
+    def tar_listing(self, r: subprocess.CompletedProcess, name: str) -> list[str]:
+        lines = r.stdout.splitlines()
+        start = next(i for i, line in enumerate(lines) if line.startswith(f"# {name} ("))
+        out = []
+        for line in lines[start + 1:]:
+            if not line.startswith("#   "):
+                break
+            out.append(line[4:])
+        return out
+
+    def test_plain(self) -> None:
+        r = self.dry("canary", "task.md")
+        self.assert_no_leak(r)
+        self.assertEqual([c["name"] for c in self.configmap_values()], ["task-canary"])
+
+    def test_change(self) -> None:
+        r = self.dry("canary", "-", "--change", self.CHANGE)
+        self.assert_no_leak(r)
+        listing = self.tar_listing(r, "spec.tgz")
+        self.assertIn(f"specs/changes/{self.CHANGE}/tasks.md", listing)  # the listing really is there
+        self.assertTrue(all(p.startswith("specs") for p in listing), listing)
+
+    def test_bug(self) -> None:
+        r = self.dry("canary", "-", "--bug", self.BUG)
+        self.assert_no_leak(r)
+        self.assertEqual(sorted(self.tar_listing(r, "bug.tgz")),
+                         sorted([f"bugs/{self.BUG}/", f"bugs/{self.BUG}/report.md",
+                                 f"bugs/{self.BUG}/investigation.md", self.repro]))
+
+    def test_bug_with_a_hidden_reproduction_test_is_refused(self) -> None:
+        for d in HIDDEN:
+            with self.subTest(area=d):
+                repro = f"{d}/ABC-001-repro.test.ts"
+                write(self.root / repro, f"// {self.canary}\n")
+                self.write_bug(repro)
+                r = self.dispatch("canary", "-", "--bug", self.BUG, "--title", "T", "--dry-run")
+                self.assertEqual(r.returncode, 1)
+                self.assertEqual(r.stdout.splitlines(), [
+                    f"RESULT: FAILED reason=bugs/{self.BUG}/report.md: reproduction test '{repro}' is not a test file "
+                    f"({CONFIG['stack']['testFile']}) under {hc.as_regex(PUBLIC)}"])
+                self.assertNotIn(self.canary, r.stdout + r.stderr)
+                self.assertEqual(self.calls("kubectl"), [])
+
+
+# ---------------------------------------------------------------------------------------------------------------- 4
+HIDDEN_RUNNER_WORDS = [*HIDDEN, "test:private", "typecheck:private", "tsconfig.private", "testPrivate",
+                       "run_private", "private_package", "copy_private_tests", "argv private", "argv privateTypecheck"]
+
+
+class PodManifestTest(unittest.TestCase):
+    TEMPLATE = (REPO / "k8s/agents/job-template.yaml").read_text(encoding="utf-8")
+
+    def test_volumes_are_script_task_and_ca_only(self) -> None:
+        m = re.search(r"^      volumes:\n((?:        .*\n)+)", self.TEMPLATE, re.M)
+        self.assertIsNotNone(m)
+        volumes = re.findall(r"^        - name: (\S+)\n          (\w+):\n            name: (\S+)$", m.group(1), re.M)
+        self.assertEqual(volumes, [("script", "configMap", "agent-script"), ("task", "configMap", "task-__JOB_ID__"),
+                                   ("mwg-ca", "configMap", "mwg-ca")])
+        self.assertEqual(len(re.findall(r"^        - ", m.group(1), re.M)), 3)  # nothing else in the list
+        mounts = re.findall(r"- \{ name: (\S+), mountPath: (\S+) \}", self.TEMPLATE)
+        self.assertEqual(mounts, [("script", "/scripts"), ("task", "/task"),
+                                  ("mwg-ca", "/usr/local/share/ca-certificates/mwg")])
+        for word in ("hostPath", "persistentVolumeClaim", "emptyDir", "nfs:", "csi:", "local:"):
+            self.assertNotIn(word, self.TEMPLATE)
+
+    def test_agent_script_configmap_is_run_sh_only(self) -> None:
+        lines = [line for line in DISPATCH.read_text(encoding="utf-8").splitlines() if "agent-script" in line]
+        self.assertEqual([line.split(" --dry-run")[0] for line in lines],
+                         ['kubectl create configmap agent-script --from-file=run.sh="$DIR/run.sh"'])
+
+    def test_pod_files_name_no_hidden_test_runner(self) -> None:
+        for rel in ("k8s/agents/run.sh", "k8s/agents/job-template.yaml"):
+            text = (REPO / rel).read_text(encoding="utf-8").casefold()
+            for word in HIDDEN_RUNNER_WORDS:
+                with self.subTest(file=rel, word=word):
+                    self.assertNotIn(word.casefold(), text)
+
+
+# ---------------------------------------------------------------------------------------------------------------- 5
+class HiddenNotTrackedTest(unittest.TestCase):
+    def test_git_tracks_nothing_in_a_hidden_area(self) -> None:
+        tracked = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z"], check=True, capture_output=True,
+                                 text=True).stdout.split("\0")
+        self.assertGreater(len(tracked), 10)  # the listing works
+        for d in HIDDEN:
+            with self.subTest(area=d):
+                self.assertEqual([f for f in tracked if f.casefold().startswith(d.casefold() + "/")], [])
+                self.assertEqual(subprocess.run(["git", "-C", str(REPO), "ls-files", "--", d], check=True,
+                                                capture_output=True, text=True).stdout, "")
+
+
+if __name__ == "__main__":
+    unittest.main()
