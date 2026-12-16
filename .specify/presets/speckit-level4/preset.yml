@@ -3,7 +3,7 @@ schema_version: "1.0"
 preset:
   id: "speckit-level4"
   name: "Spec Kit Level 4 (delta specs)"
-  version: "0.3.0"
+  version: "0.3.1"
   description: "speckit.specify writes delta specs into specs/changes/NNN-<name>/ against living capability specs"
   author: "AI-native-practice"
   repository: "https://github.com/TNK-git-hub/React-CRUD-Practice"

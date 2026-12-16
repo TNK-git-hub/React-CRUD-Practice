@@ -15,7 +15,7 @@ disable-model-invocation: false
 # Speckit Plan Skill
 
 <!--
-Preset speckit-level4 (tools/speckit-level4/), replaces the core speckit.plan command.
+Preset speckit-level4 (.specify/presets/speckit-level4/), replaces the core speckit.plan command.
 Based on the core plan command (Spec Kit 1.4.0); differs in 4 places:
   1. Creates NO research.md, data-model.md, contracts/ or quickstart.md. A change folder holds only spec.md,
      plan.md, tasks.md and checklists/.
@@ -24,7 +24,9 @@ Based on the core plan command (Spec Kit 1.4.0); differs in 4 places:
   3. Interfaces (API, UI, messages) are the requirement details of spec.md; the plan never restates or extends them.
      Missing detail = a spec problem: stop and report.
   4. plan.md follows .specify/templates/overrides/plan-template.md, incl. the mandatory Test Strategy and Quickstart.
-Edit this file in tools/speckit-level4/ then run `specify preset update speckit-level4 --dev tools/speckit-level4`;
+Edit this file in .specify/presets/speckit-level4/ (the only copy; bump the version in preset.yml), then run
+`python3 .specify/scripts/preset_lock.py update` (re-renders the skill from a temporary copy and rewrites
+.specify/presets.lock.json); never point `specify preset update --dev` at the installed folder (it deletes it first);
 do NOT hand-edit .claude/skills/speckit-plan/SKILL.md (generated file).
 -->
 

@@ -399,6 +399,140 @@ class StopGateTest(GateFixture):
         self.assertTrue(self.pnpm_called())
 
 
+    # ---- approval.py crashed: exit 1 counts as pending only with this bug's pending line first ----
+    # A stand-in approval.py: prints $STUB_STDOUT / $STUB_STDERR and exits $STUB_EXIT (the real one is in the tests
+    # above; these pin how stop-gate reads verify's answer, whatever produced it)
+    STUB_APPROVAL = (
+        "import os, sys\n"
+        "sys.stdout.write(os.environ.get('STUB_STDOUT', ''))\n"
+        "sys.stderr.write(os.environ.get('STUB_STDERR', ''))\n"
+        "sys.exit(int(os.environ.get('STUB_EXIT', '0')))\n"
+    )
+    PENDING_LINE = f"FAIL bugs/{BUG}: gate root-cause is not approved"
+
+    def stub_approval(self) -> None:
+        self.with_app()
+        self.bug_record()
+        self.write(".specify/scripts/approval.py", self.STUB_APPROVAL)
+
+    def assert_blocked_as_crash(self, code: int, err: str) -> None:
+        self.assertEqual(code, 2, err)
+        self.assertIn(f"[stop-gate] approval.py verify --bug {BUG} crashed", err)
+        self.assertNotIn("is waiting for the user", err)
+        self.assertFalse(self.pnpm_called())  # blocked before the tests: the message is about approval.py
+
+    def test_approval_py_import_crash_blocks(self) -> None:
+        # bug caught: Python exits 1 on a failed import before main(); the old gate read that as "pending" and
+        # skipped the tests in silence
+        self.with_app()
+        self.bug_record()
+        real = (self.root / ".specify/scripts/approval.py").read_text()
+        self.assertEqual(real.count("\nimport argparse\n"), 1)
+        self.write(".specify/scripts/approval.py",
+                   real.replace("\nimport argparse\n", "\nimport argparse\nimport module_that_does_not_exist\n"))
+        code, err = self.run_gate()
+        self.assert_blocked_as_crash(code, err)
+        self.assertIn("exit 1", err)
+        self.assertIn("ModuleNotFoundError", err)  # the traceback's last line is shown
+
+    def test_exit_1_with_another_first_line_blocks(self) -> None:
+        # bug caught: the pending line further down (after a stray print) would still count as pending
+        self.stub_approval()
+        code, err = self.run_gate(STUB_EXIT="1", STUB_STDOUT=f"debug: hello\n{self.PENDING_LINE}\n")
+        self.assert_blocked_as_crash(code, err)
+        self.assertIn("First line: debug: hello", err)
+
+    def test_exit_1_with_pending_line_on_stderr_only_blocks(self) -> None:
+        # bug caught: stdout and stderr read together, so a traceback or warning text decides the gate
+        self.stub_approval()
+        code, err = self.run_gate(STUB_EXIT="1", STUB_STDERR=self.PENDING_LINE + "\n")
+        self.assert_blocked_as_crash(code, err)
+        self.assertIn("First line: (none)", err)
+
+    def test_exit_1_with_a_longer_first_line_blocks(self) -> None:
+        # bug caught: a prefix match instead of equality
+        self.stub_approval()
+        code, err = self.run_gate(STUB_EXIT="1", STUB_STDOUT=self.PENDING_LINE + " yet\n")
+        self.assert_blocked_as_crash(code, err)
+
+    def test_exit_1_with_another_bugs_pending_line_blocks(self) -> None:
+        # bug caught: the pending line of a different bug id (here one that starts like this id) switches this
+        # bug's gate off
+        self.stub_approval()
+        for other in (f"FAIL bugs/{BUG}-2: gate root-cause is not approved",
+                      "FAIL bugs/20261126-other-bug: gate root-cause changed since approval"):
+            with self.subTest(other):
+                code, err = self.run_gate(STUB_EXIT="1", STUB_STDOUT=other + "\n")
+                self.assert_blocked_as_crash(code, err)
+
+    def test_other_exit_codes_block(self) -> None:
+        # bug caught: an exit code other than 0 / 1 / 2 (killed, a wrapper's 127...) runs the tests as if verify
+        # had answered; it did not, so block and say approval.py crashed
+        self.stub_approval()
+        for rc in ("3", "127", "120"):
+            with self.subTest(exit=rc):
+                code, err = self.run_gate(STUB_EXIT=rc, STUB_STDOUT=self.PENDING_LINE + "\n")
+                self.assert_blocked_as_crash(code, err)
+                self.assertIn(f"exit {rc}", err)
+
+    def test_id_with_regex_characters_does_not_match_another_bugs_line(self) -> None:
+        # bug caught: a pattern built from the id ("a.b" matches "axb", "a+b" matches "aab"). The bug-id filter
+        # of the hook lets no "." or "+" through, so the copied hook's filter is widened here to reach the check
+        hook = self.root / self.HOOK
+        text = hook.read_text()
+        narrow = "[a-z0-9]+(-[a-z0-9]+)*)/"
+        self.assertEqual(text.count(narrow), 1, "the bug-id filter of stop-gate.sh moved")
+        hook.write_text(text.replace(narrow, "[a-z0-9.+]+(-[a-z0-9.+]+)*)/"))
+        self.with_app()
+        self.write(".specify/scripts/approval.py", self.STUB_APPROVAL)
+        for id_, other in (("20261125-a.b", "20261125-axb"), ("20261125-a+b", "20261125-aab")):
+            with self.subTest(id=id_):
+                self.write(f"bugs/{id_}/report.md", REPORT)
+                code, err = self.run_gate(STUB_EXIT="1",
+                                          STUB_STDOUT=f"FAIL bugs/{other}: gate root-cause is not approved\n")
+                self.assertEqual(code, 2, err)
+                self.assertIn(f"[stop-gate] approval.py verify --bug {id_} crashed", err)
+                self.assertFalse(self.pnpm_called())
+                self.commit(id_)  # the next id is the only changed record
+        # the widened filter still finds a pending record: the id itself does match its own line
+        self.write("bugs/20261125-a.b/notes.md", "x\n")
+        code, err = self.run_gate(STUB_EXIT="1", STUB_STDOUT="FAIL bugs/20261125-a.b: gate root-cause is not approved\n")
+        self.assertEqual(code, 0, err)
+        self.assertIn("[stop-gate] bug 20261125-a.b is waiting for the user", err)
+
+    def test_id_with_glob_characters_does_not_match_another_bugs_line(self) -> None:
+        # bug caught: a glob built from the id ([[ $first == ...$id... ]] with $id unquoted: "a?b" matches "axb").
+        # The regex test above misses it ("." and "+" are literal in a glob). The bug-id filter of the hook lets no
+        # "?" through, so the copied hook's filter is widened here to reach the check, as in the regex test
+        hook = self.root / self.HOOK
+        text = hook.read_text()
+        narrow = "[a-z0-9]+(-[a-z0-9]+)*)/"
+        self.assertEqual(text.count(narrow), 1, "the bug-id filter of stop-gate.sh moved")
+        hook.write_text(text.replace(narrow, "[a-z0-9?]+(-[a-z0-9?]+)*)/"))
+        self.with_app()
+        self.write(".specify/scripts/approval.py", self.STUB_APPROVAL)
+        id_ = "20261125-a?b"
+        self.write(f"bugs/{id_}/report.md", REPORT)
+        code, err = self.run_gate(STUB_EXIT="1",
+                                  STUB_STDOUT="FAIL bugs/20261125-axb: gate root-cause is not approved\n")
+        self.assertEqual(code, 2, err)
+        self.assertIn(f"[stop-gate] approval.py verify --bug {id_} crashed", err)
+        self.assertNotIn("is waiting for the user", err)
+        self.assertFalse(self.pnpm_called())
+
+    def test_pending_line_with_crlf_blocks(self) -> None:
+        # bug caught: a match that lets text through after the pending line (a trailing "*" in a pattern, a strip
+        # of the line): with CRLF output the first line is "...not approved\r", not the pending line
+        self.stub_approval()
+        code, err = self.run_gate(STUB_EXIT="1", STUB_STDOUT=self.PENDING_LINE + "\r\n")
+        self.assert_blocked_as_crash(code, err)
+
+    def test_pending_line_with_trailing_space_blocks(self) -> None:
+        # bug caught: as above, with "...not approved " (a trailing space) as the first line
+        self.stub_approval()
+        code, err = self.run_gate(STUB_EXIT="1", STUB_STDOUT=self.PENDING_LINE + " \n")
+        self.assert_blocked_as_crash(code, err)
+
 class CodeGateTest(GateFixture):
     """code-gate.sh (code-writer's SubagentStop hook): the gate steps of the stack profile, in order."""
 

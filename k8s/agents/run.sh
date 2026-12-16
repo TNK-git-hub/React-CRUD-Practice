@@ -580,6 +580,7 @@ export CLAUDE_PROJECT_DIR=/work
 
 # ---------- Agent areas: .claude/harness.json of the base branch, read once (fail if missing or invalid) ----------
 hc() { noenv python3 .specify/scripts/harness_config.py get "$@"; }
+hc_argv() { noenv python3 .specify/scripts/harness_config.py argv "$@"; }
 SRC_RE="$(hc pod.codeWritable --regex)" || fail "harness.json missing or invalid (see harness_config.py above)"
 TEST_RE="$(hc pod.testWritable --regex)" || fail "harness.json missing or invalid (see harness_config.py above)"
 TEST_FILE_RE="$(hc testFile --regex)" || fail "harness.json missing or invalid (see harness_config.py above)"
@@ -589,6 +590,17 @@ mapfile -t SRC_DIRS <<<"$cfg_list"
 cfg_list="$(hc pod.testWritable --list)" || fail "harness.json missing or invalid (see harness_config.py above)"
 mapfile -t TEST_PUBLIC_DIRS <<<"$cfg_list"
 log "agent areas (.claude/harness.json): code ${SRC_RE}, tests ${TEST_RE}, packages ${PACKAGES}"
+# Install command: stack.commands.install of the same file, run as is (never a copy of its argv here). Exit 3 = null in
+# the profile (nothing to install); any other failure = harness.json invalid, or a harness_config.py with no `argv`
+# command (a base branch older than this run.sh).
+INSTALL_ARGV=()
+if cfg_list="$(hc_argv install)"; then
+  mapfile -t INSTALL_ARGV <<<"$cfg_list"
+else
+  rc=$?
+  [[ "$rc" == 3 ]] || fail "cannot read stack.commands.install (harness_config.py argv install, exit ${rc}): harness.json invalid, or harness_config.py on ${BASE_BRANCH} has no 'argv' command (older than this run.sh): merge the harness change into ${BASE_BRANCH} first"
+fi
+log "install (stack.commands.install): ${INSTALL_ARGV[*]:-none}"
 
 git config user.name "claude-k8s-agent"
 git config user.email "claude-k8s-agent@users.noreply.github.com"
@@ -732,8 +744,12 @@ Bug rules:
 - If the approved root cause looks wrong, say so in your answer and do not work around it."
 fi
 
-log "Installing project dependencies"
-noenv pnpm install --frozen-lockfile
+if (( ${#INSTALL_ARGV[@]} )); then
+  log "Installing project dependencies: ${INSTALL_ARGV[*]}"
+  noenv "${INSTALL_ARGV[@]}"
+else
+  log "stack.commands.install is null: nothing to install"
+fi
 mkdir -p /tmp/plan /tmp/out
 FIX_ROUNDS=0; REVIEW_DONE=0; MUT_OK=1; SCN_OK=1
 echo "no spec scenarios for this task" > /tmp/out/scenarios.txt

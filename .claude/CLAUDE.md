@@ -43,10 +43,12 @@ Where this file and the root `CLAUDE.md` disagree on code, tests, CI or git, the
                             plan-template.md = adds mandatory ## Test Strategy and ## Quickstart,
                             tasks-template.md = no test tasks, every task lists its scenario IDs,
                             nfr-template.md = NFR tables incl. Verification)
-  presets/                  installed presets (speckit-level4)
+  presets/                  speckit-level4/ = the one copy of our preset (replaces the speckit.specify, speckit.clarify
+                            and speckit.plan commands; edit it here, see "Editing the preset"); .registry (written by the specify CLI)
+  presets.lock.json         sha256 of every preset file and of the 3 skills rendered from it (preset_lock.py)
   scripts/                  next_change.py, spec_check.py, spec_parse.py (the one parser of spec / tasks / bug-report
-                            files, used by spec_check.py, approval.py, change.py and dispatch.sh) + Spec Kit core scripts
-tools/speckit-level4/       local preset replacing the speckit.specify, speckit.clarify and speckit.plan commands
+                            files, used by spec_check.py, approval.py, change.py and dispatch.sh), preset_lock.py
+                            + Spec Kit core scripts
 .github/                    workflows/ci.yml (jobs: ci = pnpm ci:local, spec-check, red-check = red_check.py on PRs)
 docs/requirements/          source requirement documents (BA, customer), in English
 docs/examples/              worked example of a delta spec (the target level of detail): _(none yet: fill in when bootstrapping a new system)_
@@ -215,7 +217,7 @@ clarify / spec round. `/spec-archive` runs only after the CODE and TEST harnesse
 - The stack is the one declared in section "App stack" of the root `CLAUDE.md`. When that section is empty, the `plan.md` of the first change proposes one (constitution, Principle IV) and the user approves it with the plan; a `plan.md` never changes a declared stack without the user's approval.
 - Push only when the user asks (root `CLAUDE.md`). Agent pods never push: they print their `agent/*` branch as an artifact,
   and `k8s/agents/collect.sh` on the host checks it again, pushes the branch and opens the PR.
-- Never hand-edit `.claude/skills/speckit-*` or core templates: put changes in `tools/speckit-level4/` or `.specify/templates/overrides/`.
+- Never hand-edit `.claude/skills/speckit-*` or core templates: put changes in `.specify/presets/speckit-level4/` (see "Editing the preset") or `.specify/templates/overrides/`.
 
 ## Harness status
 
@@ -224,7 +226,27 @@ Harness skeleton without an app yet (branch `harness-base`; its first commit rec
 This harness deliberately has no `speckit-implement`, `speckit-converge` or `speckit-taskstoissues` skill and no
 `implementer` agent. Upgrading Spec Kit (`specify init` / `specify integration` …) can regenerate those skills: delete
 them again (and their entries in `.specify/integrations/claude.manifest.json`) after every upgrade, then run
-`specify preset update speckit-level4 --dev tools/speckit-level4` again so the manifest matches.
+`python3 .specify/scripts/preset_lock.py update` again so the three preset skills are rendered from the preset again
+and the lock matches (`preset_lock.py update` refuses a specify version other than 1.4.x: review a new Spec Kit first).
+
+### Editing the preset
+
+The preset `speckit-level4` has one copy: `.specify/presets/speckit-level4/` (the folder the specify CLI installed).
+`.specify/presets.lock.json` pins it; `python3 .specify/scripts/preset_lock.py check` (run by the spec-check unittests
+in CI) fails on a missing, extra or changed preset file, a version or `.registry` hash that does not match, a rendered
+skill that differs from the lock or lacks `source: preset:speckit-level4`, or a second copy in `tools/speckit-level4/`.
+
+1. Edit the command files in `.specify/presets/speckit-level4/commands/`.
+2. Bump `version` in `.specify/presets/speckit-level4/preset.yml`.
+3. Run `python3 .specify/scripts/preset_lock.py update` (needs specify 1.4.x): it copies the preset to a temporary folder,
+   runs `specify preset update speckit-level4 --dev <tmp>/speckit-level4`, removes the temporary folder, then rewrites
+   `.claude/skills/speckit-{specify,clarify,plan}/SKILL.md`, `.specify/presets/.registry` and the lock.
+4. Run `python3 .specify/scripts/preset_lock.py check`, then commit the preset, the three skills, `.registry` and the lock together.
+
+Never run `specify preset update … --dev .specify/presets/speckit-level4` (or any `--dev` that points at the installed
+copy): Spec Kit deletes the installed folder before it copies the source, so the preset is lost.
+The three preset skills always show as modified in `.specify/integrations/claude.manifest.json` (it holds the hashes
+of the core skills the preset replaced): expected, do not "fix" the manifest.
 
 ## Machine setup
 

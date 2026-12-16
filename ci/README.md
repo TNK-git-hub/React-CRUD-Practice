@@ -13,7 +13,7 @@ pnpm ci:local        # from the repo root (or: bash ci/local-ci.sh)
 ## Pipeline
 
 ```
-setup:     install (pnpm install --frozen-lockfile)
+setup:     install (pnpm install --frozen-lockfile --prefer-offline, = stack.commands.install)
 frontend:  lint → typecheck → build
 backend:   build
 test:      pnpm test  (public tests of both packages, <package>/test/public)

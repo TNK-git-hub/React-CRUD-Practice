@@ -130,7 +130,7 @@ directories captured above]
 | --- | --- | --- | --- |
 | [e.g., backend] | [e.g., vitest] | [e.g., `pnpm --filter backend test`] | [e.g., `backend/test/public/<domain>*.test.ts`] |
 
-- Run a single scenario: [e.g., `pnpm --filter backend test -- -t "ABC-003-S2"`]
+- Run a single scenario: [e.g., `pnpm --filter backend test -t=ABC-003-S2`]
 - Strict type check of the test files: [command; constitution Principle IV]
 
 ### Environment

@@ -35,7 +35,7 @@ run_step() {
 echo "${BOLD}== Local CI ==${RESET}"
 
 JOB_FAILED=0
-run_step setup "Install dependencies" pnpm install --frozen-lockfile
+run_step setup "Install dependencies" pnpm install --frozen-lockfile --prefer-offline  # = stack.commands.install
 if [[ "$JOB_FAILED" == 1 ]]; then
   printf '%s\n' "" "${BOLD}== Summary ==${RESET}" "${SUMMARY[@]}"
   exit 1

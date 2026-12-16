@@ -31,14 +31,34 @@ jobs:
           persist-credentials: false
 
       # Harness skeleton (no app yet): skip the app steps. hashFiles() is not allowed in a job-level `if:`.
-      - name: Check for app (package.json)
+      # The app marker is stack.appMarker of .claude/harness.json (system python3, stdlib only). Fail closed: harness.json
+      # missing or invalid fails the job (set -e on the reads); a missing marker with a tracked file under any areas.src
+      # path fails too. Only a good read, no marker file AND no tracked src file mean "skeleton".
+      - name: Check for app (stack.appMarker)
         id: app
         run: |
-          if [ -f package.json ]; then
+          set -euo pipefail
+          marker="$(python3 .specify/scripts/harness_config.py get stack.appMarker)"
+          if [ -z "$marker" ]; then
+            echo "::error::stack.appMarker of .claude/harness.json is empty"
+            exit 1
+          fi
+          if [ -f "$marker" ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
+            src="$(python3 .specify/scripts/harness_config.py get areas.src --list)"
+            if [ -z "$src" ]; then
+              echo "::error::areas.src of .claude/harness.json is empty"
+              exit 1
+            fi
+            mapfile -t src_dirs <<<"$src"
+            tracked="$(git ls-files -- "${src_dirs[@]}")"
+            if [ -n "$tracked" ]; then
+              echo "::error::app code present but stack.appMarker $marker not found (tracked under areas.src: ${tracked%%$'\n'*})"
+              exit 1
+            fi
             echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "No package.json yet (harness skeleton): skipping app CI"
+            echo "No $marker and no tracked file under areas.src yet (harness skeleton): skipping app CI"
           fi
 
       - name: Set up Node 22
@@ -122,14 +142,31 @@ jobs:
           persist-credentials: false
 
       # Harness skeleton (no app yet): nothing to check. Same step as in job ci.
-      - name: Check for app (package.json)
+      - name: Check for app (stack.appMarker)
         id: app
         run: |
-          if [ -f package.json ]; then
+          set -euo pipefail
+          marker="$(python3 .specify/scripts/harness_config.py get stack.appMarker)"
+          if [ -z "$marker" ]; then
+            echo "::error::stack.appMarker of .claude/harness.json is empty"
+            exit 1
+          fi
+          if [ -f "$marker" ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
+            src="$(python3 .specify/scripts/harness_config.py get areas.src --list)"
+            if [ -z "$src" ]; then
+              echo "::error::areas.src of .claude/harness.json is empty"
+              exit 1
+            fi
+            mapfile -t src_dirs <<<"$src"
+            tracked="$(git ls-files -- "${src_dirs[@]}")"
+            if [ -n "$tracked" ]; then
+              echo "::error::app code present but stack.appMarker $marker not found (tracked under areas.src: ${tracked%%$'\n'*})"
+              exit 1
+            fi
             echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "No package.json yet (harness skeleton): skipping red-check"
+            echo "No $marker and no tracked file under areas.src yet (harness skeleton): skipping red-check"
           fi
 
       - name: Set up Python 3.12

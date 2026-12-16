@@ -48,7 +48,8 @@ Show the user: the root cause, the evidence (`file:line`, test output), the fix 
 wait. The Stop hook (`stop-gate.sh`) skips `pnpm test` by itself only while the record is complete and waits for
 the root-cause approval: `bugs/<id>/` has uncommitted changes, `report.md`, the Root cause section of
 `investigation.md` and the reproduction test are there, and `approval.py verify --bug <id>` exits 1 (gate missing or
-changed). An incomplete record or any error (exit 2) still runs the tests. Do not fix.
+changed) with the pending line of this bug as its first line. An incomplete record or any error (exit 2) still runs
+the tests; any other answer means approval.py crashed, and the hook blocks with "crashed": tell the user. Do not fix.
 - Approval is the user's, in their own terminal (you cannot run it; `guard.mjs` blocks it): ask the user to run
   `python3 .specify/scripts/approval.py approve --bug <id> --gate root-cause --summary "<one line>"`. It hashes
   `report.md`, the "Root cause" section of `investigation.md` and the reproduction test (the "Reproduction test"

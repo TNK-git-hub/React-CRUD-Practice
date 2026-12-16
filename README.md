@@ -110,8 +110,8 @@ The pod (`run.sh`), CI (`ci/local-ci.sh`, `red_check.py`), the hooks and `dispat
 | Item | Used by |
 | --- | --- |
 | A pnpm workspace with the packages `backend/` and `frontend/` and the areas above (`.claude/harness.json`) | every gate |
-| `package.json` at the root (the app marker: without it the gates and the CI app jobs skip) with a `packageManager` field | stop-gate, code-gate, CI; corepack picks the pnpm version in the pod |
-| A committed `pnpm-lock.yaml` | `pnpm install --frozen-lockfile` (pod, CI, red-check, hidden tests) |
+| `package.json` at the root (the app marker, `stack.appMarker`: without it the gates and the CI app jobs skip; CI fails if `.claude/harness.json` cannot be read, or if the marker is missing while a file is tracked under an `areas.src` path) with a `packageManager` field | stop-gate, code-gate, CI; corepack picks the pnpm version in the pod |
+| A committed `pnpm-lock.yaml` | `pnpm install --frozen-lockfile --prefer-offline` (`stack.commands.install`: pod, CI, red-check, hidden tests) |
 | Root scripts `test` (public tests of both packages), `lint`, `ci:local` (runs `bash ci/local-ci.sh`) | stop-gate, code-gate, pod GREEN gate, CI |
 | `frontend` scripts `lint`, `typecheck`, `typecheck:test`, `build`; `backend` scripts `typecheck:test`, `build`; `test` in both | `ci/local-ci.sh`, code-gate, the agents' allowed commands |
 | `typecheck:private` in each package (type check of `test/private`); optionally `test:private` | `dispatch.sh` hidden tests; you, by hand |
@@ -246,8 +246,10 @@ CLAUDE.md                     CODE / TEST rules, commands, base branch line
                               harness_config.py, stack_adapter.py + unittests; bash/ (Spec Kit core scripts)
   templates/                  Spec Kit core templates; overrides/ = this harness's templates
   memory/constitution.md      project principles
-  presets/                    installed preset speckit-level4
-tools/speckit-level4/         source of that preset (replaces specify / clarify / plan)
+  presets/                    speckit-level4/ = the one copy of our preset (replaces specify / clarify / plan); edit it
+                              there, bump its version, run `python3 .specify/scripts/preset_lock.py update`, then `check`
+                              (procedure and warnings: .claude/CLAUDE.md, "Editing the preset")
+  presets.lock.json           hashes of the preset files and of the 3 skills rendered from it (preset_lock.py check)
 k8s/agents/                   run.sh, dispatch.sh, collect.sh, watch-pr.sh, job-template.yaml, tasks/EXAMPLE.md
 ci/                           local-ci.sh (the pipeline of `pnpm ci:local`)
 .github/workflows/ci.yml      jobs ci, spec-check, red-check
@@ -332,6 +334,7 @@ as harness files.
 | `[guard] …` blocks a call | read the message: it names the allowed form (e.g. `pnpm --filter <pkg> test -t=<ID>`). A block about a harness file, `test/private` or an approval file is the rule working |
 | `approval.py verify` exits 1 | the gate is missing or a file changed since the approval (it prints a diff against `.approved/`): review, then approve again in your own terminal |
 | `approval.py verify` exits 2 | a file or heading the gate hashes is missing, or `approval.json` is broken |
+| `[stop-gate] approval.py verify --bug <id> crashed` | `verify` neither answered (0 / 2) nor printed this bug's pending line first with exit 1, e.g. a syntax error or failed import in `approval.py` (Python exits 1 before `main()`). The hook blocks once and shows the first line and the end of stderr; run `python3 .specify/scripts/approval.py verify --bug <id>` yourself and fix `approval.py` or the Python install. Never edit tests for it |
 | `PRIVATE: SKIPPED (…)` | the reason is in brackets: no hidden tests on this machine, the PR branch cannot be read, the install failed, or `harness.json` is invalid. Not a pass |
 | `PRIVATE: FAIL (…)` | the log is `k8s/agents/logs/<job-id>-private-<time>.log`, **for you only**: never pass it to an agent; decide yourself. `files N of M expected, K NOT RUN`: the runner never saw K hidden test files, usually because the runner config excludes the folder (see [What your app must provide](#what-your-app-must-provide)). `…, NO TEST RAN`: every hidden test file was reported but no test passed or failed (all skipped, or the report gives no counts). Known limits: the check compares counts, not paths, so an extra file the runner collects (a `*.spec.ts`, a file reported twice) can hide a missing one; pytest keys a test by the file where the test function is defined, so tests inherited from a class in another file can give a false NOT RUN |
 | red-check FAIL | the branch history is not test commit (failing) → code: see the printed reason, rebuild the commits in that order |

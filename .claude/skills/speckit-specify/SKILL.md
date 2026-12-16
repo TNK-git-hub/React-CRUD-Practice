@@ -14,7 +14,7 @@ disable-model-invocation: false
 # Speckit Specify Skill
 
 <!--
-Preset speckit-level4 (tools/speckit-level4/), replaces the core speckit.specify command.
+Preset speckit-level4 (.specify/presets/speckit-level4/), replaces the core speckit.specify command.
 Differs from the core command in 5 places:
   1. The change number comes from .specify/scripts/next_change.py; the folder is specs/changes/NNN-<name>/.
   2. Creates branch NNN-<name> itself (this repo does not use the Spec Kit git extension).
@@ -29,7 +29,9 @@ Differs from the core command in 5 places:
      Edge Cases & Error Handling table, Traceability; Architecture Decisions and Data Model are left to the plan.
   Also: never invents numbers, limits, permissions or deletion policy (drops the core command's
   3-question limit for these) and never asks the user mid-way — questions are left for /speckit-clarify.
-Edit this file in tools/speckit-level4/ then run `specify preset update speckit-level4 --dev tools/speckit-level4` (`add` refuses an installed preset);
+Edit this file in .specify/presets/speckit-level4/ (the only copy; bump the version in preset.yml), then run
+`python3 .specify/scripts/preset_lock.py update` (re-renders the skill from a temporary copy and rewrites
+.specify/presets.lock.json); never point `specify preset update --dev` at the installed folder (it deletes it first);
 do NOT hand-edit .claude/skills/speckit-specify/SKILL.md (generated file).
 -->
 
