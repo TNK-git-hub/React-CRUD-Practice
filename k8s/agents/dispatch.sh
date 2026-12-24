@@ -391,7 +391,8 @@ copy_private_tests() {
   done
 }
 # <<< copy_private_tests
-# run_private <PR url>: the hidden run. Every failure prints one "PRIVATE: SKIPPED (<reason>)" line and returns 0.
+# run_private <PR url>: the hidden run; sets HIDDEN to PASS, FAIL or SKIPPED. Every failure prints one
+# "PRIVATE: SKIPPED (<reason>)" line and returns 0.
 # The PR's branch is fetched into a ref of this run only, refs/hidden-run/<job-id>.<pid> (two dispatches of the same job
 # id do not share it), and the worktree is made from that ref, never from FETCH_HEAD: dispatches run in parallel (one per
 # task) share the repo's FETCH_HEAD, so another run's
@@ -405,29 +406,31 @@ copy_private_tests() {
 run_private() {
   local pr_url="$1" branch wt wt_prefix ref plog state pkg sub d private_dirs test_file_re install_argv a have=0 sum ok=1
   local joined clean old_exit old_int old_term old_hup exit_body="" parts=() install=() t=()
+  # the PRIVATE line, and its first word in HIDDEN for the caller (no pipe or $(...): "Running ..." must show at once)
+  private_line() { HIDDEN="${1%% *}"; echo "PRIVATE: $1"; }
   # hidden test folders (areas.testPrivate of .claude/harness.json), each "<package>/<folder in the package>"
   private_dirs="$(python3 "$ROOT/.specify/scripts/harness_config.py" get areas.testPrivate --list --root "$ROOT")" \
-    || { echo "PRIVATE: SKIPPED (harness.json missing or invalid)"; return 0; }
+    || { private_line "SKIPPED (harness.json missing or invalid)"; return 0; }
   test_file_re="$(python3 "$ROOT/.specify/scripts/harness_config.py" get testFile --regex --root "$ROOT")" \
-    || { echo "PRIVATE: SKIPPED (harness.json missing or invalid)"; return 0; }
+    || { private_line "SKIPPED (harness.json missing or invalid)"; return 0; }
   for d in $private_dirs; do   # a file whose name matches stack.testFile; quarantined tests (_stale/) do not count
     [[ -n "$(find "$ROOT/$d" -path "$ROOT/$d/_stale" -prune -o -type f -print 2>/dev/null | sed 's#.*/##' \
       | grep -E "$test_file_re" | head -n 1)" ]] && have=1
   done
-  [[ "$have" == 1 ]] || { echo "PRIVATE: SKIPPED (no hidden tests on this machine)"; return 0; }
-  branch="$(gh pr view "$pr_url" --json headRefName -q .headRefName)" || { echo "PRIVATE: SKIPPED (cannot read PR branch)"; return 0; }
+  [[ "$have" == 1 ]] || { private_line "SKIPPED (no hidden tests on this machine)"; return 0; }
+  branch="$(gh pr view "$pr_url" --json headRefName -q .headRefName)" || { private_line "SKIPPED (cannot read PR branch)"; return 0; }
   # the log and the worktree: outside the repo, in a folder only the user can open
   # XDG Base Directory spec: a relative XDG_STATE_HOME is invalid and ignored; $HOME/.local/state only with an absolute
   # HOME. No absolute folder: skip (a relative one would be made under the folder dispatch.sh runs from, the repo)
   if [[ "${XDG_STATE_HOME:-}" == /* ]]; then state="$XDG_STATE_HOME"
   elif [[ "${HOME:-}" == /* ]]; then state="$HOME/.local/state"
-  else echo "PRIVATE: SKIPPED (no absolute state folder)"; return 0
+  else private_line "SKIPPED (no absolute state folder)"; return 0
   fi
   state+="/ai-native-harness/hidden-test-logs"
   (umask 077 && mkdir -p "$state" && chmod 700 "$state") 2>/dev/null \
-    || { echo "PRIVATE: SKIPPED (cannot create the hidden-test log folder $state)"; return 0; }
+    || { private_line "SKIPPED (cannot create the hidden-test log folder $state)"; return 0; }
   plog="$state/$JOB_ID-private-$(date +%Y-%m-%dT%H-%M-%S).log"
-  (umask 077 && : > "$plog") 2>/dev/null || { echo "PRIVATE: SKIPPED (cannot write $plog)"; return 0; }
+  (umask 077 && : > "$plog") 2>/dev/null || { private_line "SKIPPED (cannot write $plog)"; return 0; }
   # this run's ref and worktree folders (the pid tells apart two dispatches of the same job id)
   ref="refs/hidden-run/$JOB_ID.$$"
   wt_prefix="$state/worktree.$JOB_ID.$$."
@@ -453,16 +456,16 @@ run_private() {
   fi
   # every step's output goes to the log; stdout gets one PRIVATE line of counts
   if ! wt="$(mktemp -d "${wt_prefix}XXXXXX" 2>>"$plog")"; then
-    echo "PRIVATE: SKIPPED (cannot create a temporary folder)"
+    private_line "SKIPPED (cannot create a temporary folder)"
   elif ! git -C "$ROOT" fetch -q origin "+refs/heads/$branch:$ref" >>"$plog" 2>&1; then
-    echo "PRIVATE: SKIPPED (cannot fetch $branch)"
+    private_line "SKIPPED (cannot fetch $branch)"
   elif ! git -C "$ROOT" worktree add -q --detach "$wt" "$ref" >>"$plog" 2>&1; then
-    echo "PRIVATE: SKIPPED (cannot create a worktree of $branch)"
+    private_line "SKIPPED (cannot create a worktree of $branch)"
   # shellcheck disable=SC2086
   elif ! copy_private_tests "$ROOT" "$wt" $private_dirs >>"$plog" 2>&1; then
-    echo "PRIVATE: SKIPPED (cannot copy the hidden tests)"
+    private_line "SKIPPED (cannot copy the hidden tests)"
   elif [[ ${#install[@]} -gt 0 ]] && ! (cd "$wt" && "${install[@]}") >>"$plog" 2>&1; then
-    echo "PRIVATE: SKIPPED (${install[0]} ${install[1]:-} failed, see $plog)"
+    private_line "SKIPPED (${install[0]} ${install[1]:-} failed, see $plog)"
   else
     for d in $private_dirs; do
       pkg="${d%%/*}"; sub="${d#*/}"
@@ -472,9 +475,9 @@ run_private() {
     done
     printf -v joined '%s; ' "${parts[@]}"; joined="${joined%; }"
     if [[ "$ok" == 1 ]]; then
-      echo "PRIVATE: PASS (${joined})"
+      private_line "PASS (${joined})"
     else
-      echo "PRIVATE: FAIL (${joined}) - full log is for the user only, do not pass it to an agent: $plog"
+      private_line "FAIL (${joined}) - full log is for the user only, do not pass it to an agent: $plog"
     fi
   fi
   eval "$clean"
@@ -484,10 +487,8 @@ run_private() {
 # Runs whenever there is a PR, a draft PR too (FAILED because the review did not pass): the user needs to know whether the code is right to decide
 PR_IN_LINE="$(sed -nE 's/.*[[:space:]]pr=([^[:space:]]+).*/\1/p' <<<"$line")"
 if [[ -n "$PR_IN_LINE" && "$PRIVATE" == 1 ]]; then
-  # to a file, not through a pipe or $(...): run_private stays in this shell, so its own traps and exits keep working
-  run_private "$PR_IN_LINE" > "$TMP/private.out" || echo "PRIVATE: SKIPPED (error while running hidden tests)" >> "$TMP/private.out"
-  cat "$TMP/private.out"
-  HIDDEN="$(sed -nE 's/^PRIVATE: (PASS|FAIL|SKIPPED).*/\1/p' "$TMP/private.out" | tail -n 1)"
+  # in this shell (no pipe, no $(...)): it sets HIDDEN, and its own traps and exits keep working
+  run_private "$PR_IN_LINE" || { HIDDEN=SKIPPED; echo "PRIVATE: SKIPPED (error while running hidden tests)"; }
 fi
 if [[ "$TIER" == fast && -z "$ESCALATE" && "$HIDDEN" == FAIL && "$line" == "RESULT: SUCCESS"* ]]; then
   echo "Close $PR_IN_LINE: the strong run opens its own PR"
