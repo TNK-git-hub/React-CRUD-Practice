@@ -10,6 +10,7 @@ import csv
 import json
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -144,6 +145,14 @@ FAKE_PNPM_CTRL_C = tdh.FAKE_PNPM_KILL.replace('if sys.argv[1:4] ==', """if sys.a
 if sys.argv[1:4] ==""", 1)
 
 
+# `mktemp -d` in $TMPDIR: the one of macOS ignores TMPDIR, so a folder left behind would not be seen
+FAKE_MKTEMP_HERE = tdh.FAKE_LOGGER + """
+a = sys.argv[1:]
+real = os.environ["FAKE_REAL_MKTEMP"]
+os.execv(real, [real, *(["-d", os.environ["TMPDIR"] + "/tmp.XXXXXX"] if a == ["-d"] else a)])
+"""
+
+
 class DispatchTierTest(tdh.DispatchCopy):
     CHANGE = "001-tier"
     PR = "https://example.invalid/pull/9"
@@ -252,9 +261,11 @@ class DispatchTierTest(tdh.DispatchCopy):
         self.fake("gh", tdh.FAKE_GH_BRANCH)
         self.fake("git", tdh.FAKE_GIT_PASS)
         self.fake("pnpm", pnpm)
+        self.fake("mktemp", FAKE_MKTEMP_HERE)
         self.env |= {"FAKE_BRANCH": self.BRANCH, "FAKE_SEEN": str(self.tmp / "seen.log"),
                      "FAKE_TEST_FILE": tdh.CONFIG["stack"]["testFile"],
-                     "FAKE_REAL_GIT": shutil.which("git") or "/usr/bin/git"}
+                     "FAKE_REAL_GIT": shutil.which("git") or "/usr/bin/git",
+                     "FAKE_REAL_MKTEMP": shutil.which("mktemp") or "/usr/bin/mktemp"}
 
     def assert_hidden_run_clean(self, logs: int) -> None:
         """Only the logs are left: no worktree folder or registration, no ref, no temporary folder of dispatch.sh."""
@@ -263,6 +274,7 @@ class DispatchTierTest(tdh.DispatchCopy):
         self.assertLessEqual(len(left), logs)  # two runs within one second share the name
         self.assertEqual(tdh.git(self.root, "worktree", "list", "--porcelain").count("worktree "), 1)
         self.assertEqual(tdh.git(self.root, "for-each-ref", "refs/hidden-run"), "")
+        self.assertIn(["-d"], [c["args"] for c in self.calls("mktemp")])  # dispatch.sh did make its folder here
         self.assertEqual(list((self.tmp / "mktemp").iterdir()), [])
 
     def test_failing_hidden_tests_on_a_green_pr_escalate_once_and_leave_nothing(self) -> None:
@@ -309,7 +321,9 @@ class DispatchTierTest(tdh.DispatchCopy):
                                 str(self.root / "k8s/agents/dispatch.sh"), "tier", "-", "--title", "T",
                                 "--change", self.CHANGE, "--tasks", "T001"], cwd=self.root, text=True,
                                env={**self.env, "FAKE_STDOUT": str(out)}, stdout=f, stderr=subprocess.PIPE,
-                               start_new_session=True)  # its own group: the INT must not reach this test
+                               start_new_session=True,  # its own group: the INT must not reach this test
+                               # a suite started with `&` ignores SIGINT, and bash cannot trap a signal ignored at its start
+                               preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
         self.err = r.stderr
         return r.returncode, out.read_text()
 
