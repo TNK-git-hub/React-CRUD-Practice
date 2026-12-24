@@ -1,4 +1,5 @@
-# Template for ONE agent Job. Not used directly: dispatch.sh replaces __JOB_ID__, __BASE_BRANCH__, __MODE__, __DEADLINE__
+# Template for ONE agent Job. Not used directly: dispatch.sh replaces __JOB_ID__, __BASE_BRANCH__, __MODE__, __DEADLINE__,
+# __TIER__, __MODEL__, __MAX_FIX__
 # (checked to hold only safe characters); the task and the PR title are in the ConfigMap "task-__JOB_ID__".
 #
 # Needed in the namespace beforehand (see README.md):
@@ -36,7 +37,7 @@ spec:
             name: mwg-ca
       containers:
         - name: agent
-          image: node:22-bookworm
+          image: node:22-bookworm@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63   # G-22: multi-arch index, read 2026-12-24
           command: ["bash", "/scripts/run.sh"]
           volumeMounts:
             - { name: script, mountPath: /scripts }
@@ -50,7 +51,9 @@ spec:
             - { name: BASE_BRANCH, value: __BASE_BRANCH__ }
             - { name: JOB_ID, value: __JOB_ID__ }
             - { name: MODE, value: __MODE__ }               # full | code-only
-            - { name: MAX_FIX_ATTEMPTS, value: "2" }        # rounds of code-writer fixes when ci:local fails
+            - { name: TIER, value: __TIER__ }               # fast | strong (tasks.md, approved with the plan)
+            - { name: MODEL, value: "__MODEL__" }           # model of every agent session (harness/tiers.yaml)
+            - { name: MAX_FIX_ATTEMPTS, value: "__MAX_FIX__" }   # rounds of code-writer fixes when ci:local fails (strong: 2; fast: escalate_after - 1)
             - { name: REVIEW_ROUNDS, value: "2" }           # rounds back to the writers after review
             - { name: MUTATION_MIN, value: "70" }           # minimum mutation score (%) on the changed src files
             - { name: RED_TIMEOUT, value: "600" }           # seconds per package for the RED run before it is killed

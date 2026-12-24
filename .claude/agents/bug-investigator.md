@@ -2,6 +2,7 @@
 name: bug-investigator
 description: Use in the bug flow (skill bug-fix-flow) after the reproduction test fails, to find the root cause of a bug. Reads and runs read-only commands; never edits files and never writes the fix.
 tools: Read, Grep, Glob, Bash
+model: opus
 skills:
   - systematic-debugging
 ---

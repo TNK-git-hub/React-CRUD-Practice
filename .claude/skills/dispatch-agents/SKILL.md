@@ -26,6 +26,7 @@ Infrastructure details and the anti-reward-hacking gates: `k8s/agents/README.md`
   `run.sh` appends a `## Spec` section (the assigned tasks, scenario IDs, the files each role must read) to the task of every agent.
 - Split the work by the task IDs of `tasks.md`: only `[P]` tasks that touch different files may be dispatched in parallel.
 - The task file may be `-` (generated) or a hand-written file that only adds constraints (Files you may change, Out of scope).
+- The model comes from the `tier:` of the tasks (approved with the plan). Do not mix `fast` and `strong` tasks in one dispatch: all of them would run with `strong`. Never edit a tier yourself.
 - Do not edit `specs/`. If the PR has a "Spec problems" section, tell the user to go back to the spec harness; do not fix the spec yourself.
 
 ## 1c. A bug whose root cause is approved (`bugs/<id>/`, skill bug-fix-flow)
@@ -57,6 +58,8 @@ Create `k8s/agents/tasks/<job-id>.md` from the sample `k8s/agents/tasks/EXAMPLE.
   - `PASS` (every package: every hidden test file run, load errors 0, tests 0 fail, type errors 0) → go on to step 4.
   - `SKIPPED` → **not a pass**: tell the user the reason in brackets (no hidden tests yet, the PR branch could not be read, pnpm install failed...). Still do step 4, but do not report the task as passed until the user decides.
   - `FAIL`, even when only `type errors` > 0 → **not a pass**: tell the user, with the log path. **Do not read that log, and do not put its content or test names into a fix task**: showing hidden tests to an agent defeats their purpose (catching code tailored to the public tests).
+
+- An `ESCALATE:` line: the `fast` run was not good enough and `dispatch.sh` started the job again with `strong` by itself. Wait for the last `RESULT` line, and do not dispatch it a second time. If a line `Close <pr>` was printed, tell the user to close that PR.
 
 ## 4. Watch GitHub Actions
 - For each PR: `bash k8s/agents/watch-pr.sh <pr-url>`.

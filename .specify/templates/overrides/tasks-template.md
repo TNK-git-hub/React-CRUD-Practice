@@ -5,7 +5,7 @@ description: "Task list template for one change (spec harness: no test tasks, ev
 
 <!--
 Override of the core .specify/templates/tasks-template.md (resolved first by resolve-template.sh / setup-tasks.sh).
-Differs from the core template in 3 places:
+Differs from the core template in 4 places:
   1. NO test tasks. Tests are written by the TEST harness from spec.md + checklists/edge-cases.md and the
      test strategy in plan.md; a tasks.md never contains "write test …" tasks, whatever the spec or the user says.
   2. Every task ends with "Scenarios: <ID>, <ID>, …" — the scenario IDs of spec.md it makes pass.
@@ -14,6 +14,8 @@ Differs from the core template in 3 places:
      "Scenario Coverage" table at the end before finishing.
   3. A user story is one requirement (or a small group of requirements) of the delta spec; name the
      requirement IDs in the phase heading.
+  4. Every task line ends with its tier: " — tier: fast (<reason>)" or " — tier: strong (<reason>)". dispatch.sh picks
+     the model from it (harness/tiers.yaml), spec_check.py rejects a task without one, and gate plan hashes it.
 Phases, user stories, [P] and the format below are kept from the core template.
 Everything is written in English; headings, labels and IDs stay as here; user-facing product text is quoted
 verbatim in the product's language (see .claude/CLAUDE.md, Language).
@@ -33,12 +35,19 @@ spec.md, checklists/edge-cases.md and the test strategy in plan.md. Do not add t
 **Organization**: Tasks are grouped by user story; each user story maps to requirement IDs of spec.md
 (e.g. US1 = [CODE]-[NNN]).
 
-## Format: `- [ ] [ID] [P?] [Story] Description — Scenarios: <ID>, <ID>`
+## Format: `- [ ] [ID] [P?] [Story] Description — Scenarios: <ID>, <ID> — tier: fast|strong (<reason>)`
 
 - **[P]**: Can run in parallel (different files, no dependencies on unfinished tasks)
 - **[Story]**: Which user story this task belongs to (e.g., US1, US2, US3); none in Setup, Foundational, Polish
 - **Scenarios**: scenario IDs from spec.md this task makes pass (e.g. `[CODE]-[NNN]-S1, [CODE]-[NNN]-S3`);
   `—` only for tasks that implement no scenario
+- **tier**: how hard the task is. `strong` when ANY of these holds, otherwise `fast`; when in doubt, `strong`:
+  - it changes more than 3 files, or both backend and frontend
+  - it implements a business rule that has an edge-case scenario (state, permission, concurrency, time, data, domain)
+  - its requirement had a `[NEEDS CLARIFICATION]` that was answered in `## Clarifications`
+  - it has more than 4 scenarios (more hidden tests check it)
+  The reason is one short phrase naming the criterion, without brackets, e.g. `(1 file, happy path only)`.
+  Tasks dispatched together run with the highest tier among them.
 - Include exact file paths in descriptions; quote constraints verbatim from spec.md (requirement details, Data Model)
   and cite the ADR a task follows (e.g. `001-ADR-1`)
 
@@ -72,9 +81,9 @@ spec.md, checklists/edge-cases.md and the test strategy in plan.md. Do not add t
 
 **Purpose**: Project initialization and basic structure
 
-- [ ] T001 Create project structure per plan.md — Scenarios: —
-- [ ] T002 Initialize [language] project with [framework] dependencies and strictest type checking — Scenarios: —
-- [ ] T003 [P] Configure linting and formatting tools — Scenarios: —
+- [ ] T001 Create project structure per plan.md — Scenarios: — — tier: fast ([why no criterion holds])
+- [ ] T002 Initialize [language] project with [framework] dependencies and strictest type checking — Scenarios: — — tier: fast ([why no criterion holds])
+- [ ] T003 [P] Configure linting and formatting tools — Scenarios: — — tier: fast ([why no criterion holds])
 
 ---
 
@@ -86,10 +95,10 @@ spec.md, checklists/edge-cases.md and the test strategy in plan.md. Do not add t
 
 Examples of foundational tasks (adjust based on your project):
 
-- [ ] T004 Setup database schema and migrations framework — Scenarios: —
-- [ ] T005 [P] Implement authorization check in the backend — Scenarios: [CODE]-[NNN]-S4
-- [ ] T006 [P] Setup API routing and middleware structure — Scenarios: —
-- [ ] T007 Create base models/entities that all stories depend on — Scenarios: —
+- [ ] T004 Setup database schema and migrations framework — Scenarios: — — tier: fast ([why no criterion holds])
+- [ ] T005 [P] Implement authorization check in the backend — Scenarios: [CODE]-[NNN]-S4 — tier: strong ([which criterion holds])
+- [ ] T006 [P] Setup API routing and middleware structure — Scenarios: — — tier: fast ([why no criterion holds])
+- [ ] T007 Create base models/entities that all stories depend on — Scenarios: — — tier: fast ([why no criterion holds])
 
 **Checkpoint**: Foundation ready - user story implementation can now begin in parallel
 
@@ -103,11 +112,11 @@ Examples of foundational tasks (adjust based on your project):
 
 ### Implementation for User Story 1
 
-- [ ] T008 [P] [US1] Create [Entity1] model in src/models/[entity1].py — Scenarios: [CODE]-[NNN]-S1
-- [ ] T009 [P] [US1] Create [Entity2] model in src/models/[entity2].py — Scenarios: [CODE]-[NNN]-S1
-- [ ] T010 [US1] Implement [Service] in src/services/[service].py (depends on T008, T009) — Scenarios: [CODE]-[NNN]-S1, [CODE]-[NNN]-S2
-- [ ] T011 [US1] Implement [endpoint/feature] in src/[location]/[file].py — Scenarios: [CODE]-[NNN]-S1, [CODE]-[NNN]-S2
-- [ ] T012 [US1] Add validation and error handling ("[message quoted from spec]") — Scenarios: [CODE]-[NNN]-S3
+- [ ] T008 [P] [US1] Create [Entity1] model in src/models/[entity1].py — Scenarios: [CODE]-[NNN]-S1 — tier: fast ([why no criterion holds])
+- [ ] T009 [P] [US1] Create [Entity2] model in src/models/[entity2].py — Scenarios: [CODE]-[NNN]-S1 — tier: fast ([why no criterion holds])
+- [ ] T010 [US1] Implement [Service] in src/services/[service].py (depends on T008, T009) — Scenarios: [CODE]-[NNN]-S1, [CODE]-[NNN]-S2 — tier: strong ([which criterion holds])
+- [ ] T011 [US1] Implement [endpoint/feature] in src/[location]/[file].py — Scenarios: [CODE]-[NNN]-S1, [CODE]-[NNN]-S2 — tier: fast ([why no criterion holds])
+- [ ] T012 [US1] Add validation and error handling ("[message quoted from spec]") — Scenarios: [CODE]-[NNN]-S3 — tier: strong ([which criterion holds])
 
 **Checkpoint**: At this point, User Story 1 should be fully functional and verifiable independently
 
@@ -121,10 +130,10 @@ Examples of foundational tasks (adjust based on your project):
 
 ### Implementation for User Story 2
 
-- [ ] T013 [P] [US2] Create [Entity] model in src/models/[entity].py — Scenarios: [CODE]-[NNN]-S1
-- [ ] T014 [US2] Implement [Service] in src/services/[service].py — Scenarios: [CODE]-[NNN]-S1, [CODE]-[NNN]-S2
-- [ ] T015 [US2] Implement [endpoint/feature] in src/[location]/[file].py — Scenarios: [CODE]-[NNN]-S1
-- [ ] T016 [US2] Integrate with User Story 1 components (if needed) — Scenarios: [CODE]-[NNN]-S3
+- [ ] T013 [P] [US2] Create [Entity] model in src/models/[entity].py — Scenarios: [CODE]-[NNN]-S1 — tier: fast ([why no criterion holds])
+- [ ] T014 [US2] Implement [Service] in src/services/[service].py — Scenarios: [CODE]-[NNN]-S1, [CODE]-[NNN]-S2 — tier: strong ([which criterion holds])
+- [ ] T015 [US2] Implement [endpoint/feature] in src/[location]/[file].py — Scenarios: [CODE]-[NNN]-S1 — tier: fast ([why no criterion holds])
+- [ ] T016 [US2] Integrate with User Story 1 components (if needed) — Scenarios: [CODE]-[NNN]-S3 — tier: strong ([which criterion holds])
 
 **Checkpoint**: At this point, User Stories 1 AND 2 should both work independently
 
@@ -138,9 +147,9 @@ Examples of foundational tasks (adjust based on your project):
 
 ### Implementation for User Story 3
 
-- [ ] T017 [P] [US3] Create [Entity] model in src/models/[entity].py — Scenarios: [CODE]-[NNN]-S1
-- [ ] T018 [US3] Implement [Service] in src/services/[service].py — Scenarios: [CODE]-[NNN]-S1, [CODE]-[NNN]-S2
-- [ ] T019 [US3] Implement [endpoint/feature] in src/[location]/[file].py — Scenarios: [CODE]-[NNN]-S1
+- [ ] T017 [P] [US3] Create [Entity] model in src/models/[entity].py — Scenarios: [CODE]-[NNN]-S1 — tier: fast ([why no criterion holds])
+- [ ] T018 [US3] Implement [Service] in src/services/[service].py — Scenarios: [CODE]-[NNN]-S1, [CODE]-[NNN]-S2 — tier: strong ([which criterion holds])
+- [ ] T019 [US3] Implement [endpoint/feature] in src/[location]/[file].py — Scenarios: [CODE]-[NNN]-S1 — tier: fast ([why no criterion holds])
 
 **Checkpoint**: All user stories should now be independently functional
 
@@ -154,10 +163,10 @@ Examples of foundational tasks (adjust based on your project):
 
 **Purpose**: Improvements that affect multiple user stories (no test tasks)
 
-- [ ] TXXX [P] Documentation updates in docs/ — Scenarios: —
-- [ ] TXXX Code cleanup and refactoring — Scenarios: —
-- [ ] TXXX Security hardening — Scenarios: —
-- [ ] TXXX Run the Quickstart of plan.md — Scenarios: —
+- [ ] TXXX [P] Documentation updates in docs/ — Scenarios: — — tier: fast ([why no criterion holds])
+- [ ] TXXX Code cleanup and refactoring — Scenarios: — — tier: fast ([why no criterion holds])
+- [ ] TXXX Security hardening — Scenarios: — — tier: fast ([why no criterion holds])
+- [ ] TXXX Run the Quickstart of plan.md — Scenarios: — — tier: fast ([why no criterion holds])
 
 ---
 

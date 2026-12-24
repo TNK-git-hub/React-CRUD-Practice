@@ -4,7 +4,7 @@
 # Usage (from the repo root):
 #   bash k8s/agents/dispatch.sh <job-id> <task-file|-> --title "<PR title>" [--mode full|code-only] [--base <branch>]
 #                               [--change NNN-<feature> [--tasks T001,T002] | --bug <YYYYMMDD>-<slug>]
-#                               [--no-wait] [--no-private] [--dry-run]
+#                               [--tier fast|strong] [--no-wait] [--no-private] [--dry-run]
 #
 #   <job-id>     lower-case letters, digits, "-" (e.g. example-task). The branch will be agent/<job-id>-<timestamp>.
 #   <task-file>  a markdown file describing the task (goal, files that may change, done criteria). See tasks/EXAMPLE.md.
@@ -18,21 +18,28 @@
 #   --mode      full (default): plan → test-writer (RED) → code-writer (GREEN) → mutation + review → PR.
 #                code-only: only code-writer, then the PR (small jobs that need no new tests).
 #   --base       the branch to clone and open the PR into (default: the "Base branch" line of CLAUDE.md). It must be pushed to origin.
+#   --tier       the model label of a run without --change (default: strong). With --change the label is the approved one:
+#                the highest `tier:` of the selected tasks of tasks.md; a task without one stops here.
+#                harness/tiers.yaml turns the label into a model name.
+#   --escalate "<reason>"  run with strong whatever the tier. dispatch.sh calls itself with it, once, when a `fast` run
+#                had escalate_after red CI gates, a mutation score below the minimum, or failing hidden tests on a green PR.
 #   --no-wait    create the Job and exit at once, without following the log.
 #   --no-private do not run the hidden tests (test/private, only on this machine) on the PR's branch.
 #   --dry-run    only check the input and print the manifests; create NOTHING in the cluster.
 #
 # To run in parallel: call several commands at once (one job-id per task).
 # When there is a PR (SUCCESS, or FAILED with a draft PR): also prints "PRIVATE: PASS|FAIL|SKIPPED" (counts only, no test content, so nothing leaks to the agents).
+# Every run it waited for adds a row to docs/harness/runs.csv (tier, model, red gates, result; no hidden-test content).
 # The last line is always "RESULT: SUCCESS pr=<url>" or "RESULT: FAILED reason=<reason>"; exit 0 only on SUCCESS.
 set -euo pipefail
 
-usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 fail() { echo "RESULT: FAILED reason=$*"; exit 1; }
 
 [[ $# -ge 2 ]] || usage
+ORIG_ARGS=("$@")
 JOB_ID="$1"; TASK_FILE="$2"; shift 2
-TITLE=""; BASE=""; MODE="full"; WAIT=1; DRY=0; PRIVATE=1; CHANGE=""; SPEC_TASKS=""; BUG=""
+TITLE=""; BASE=""; MODE="full"; WAIT=1; DRY=0; PRIVATE=1; CHANGE=""; SPEC_TASKS=""; BUG=""; TIER=""; ESCALATE=""; HIDDEN=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --title) TITLE="${2:-}"; shift 2 ;;
@@ -41,6 +48,8 @@ while [[ $# -gt 0 ]]; do
     --change) CHANGE="${2:-}"; shift 2 ;;
     --tasks) SPEC_TASKS="${2:-}"; shift 2 ;;
     --bug) BUG="${2:-}"; shift 2 ;;
+    --tier) TIER="${2:-}"; [[ "$TIER" == fast || "$TIER" == strong ]] || fail "invalid --tier '$TIER' (fast|strong)"; shift 2 ;;
+    --escalate) ESCALATE="${2:-}"; [[ -n "${ESCALATE// }" ]] || fail "--escalate needs a reason"; shift 2 ;;
     --no-private) PRIVATE=0; shift ;;
     --no-wait) WAIT=0; shift ;;
     --dry-run) DRY=1; shift ;;
@@ -87,6 +96,10 @@ if [[ -n "$CHANGE" ]]; then
   SCENARIOS="$(python3 "$ROOT/.specify/scripts/spec_parse.py" scenarios "$CDIR/tasks.md" --tasks "$SPEC_TASKS")" \
     || fail "specs/changes/$CHANGE/tasks.md: see spec_parse.py above (python3 .specify/scripts/spec_check.py --change $CHANGE)"
   [[ -n "${TASK_LINES// }" ]] || fail "no tasks found in specs/changes/$CHANGE/tasks.md"
+  # The tier is part of the plan the user approved (tasks.md is in the hash of gate plan): never overridden from here
+  [[ -z "$TIER" ]] || fail "--tier cannot go with --change: the tier is in the approved tasks.md"
+  TIER="$(python3 "$ROOT/.specify/scripts/spec_parse.py" tier "$CDIR/tasks.md" --tasks "$SPEC_TASKS")" \
+    || fail "specs/changes/$CHANGE/tasks.md: a selected task has no valid tier (see spec_parse.py above)"
   # specs/archive is not needed by the agents; leave out macOS junk files
   COPYFILE_DISABLE=1 tar -C "$ROOT" --exclude '.DS_Store' --exclude 'specs/archive' -czf "$TMP/spec.tgz" specs
   [[ "$(wc -c < "$TMP/spec.tgz")" -lt 900000 ]] || fail "specs/ is too big for a ConfigMap (max ~1 MiB)"
@@ -191,8 +204,21 @@ EOF
 fi
 [[ -s "$TASK_FILE" ]] || fail "task file '$TASK_FILE' not found or empty"
 
+# --- model: the label (tier) becomes a model name in harness/tiers.yaml; the pod gets plain values ---
+[[ -z "$ESCALATE" ]] || TIER=strong
+TIER="${TIER:-strong}"
+tiers() { python3 "$ROOT/.specify/scripts/tiers.py" --root "$ROOT" "$@"; }
+BACKEND="$(tiers backend)" || fail "harness/tiers.yaml missing or invalid (see tiers.py above)"
+[[ "$BACKEND" == subscription ]] \
+  || fail "backend '$BACKEND' of harness/tiers.yaml: the agent pod is not connected to the gateway yet (control G-13)"
+MODEL="$(tiers model "$TIER")" || fail "harness/tiers.yaml missing or invalid (see tiers.py above)"
+ESCALATE_AFTER="$(tiers escalate-after)" || fail "harness/tiers.yaml missing or invalid (see tiers.py above)"
+# A fast run stops at its escalate_after-th red CI gate; a strong run keeps its two fix rounds
+MAX_FIX=2; [[ "$TIER" == strong ]] || MAX_FIX=$((ESCALATE_AFTER - 1))
+
 render() {
   sed -e "s|__JOB_ID__|$JOB_ID|g" -e "s|__BASE_BRANCH__|$BASE|g" -e "s|__MODE__|$MODE|g" -e "s|__DEADLINE__|$DEADLINE|g" \
+    -e "s|__TIER__|$TIER|g" -e "s|__MODEL__|$MODEL|g" -e "s|__MAX_FIX__|$MAX_FIX|g" \
     "$DIR/job-template.yaml"
 }
 if [[ "$DRY" == 1 ]]; then
@@ -205,7 +231,7 @@ if [[ "$DRY" == 1 ]]; then
   if [[ -n "$BUG" ]]; then echo "# bug.tgz ($(wc -c < "$TMP/bug.tgz" | tr -d ' ') bytes):"; tar -tzf "$TMP/bug.tgz" | sed 's/^/#   /'; fi
   echo "---"
   render
-  echo "RESULT: DRY-RUN job=agent-$JOB_ID base=$BASE mode=$MODE${CHANGE:+ change=$CHANGE tasks=${SPEC_TASKS:-all}}${BUG:+ bug=$BUG}"
+  echo "RESULT: DRY-RUN job=agent-$JOB_ID base=$BASE mode=$MODE tier=$TIER model=$MODEL${CHANGE:+ change=$CHANGE tasks=${SPEC_TASKS:-all}}${BUG:+ bug=$BUG}"
   exit 0
 fi
 
@@ -223,7 +249,7 @@ kubectl delete configmap "task-$JOB_ID" --ignore-not-found >/dev/null
 kubectl create configmap "task-$JOB_ID" --from-file=task.md="$TASK_FILE" --from-literal=title.txt="$TITLE" \
   ${SPEC_ARGS[@]+"${SPEC_ARGS[@]}"} ${BUG_ARGS[@]+"${BUG_ARGS[@]}"} >/dev/null
 render | kubectl apply -f - >/dev/null
-echo "Dispatched job agent-$JOB_ID (base: $BASE, mode: $MODE${CHANGE:+, change: $CHANGE, tasks: ${SPEC_TASKS:-all}}${BUG:+, bug: $BUG})"
+echo "Dispatched job agent-$JOB_ID (base: $BASE, mode: $MODE, tier: $TIER, model: $MODEL${CHANGE:+, change: $CHANGE, tasks: ${SPEC_TASKS:-all}}${BUG:+, bug: $BUG})"
 
 if [[ "$WAIT" != 1 ]]; then
   echo "The pod has no GitHub write token: when the job is done, open its PR from this machine with"
@@ -250,6 +276,36 @@ line="$(grep -E '^==> RESULT: ' "$LOG" | tail -n 1 | sed 's/^==> //')"
 if [[ -z "$line" ]]; then
   status="$(kubectl get job "agent-$JOB_ID" -o jsonpath='{.status.conditions[*].reason}' 2>/dev/null || true)"
   line="RESULT: FAILED reason=pod ended without a result line (job status: ${status:-unknown}); see ${LOG#$ROOT/}"
+fi
+# --- numbers of the run and the escalation fast -> strong ---
+# The last METRICS line is the one run.sh prints on exit; every value is matched whole, anything else reads as unknown
+metrics="$(grep -E '^==> METRICS ' "$LOG" | tail -n 1 || true)"
+GATE_RED=""; MUTATION=""
+[[ "$metrics" =~ \ gate_red=([0-9]{1,3})(\ |$) ]] && GATE_RED="${BASH_REMATCH[1]}"
+[[ "$metrics" =~ \ mutation=(ok|low|none)(\ |$) ]] && MUTATION="${BASH_REMATCH[1]}"
+# record_run <hidden: PASS|FAIL|SKIPPED|""> <escalated> <reason>: one row of docs/harness/runs.csv; a failure only warns
+record_run() {
+  local result="${line#RESULT: }"
+  python3 "$ROOT/.specify/scripts/runs_csv.py" append --root "$ROOT" job="$JOB_ID" change="${CHANGE:-$BUG}" \
+    task="${SPEC_TASKS:-${CHANGE:+all}}" runtime=claude tier="$TIER" model="$MODEL" gate_red="$GATE_RED" \
+    mutation="$MUTATION" hidden="$1" seconds="$SECONDS" result="${result%% *}" escalated="$2" reason="$3" \
+    pr="$(sed -nE 's/.*[[:space:]]pr=([^[:space:]]+).*/\1/p' <<<"$line")" >&2 \
+    || echo "WARN: this run is not in docs/harness/runs.csv (see above)"
+}
+# escalate <hidden> <reason>: records the fast run, then runs the same dispatch once more with strong; its RESULT is the last line
+escalate() {
+  record_run "$1" "to strong" "$2"
+  echo "ESCALATE: $JOB_ID runs again with strong: $2"
+  rc=0; bash "$DIR/dispatch.sh" "${ORIG_ARGS[@]}" --escalate "$2" || rc=$?
+  exit "$rc"
+}
+if [[ "$TIER" == fast && -z "$ESCALATE" && "$line" == "RESULT: FAILED"* ]]; then
+  # No PR for the fast branch in these two cases: the strong run starts again from the base branch
+  if [[ "$line" == *"local CI still failing"* && "${GATE_RED:-0}" -ge "$ESCALATE_AFTER" ]]; then
+    escalate "" "CI gate red $GATE_RED times"
+  elif [[ "$line" == *"review not approved"* && "$MUTATION" == low ]]; then
+    escalate "" "mutation score below the minimum"
+  fi
 fi
 # --- PR: the pod has no GitHub write token; it printed the branch as an artifact, collect.sh pushes and opens the PR ---
 # The final RESULT line is collect.sh's ("... pr=<url>"), so the hidden tests below run on that PR as before.
@@ -378,8 +434,17 @@ run_private() {
 # Runs whenever there is a PR, a draft PR too (FAILED because the review did not pass): the user needs to know whether the code is right to decide
 PR_IN_LINE="$(sed -nE 's/.*[[:space:]]pr=([^[:space:]]+).*/\1/p' <<<"$line")"
 if [[ -n "$PR_IN_LINE" && "$PRIVATE" == 1 ]]; then
-  run_private "$PR_IN_LINE" || echo "PRIVATE: SKIPPED (error while running hidden tests)"
+  # to a file, not through a pipe or $(...): run_private stays in this shell, so its own traps and exits keep working
+  run_private "$PR_IN_LINE" > "$TMP/private.out" || echo "PRIVATE: SKIPPED (error while running hidden tests)" >> "$TMP/private.out"
+  cat "$TMP/private.out"
+  HIDDEN="$(sed -nE 's/^PRIVATE: (PASS|FAIL|SKIPPED).*/\1/p' "$TMP/private.out" | tail -n 1)"
 fi
+if [[ "$TIER" == fast && -z "$ESCALATE" && "$HIDDEN" == FAIL && "$line" == "RESULT: SUCCESS"* ]]; then
+  echo "Close $PR_IN_LINE: the strong run opens its own PR"
+  escalate "$HIDDEN" "hidden tests failed while the public tests passed"
+fi
+reason=""; [[ "$line" != *" reason="* ]] || reason="$(sed -E 's/.* reason=//; s/ pr=[^ ]+$//' <<<"$line")"
+record_run "$HIDDEN" "${ESCALATE:+from fast}" "${ESCALATE:+$ESCALATE${reason:+; }}$reason"
 
 echo "$line"
 [[ "$line" == "RESULT: SUCCESS"* ]]

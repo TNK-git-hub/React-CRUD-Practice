@@ -62,6 +62,7 @@ Changing the folder layout = edit that file + the prose in `CLAUDE.md` and the a
 
 | File | What it does |
 |---|---|
+| `../../harness/tiers.yaml` | Which model each label (`strong`, `fast`, `judge`) is; read by `dispatch.sh` through `.specify/scripts/tiers.py` |
 | `run.sh` | The script that runs in the pod (ConfigMap `agent-script`, updated by `dispatch.sh`) |
 | `job-template.yaml` | Template of one Job; `dispatch.sh` fills in `JOB_ID`, `BASE_BRANCH`, `MODE`, the deadline. Set `REVIEW_ROUNDS`, `MUTATION_MIN` here |
 | `dispatch.sh` | Creates the task ConfigMap + Job, follows the log into `logs/`, calls `collect.sh`, runs the hidden tests, prints `PRIVATE` and `RESULT` |
@@ -128,6 +129,20 @@ bash k8s/agents/dispatch.sh example-be k8s/agents/tasks/example-be.md --title ".
   roles read (`spec.md` requirements + ADRs + Data Model, `plan.md`, `tasks.md`) and the TEST roles read (scenarios, Edge Cases, NFR
   Verification, `checklists/edge-cases.md`, `## Test Strategy`). Every agent, the arbiter included, gets this section.
 - An agent that finds the spec wrong or incomplete writes `SPEC_PROBLEM: ...`; these lines are collected into the "Spec" section of the PR, to go back to the spec harness.
+
+### Model by difficulty (`tier`)
+Every task line of `tasks.md` ends with ` — tier: fast (<reason>)` or ` — tier: strong (<reason>)`. The planner writes it,
+the user approves it with the plan (`tasks.md` is in the hash of gate `plan`, so changing a tier reopens the gate), and
+`dispatch.sh` turns it into a model name with `harness/tiers.yaml` and fills in `TIER`, `MODEL` and `MAX_FIX_ATTEMPTS` of the Job. All agents of the pod run use that model.
+- Several tasks in one dispatch take the highest tier among them. A task without a valid tier stops `dispatch.sh`.
+- Without `--change` there is no approved tier: the run uses `strong`, or what `--tier fast|strong` says.
+- `fast` runs have no `code-planner` / `test-planner` session: each writer plans first and prints a `## Plan` section, which goes into the PR body.
+- **Escalation, once:** `dispatch.sh` runs the same job again with `strong` when a `fast` run had `escalate_after` red CI gates,
+  ended without approval with a mutation score below `MUTATION_MIN` (in both cases no PR is opened for the fast branch), or had failing
+  hidden tests while its own run was a SUCCESS (its PR is already open: close it, the strong run opens another). The agents are never told that hidden tests failed.
+- Every run that `dispatch.sh` waited for adds a row to `docs/harness/runs.csv` (not `--no-wait`). Token counts and cost are
+  empty on the subscription backend.
+- `backend: gateway` stops `dispatch.sh` for now: the pod does not go through the gateway yet (G-13).
 
 ### Stale hidden tests
 A change with `MODIFIED` / `REMOVED` requirements makes the old hidden tests of those requirements wrong (`dispatch.sh` would report

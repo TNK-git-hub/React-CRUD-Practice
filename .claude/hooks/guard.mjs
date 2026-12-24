@@ -224,7 +224,7 @@ const SPEC_WRITABLE = /^(specs\/changes\/|\.specify\/feature\.json$)/;
 const SPEC_SYSTEM_APPEND = /^specs\/_system\/(traceability|glossary|domain-model)\.md$/;
 // k8s/agents/tasks/ is not harness: the main session writes task files there (skill dispatch-agents)
 // i flag: it holds CLAUDE.md (capitals) and must still match after fold
-const HARNESS = /^(\.claude\/|\.github\/|ci\/|k8s\/(?!agents\/tasks\/)|CLAUDE\.md$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)|(^|\/)(package\.json|(vitest|stryker)\.config\.[cm]?[jt]s)$/i;
+const HARNESS = /^(\.claude\/|\.github\/|ci\/|harness\/|k8s\/(?!agents\/tasks\/)|CLAUDE\.md$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)|(^|\/)(package\.json|(vitest|stryker)\.config\.[cm]?[jt]s)$/i;
 
 // ---------- private-test-writer: writes hidden tests from the spec only ----------
 const PTW = "private-test-writer";
@@ -299,7 +299,8 @@ if (["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(tool)) {
     block(`${who} may not edit ${r}. Only code-writer may edit production code.`);
   }
   if (HARNESS.test(r)) {
-    if (agent === "main" || agent === "code-writer") ask(`${who} wants to edit the harness file ${r}.`);
+    // harness/ (the model table) is the main session's only: code-writer has no reason to ask for it
+    if (agent === "main" || (agent === "code-writer" && !/^harness\//i.test(r))) ask(`${who} wants to edit the harness file ${r}.`);
     block(`${who} may not edit the harness file ${r}.`);
   }
   // Spec harness: spec-writer / planner only write the spec of the change in progress.
@@ -650,7 +651,7 @@ if (tool === "Bash") {
   }
   if (mainSpecsWrite) ask("The main session wants to write to specs/ with Bash.");
   // i flag: CLAUDE.md must match after fold too
-  if (/(^|[\s'"=])(\.claude\/|\.github\/|ci\/|k8s\/(?!agents\/(tasks|logs)\/)|CLAUDE\.md)/i.test(pcmd)) {
+  if (/(^|[\s'"=])(\.claude\/|\.github\/|ci\/|harness\/|k8s\/(?!agents\/(tasks|logs)\/)|CLAUDE\.md)/i.test(pcmd)) {
     if (agent === "main") ask("The main session wants to edit a harness file with Bash.");
     block(`${who} may not edit harness files.`);
   }
