@@ -6,7 +6,7 @@
 // Runs every case twice: as is, and with GUARD_CASE_INSENSITIVE=1 (forces the guard's case-folding branch on, so a
 // case-sensitive Linux runner checks it too). The case-change cases run when the temp dir's file system ignores case,
 // and always in the forced run.
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -564,6 +564,91 @@ const cases = [
   ["main", "Bash", { command: "bash k8s/agents/dispatch.sh fix-1 tasks/fix-1.md --title T --no-wait" }, A, "main Bash dispatch.sh --no-wait (still allowed)"],
 ];
 
+// ---- Bash: the same file written in another form of path gets the same decision ----
+// Every form of writing a path, for every rule on paths; ~ is the folder that holds the fake project.
+for (const d of ["k8s/agents/tasks", "k8s/agents/logs", "docs/harness", "ci", "harness", ".github/workflows", "bugs/b1"]) {
+  fs.mkdirSync(path.join(FAKE, d), { recursive: true });
+}
+fs.symlinkSync(path.join(FAKE, ".claude"), path.join(OUTSIDE, "hlink")); // symlink outside the project -> .claude/
+const AT_HOME = { env: { HOME: path.dirname(FAKE) } };
+const FORMS = {
+  "./x": (p) => `./${p}`,
+  "a/../x": (p) => `docs/../${p}`,
+  "../<project>/x": (p) => `../${path.basename(FAKE)}/${p}`,
+  "/abs/x": (p) => `${FAKE}/${p}`,
+  "$PWD/x": (p) => `$PWD/${p}`,
+  "${PWD}/x": (p) => `"\${PWD}/${p}"`,
+  "~/x": (p) => `~/${path.basename(FAKE)}/${p}`,
+  "$HOME/x": (p) => `$HOME/${path.basename(FAKE)}/${p}`,
+  "$CLAUDE_PROJECT_DIR/x": (p) => `"$CLAUDE_PROJECT_DIR"/${p}`,
+  "$(pwd)/x": (p) => `$(pwd)/${p}`,
+  '"$(git rev-parse --show-toplevel)"/x': (p) => `"$(git rev-parse --show-toplevel)"/${p}`,
+  "x//y, x/./y": (p) => p.replace("/", "//").replace(/\/(?=[^/]*$)/, "/./"),
+  'quotes inside ./"x"': (p) => `./"${p.slice(0, 3)}"${p.slice(3)}`,
+};
+const PATH_RULES = [
+  [".claude/settings.json", Q], [".github/workflows/ci.yml", Q], ["ci/x.sh", Q], ["harness/tiers.yaml", Q],
+  ["k8s/agents/run.sh", Q], ["CLAUDE.md", Q], ["specs/changes/002-x/spec.md", Q], ["bugs/b1/approval.json", B],
+  ["backend/src/app.ts", B], ["backend/test/public/a.test.ts", B],
+  ["k8s/agents/tasks/t.md", A], ["k8s/agents/logs/l.log", A], ["docs/harness/runs.csv", A], ["README.md", A],
+];
+for (const [form, write] of Object.entries(FORMS)) {
+  for (const [p, ruled] of PATH_RULES) {
+    // k8s//agents/tasks/ has always been asked about (the regex on the text wants k8s/agents/tasks/ exactly)
+    const want = form.startsWith("x//y") && p.startsWith("k8s/") ? Q : ruled;
+    cases.push(["main", "Bash", { command: `echo x > ${write(p)}` }, want, `main Bash > ${form}: ${p}`, AT_HOME]);
+    if (/^(\.claude|specs|backend\/src)\//.test(p)) cases.push(["code-writer", "Bash", { command: `echo x > ${write(p)}` }, B, `code-writer Bash > ${form}: ${p}`, AT_HOME]);
+  }
+  for (const agent of ["main", "code-writer"]) {
+    cases.push([agent, "Bash", { command: `cat ${write(`${PRIV}/existing.test.ts`)}` }, B, `${agent} Bash cat ${form}: hidden test`, AT_HOME]);
+    cases.push([agent, "Bash", { command: `cat ${write(".claude/settings.json")}` }, A, `${agent} Bash cat ${form}: .claude/ (read-only)`, AT_HOME]);
+  }
+}
+cases.push(
+  // no space after ">", other write commands, folders without a trailing "/"
+  ["main", "Bash", { command: "echo x >.claude/settings.json" }, Q, "main Bash >x with no space"],
+  ["main", "Bash", { command: "echo x >>./k8s/agents/run.sh" }, Q, "main Bash >>./x with no space"],
+  ["main", "Bash", { command: "sed -i s/a/b/ ./.claude/settings.json" }, Q, "main Bash sed -i ./x"],
+  ["main", "Bash", { command: `cp /tmp/x ${FAKE}/harness/tiers.yaml` }, Q, "main Bash cp to /abs/x"],
+  ["main", "Bash", { command: "echo x | tee ./CLAUDE.md" }, Q, "main Bash tee ./CLAUDE.md"],
+  ["main", "Bash", { command: "rm -rf .claude" }, Q, "main Bash rm -rf .claude"],
+  ["main", "Bash", { command: "rm -rf ci" }, Q, "main Bash rm -rf ci"],
+  ["main", "Bash", { command: "git checkout -- ./.claude/settings.json" }, Q, "main Bash git checkout -- ./x"],
+  ["main", "Bash", { command: "git -C k8s rm agents/run.sh" }, Q, "main Bash git -C dir rm x"],
+  ["main", "Bash", { command: "rm -rf backend/test" }, B, "main Bash rm -rf backend/test"],
+  ["main", "Bash", { command: "echo x > k8s/agents/tasks/../run.sh" }, Q, "main Bash tasks/../run.sh"],
+  ["main", "Bash", { command: `echo x > ${OUTSIDE}/hlink/settings.json` }, Q, "main Bash symlink outside -> .claude/"],
+  // the other redirects to a file: their | and & do not end the command
+  ...[">|", ">| ", ">&", ">& ", "&>", "&>>"].flatMap((op) => [
+    ["main", "Bash", { command: `echo x ${op}./.claude/settings.json` }, Q, `main Bash ${op}./x`],
+    ["main", "Bash", { command: `cd .claude && echo x ${op}settings.json` }, Q, `main Bash cd .claude && ${op}x`],
+    ["main", "Bash", { command: `cd ${OUTSIDE} && echo x ${op}./ci/x.sh` }, A, `main Bash cd outside && ${op}./ci/ (another folder)`],
+  ]),
+  ["main", "Bash", { command: "cd .claude && cat settings.json 2>&1" }, A, "main Bash cd .claude && cat 2>&1 (read-only)"],
+  // after cd
+  ["main", "Bash", { command: "cd .claude && echo x > settings.json" }, Q, "main Bash cd .claude && > x"],
+  ["main", "Bash", { command: "cd backend; rm src/app.ts" }, B, "main Bash cd backend; rm src/x"],
+  ["main", "Bash", { command: "cd k8s && cd agents && echo x > run.sh" }, Q, "main Bash cd twice"],
+  ["main", "Bash", { command: "(cd docs && ls); echo x >./ci/x.sh" }, Q, "main Bash a cd in a subshell does not last"],
+  ["main", "Bash", { command: "cd /nonexistent; echo x > ./ci/x.sh" }, Q, "main Bash a cd that fails"],
+  ["main", "Bash", { command: "cd backend/test && cat private/existing.test.ts" }, B, "main Bash cd + hidden test"],
+  ["code-writer", "Bash", { command: "cd backend/test && ls private" }, B, "code-writer Bash cd + ls hidden folder"],
+  ["code-writer", "Bash", { command: "cd backend/test/public/../private && ls" }, B, "code-writer Bash cd into the hidden folder"],
+  ["code-writer", "Bash", { command: "python3 $PWD/.claude/skills/spec-archive/scripts/change.py x" }, B, "code-writer Bash $PWD/ change.py"],
+  // not caught by mistake
+  ["main", "Bash", { command: `cd ${OUTSIDE} && rm -rf ./ci .claude` }, A, "main Bash cd outside && rm ./ci (another folder)"],
+  ["main", "Bash", { command: `echo x > ${OUTSIDE}/.claude/settings.json` }, A, "main Bash > .claude/ outside the project"],
+  ["main", "Bash", { command: "echo x > ~/.claude/x" }, A, "main Bash > ~/.claude/ (not the project)", { env: { HOME: OUTSIDE } }],
+  ["main", "Bash", { command: "npm ci > /tmp/ci.log" }, A, "main Bash npm ci > log (ci is not a path)"],
+  ["main", "Bash", { command: "echo harness > /tmp/x" }, A, "main Bash the word harness"],
+  ["main", "Bash", { command: "grep rm ./.claude/settings.json" }, A, "main Bash grep rm ./.claude/ (read-only)"],
+  ["main", "Bash", { command: "diff ./ci/a $PWD/ci/b 2>/dev/null" }, A, "main Bash diff ./ci/ (read-only)"],
+  ["main", "Bash", { command: "git add ./.claude/settings.json && git commit -m x" }, A, "main Bash git add ./.claude/ (index only)"],
+  ["main", "Bash", { command: "cp k8s/../docs/a.md docs/harness/b.md" }, Q, "main Bash cp from k8s/../ (as before: k8s/ is named)"],
+  ["main", "Bash", { command: "cp ./docs/a.md ./docs/harness/b.md" }, A, "main Bash cp ./docs/ ./docs/harness/"],
+  ["main", "Bash", { command: "mkdir -p ./k8s/agents/tasks && touch ./k8s/agents/tasks/a.md" }, A, "main Bash mkdir ./k8s/agents/tasks"],
+);
+
 // ---- case-insensitive file system: changing case must not get around any rule ----
 // Same dir in another case is the same dir, so the allow-lists accept it too (last rows).
 const caseCases = [
@@ -595,18 +680,39 @@ const caseCases = [
   ["main", "Bash", { command: "PNPM test" }, A, "main Bash PNPM test"],
 ];
 
-const run = (label, extraEnv, withCaseCases) => {
+// One guard process per case, a few at a time: the guard only reads, so the cases do not affect each other
+const JOBS = Math.max(2, Math.min(6, os.availableParallelism() - 1));
+const guard = (payload, env) =>
+  new Promise((resolve) => {
+    const c = spawn(process.execPath, [GUARD], { env });
+    const r = { status: null, stdout: "", stderr: "" };
+    c.stdout.setEncoding("utf8").on("data", (d) => { r.stdout += d; });
+    c.stderr.setEncoding("utf8").on("data", (d) => { r.stderr += d; });
+    c.stdin.on("error", () => {}); // a guard that ends before reading its input: judged by its exit status
+    c.on("error", (e) => resolve({ ...r, stderr: String(e) }));
+    c.on("close", (status) => resolve({ ...r, status }));
+    c.stdin.end(JSON.stringify(payload));
+  });
+
+const run = async (label, extraEnv, withCaseCases) => {
   const all = withCaseCases ? [...cases, ...caseCases] : cases;
   let pass = 0, failN = 0;
   console.log(`\n=== ${label}${withCaseCases ? "" : ` (case-sensitive file system: skipping ${caseCases.length} case-change cases)`}`);
-  for (const [agent, tool, input, want, name, opts = {}] of all) {
-    const projectRoot = opts.root || FAKE;
-    const payload = { tool_name: tool, tool_input: input, cwd: projectRoot, ...(agent === "main" ? {} : { agent_type: agent }) };
-    const r = spawnSync(process.execPath, [GUARD], {
-      input: JSON.stringify(payload),
-      env: { ...process.env, GUARD_CASE_INSENSITIVE: "", ...extraEnv, ...(opts.env || {}), CLAUDE_PROJECT_DIR: projectRoot },
-      encoding: "utf8",
-    });
+  const results = new Array(all.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < all.length) {
+      const i = next++;
+      const [agent, tool, input, , , opts = {}] = all[i];
+      const projectRoot = opts.root || FAKE;
+      const payload = { tool_name: tool, tool_input: input, cwd: projectRoot, ...(agent === "main" ? {} : { agent_type: agent }) };
+      results[i] = await guard(payload,
+        { ...process.env, GUARD_CASE_INSENSITIVE: "", ...extraEnv, ...(opts.env || {}), CLAUDE_PROJECT_DIR: projectRoot });
+    }
+  };
+  await Promise.all(Array.from({ length: JOBS }, worker));
+  for (const [i, [agent, tool, , want, name]] of all.entries()) {
+    const r = results[i];
     const got =
       r.status === 2 ? B : r.status === 0 && r.stdout.includes('"ask"') ? Q : r.status === 0 ? A : `OTHER(status=${r.status}, ${r.stdout.trim()})`;
     const ok = got === want;
@@ -619,8 +725,8 @@ const run = (label, extraEnv, withCaseCases) => {
 
 let failures = 0;
 try {
-  failures += run("run 1: as is", {}, CASE_INSENSITIVE_FS);
-  failures += run("run 2: GUARD_CASE_INSENSITIVE=1", { GUARD_CASE_INSENSITIVE: "1" }, true);
+  failures += await run("run 1: as is", {}, CASE_INSENSITIVE_FS);
+  failures += await run("run 2: GUARD_CASE_INSENSITIVE=1", { GUARD_CASE_INSENSITIVE: "1" }, true);
 } finally {
   fs.rmSync(FAKE, { recursive: true, force: true });
   fs.rmSync(OUTSIDE, { recursive: true, force: true });
