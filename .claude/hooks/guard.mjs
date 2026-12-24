@@ -12,6 +12,7 @@
 //   per-agent exceptions: commands the agent's skill tells it to run (BASH_WRITE_EXCEPTIONS), test-writer deletes exactly one test file,
 //   code-writer rm / git mv / git restore -- exact files in the src area. Subagents do not run the spec-archive script.
 //   Main session: a Bash write into specs/ -> ask the user.
+//   Paths in a Bash command are checked as written and resolved (./x, an absolute path, $PWD/x, x after cd …: cmdPaths).
 // approval.json and .approved/ (an approval locked by hash): nobody writes them, the main session included; nobody runs
 //   `approval.py approve` through Claude (only the user, in their own terminal); anybody may run `approval.py verify`.
 //   `private_tests.py` (stale hidden tests): nobody runs it through Claude, the main session included.
@@ -536,6 +537,72 @@ if (tool === "Bash") {
   const HEREDOC_TEST_MSG = "Code in a heredoc mentions test/ (it may read, run or write tests). Run tests with a command of the allowed form (`pnpm [--filter " + PACKAGES.join("|") + "] test [" + PKG_TEST_DIRS.map((d) => `${d}/…`).join(" | ") + "] [-t=<scenario ID>]`); for anything else, ask the user.";
   const HEREDOC_APPROVAL_MSG = "Code in a heredoc may write approval files. Read the approval state with `python3 .specify/scripts/approval.py verify ...`; for anything else, ask the user.";
 
+  // ---- The same paths, resolved ----
+  // The regexes on pcmd below only see a path as it is written. cmdPaths works out where every word of the command points
+  // and returns it relative to the project root (folded, no "." / ".."): ./x, a/../x, ../<project>/x, an absolute path,
+  // ~/x, $PWD/x, $HOME/x, $CLAUDE_PROJECT_DIR/x, $(pwd)/x, $(git rev-parse --show-toplevel)/x, a VAR of `vars`, >x with no
+  // space, quotes inside a name, and x after `cd dir` or `git -C dir`. Words that point outside the project are left out.
+  // It is used IN ADDITION to the regexes, so it can only make a rule stricter. Not caught: a name built at run time (a
+  // glob, another variable, the code of python -c / node -e), a script file that writes, a whole parent folder (rm -rf .).
+  //   every: also bare words with no "/" that no command is known to take as a file (for rules that forbid reading)
+  const KNOWN = { ...vars, PWD: cwd, HOME: os.homedir(), CLAUDE_PROJECT_DIR: root };
+  const FILE_ARGS = /^(rm|rmdir|mv|cp|tee|touch|mkdir|chmod|truncate|sed)$/;
+  const isDir = (d) => {
+    try {
+      return fs.statSync(d).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  const cmdPaths = (dropAll, every) => {
+    const text = stripHeredocs(rawCmd, dropAll)
+      .replace(/\\\n/g, " ")
+      .replace(/\$\(\s*pwd(\s+-[LP])?\s*\)|`\s*pwd(\s+-[LP])?\s*`/g, "$${PWD}")
+      .replace(/\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)|`\s*git\s+rev-parse\s+--show-toplevel\s*`/g, "$${CLAUDE_PROJECT_DIR}");
+    const bare = (s) => s.replace(/["'\\]/g, "");
+    const expand = (s) =>
+      s.replace(/\$(?:\{(\w+)\}|(\w+))/g, (all, a, b) => (Object.hasOwn(KNOWN, a || b) ? KNOWN[a || b] : all))
+        .replace(/^~(?=\/|$)/, () => os.homedir());
+    const found = new Set();
+    const add = (word, bases) => {
+      for (const base of bases) {
+        const abs = path.resolve(base, expand(word));
+        for (const q of new Set([abs, realish(abs)])) {
+          if (q === null) continue;
+          for (const top of new Set([path.resolve(root), rootReal])) {
+            const r = path.relative(fold(top), fold(q)).split(path.sep).join("/");
+            if (r && r !== ".." && !r.startsWith("../") && !path.isAbsolute(r)) found.add(r);
+          }
+        }
+      }
+    };
+    // Folders the words may be relative to. After `cd dir` only dir, when that is certain: dir exists and the command has
+    // no ( ) (a subshell ends) and no | & (a cd there does not last); otherwise the earlier folders stay possible too.
+    let bases = [cwd];
+    const certain = !/[()`]|(^|[^|])\|([^|]|$)|(^|[^&>])&([^&>]|$)/.test(text);
+    for (const piece of text.split(/&&|\|\||[;&|\n()`]/)) {
+      const cd = /^\s*(?:(?:\{|!|if|then|else|do|while|until|builtin|command)\s+)*(?:cd|pushd)\s+(?:-[LPe]+\s+|--\s+)*(\S.*?)\s*$/.exec(piece);
+      if (cd) {
+        const to = bases.map((b) => path.resolve(b, expand(bare(cd[1]))));
+        bases = [...new Set(certain && to.every(isDir) ? to : [...bases, ...to])].slice(0, 16);
+        if (every) add(".", bases);
+        continue;
+      }
+      const plain = bare(piece);
+      const c = /\s-C\s*(\S+)/.exec(plain);
+      const from = c ? [...bases, ...bases.map((b) => path.resolve(b, expand(c[1])))] : bases;
+      const split = (s) => s.split(/[\s'"=<>,]+/).filter(Boolean);
+      const quoted = [...piece.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2]).filter((s) => /\s/.test(s) && /^[~$./]/.test(s));
+      for (const w of new Set([...split(piece), ...split(plain), ...quoted])) if (every || /\/|^\./.test(w)) add(w, from);
+      // words with no "/": only where a file is expected, so that `npm ci > log` does not name the folder ci/
+      for (const m of plain.matchAll(/>+\s*([^\s<>]+)/g)) add(m[1], from);
+      const w = plain.trim().replace(/^((\w+=\S*|time|command|exec|nice|nohup|sudo|env|xargs|\{|!|if|then|else|do)\s+)+/, "").split(/\s+/);
+      const g = w[0] === "git" ? w.findIndex((a) => /^(rm|mv)$/.test(a)) : -1;
+      if (FILE_ARGS.test(path.basename(w[0])) || g > 0) for (const a of w.slice(g > 0 ? g + 1 : 1)) if (!a.startsWith("-")) add(a, from);
+    }
+    return [...found];
+  };
+
   // Drop heredoc bodies, quoted strings and harmless redirects: a commit message or a quoted string is not blocked by mistake.
   // Used for every check below, except the test/private path check (run on the raw command, so that `cat "…"` does not slip through).
   // stripHeredocs drops only the BODY: the rest of the line that opens it (`| python3`, `> path`) stays visible.
@@ -550,6 +617,8 @@ if (tool === "Bash") {
     block("Do not run hidden (private) tests through Claude (the output shows the content of the tests). The user runs `pnpm test:private` / `pnpm typecheck:private` in their own terminal.");
   }
   if (/test\/private/.test(pcmd)) block(fromCode(/test\/private/) ? HEREDOC_TEST_MSG : "Reading or running test/private through Claude is not allowed.");
+  const everyPath = cmdPaths(false, true);
+  if (everyPath.some((r) => PRIVATE.test(r))) block("Reading or running test/private through Claude is not allowed.");
   // Approval: only the user (even when the string is in quotes or after `script`, `bash -c`). approval.py verify is allowed.
   if (/approval\.py\s+approve\b/.test(cmd)) {
     block("Only the user runs this command, in their own terminal: `python3 .specify/scripts/approval.py approve …`. Agents may only run `approval.py verify`.");
@@ -693,7 +762,7 @@ if (tool === "Bash") {
   if (CONFIG_ERR && segsU.some((s) => bashWrite(s))) block(CONFIG_MSG);
 
   // A Bash write to approval.json / .approved/: blocked for every agent, the main session included (git add / commit are still allowed)
-  if (APPROVAL_REF.test(pcmd) && segsU.some((s) => bashWrite(s, false))) {
+  if ((APPROVAL_REF.test(pcmd) || everyPath.some((r) => APPROVAL_REF.test(r))) && segsU.some((s) => bashWrite(s, false))) {
     block(fromCode(APPROVAL_REF)
       ? HEREDOC_APPROVAL_MSG
       : `${who} may not write approval.json or .approved/ with Bash: only the user writes them, with approval.py approve in their own terminal.`);
@@ -721,6 +790,7 @@ if (tool === "Bash") {
   // Subagents: no file writes with Bash (an allow-list, as for Edit/Write); only the exceptions above.
   const SPEC_ARCHIVE = ".claude/skills/spec-archive/scripts/change.py";
   if (agent !== "main") {
+    if (everyPath.includes(SPEC_ARCHIVE)) block(`${who} may not run ${SPEC_ARCHIVE} (main session only, through /spec-archive).`);
     for (const seg of segsU) {
       // change.py writes specs/capabilities/: only the main session runs it (through /spec-archive)
       if (words(seg).some((t) => relCmd(t) === SPEC_ARCHIVE)) block(`${who} may not run ${SPEC_ARCHIVE} (main session only, through /spec-archive).`);
@@ -732,7 +802,9 @@ if (tool === "Bash") {
   }
 
   // Main session writes into specs/ with Bash -> ask (after the test/ and src/ block rules below)
-  const mentionsSpecs = pcmd.split(/[\s'"=<>|;&()`]+/).some((t) => t && /^specs(\/|$)/.test(relCmd(t)));
+  const writtenPaths = agent === "main" && segsU.some((s) => bashWrite(s, false)) ? cmdPaths(true, false) : [];
+  const SPECS_DIR = /^specs(\/|$)/;
+  const mentionsSpecs = pcmd.split(/[\s'"=<>|;&()`]+/).some((t) => t && SPECS_DIR.test(relCmd(t))) || writtenPaths.some((r) => SPECS_DIR.test(r));
   const mainSpecsWrite = agent === "main" && mentionsSpecs && segsU.some((s) => bashWrite(s, false));
 
   const writes = /(\bsed\s+-i|>|\brm\b|\brmdir\b|\bmv\b|\bcp\b|\btee\b|\btouch\b|\bmkdir\b|\bchmod\b|\btruncate\b|\bgit\s+(checkout|restore|rm|mv|clean)\b)/;
@@ -743,11 +815,18 @@ if (tool === "Bash") {
   if (new RegExp(`\\b(${alt(SRC_AREAS.map(fold))})\\b`).test(pcmd) && agent !== "code-writer") {
     block(`${who} may not edit production code with Bash. Only code-writer may edit it.`);
   }
+  // the same two rules on the resolved paths (writtenPaths: empty for a subagent, whose Bash writes were blocked above)
+  const inArea = (areas) => new RegExp(`^(${alt(areas.map(fold))})(\\/|$)`);
+  if (writtenPaths.some((r) => inArea(PACKAGES.map((p) => `${p}/test`)).test(r))) block("Editing / creating / deleting files in test/ with Bash is not allowed.");
+  if (writtenPaths.some((r) => inArea(SRC_AREAS).test(r))) block(`${who} may not edit production code with Bash. Only code-writer may edit it.`);
   if (mainSpecsWrite) ask("The main session wants to write to specs/ with Bash.");
   // i flag: CLAUDE.md must match after fold too
   if (/(^|[\s'"=])(\.claude\/|\.github\/|ci\/|harness\/|k8s\/(?!agents\/(tasks|logs)\/)|CLAUDE\.md)/i.test(pcmd)) {
     if (agent === "main") ask("The main session wants to edit a harness file with Bash.");
     block(`${who} may not edit harness files.`);
+  }
+  if (writtenPaths.some((r) => /^((\.claude|\.github|ci|harness)(\/|$)|k8s(\/(?!agents\/(tasks|logs)(\/|$))|$)|claude\.md$)/i.test(r))) {
+    ask("The main session wants to edit a harness file with Bash.");
   }
   allow();
 }

@@ -178,6 +178,8 @@ bash k8s/agents/dispatch.sh example-bug - --title "<PR title>" --bug 20261125-ex
 
 ## Notes
 - Self-hosted AI gateway (LiteLLM, namespace `gateway`): see `k8s/gateway/README.md`. The agent Jobs do not use it yet (G-13).
+- Stopping `dispatch.sh`: use Ctrl-C. After an escalation the `strong` run is a second `dispatch.sh` inside the first one,
+  and `kill <pid>` of the outer one alone is not tested: check that the inner one has ended too.
 - Every run (and every CI fix round) counts against the Claude subscription plan's limits.
 - Do not set `ANTHROPIC_API_KEY` in the pod: if it is there, Claude Code uses it instead of the subscription token.
 - The company proxy (MWG) re-signs HTTPS, so the ConfigMap `mwg-ca` and `NODE_EXTRA_CA_CERTS` are needed.
