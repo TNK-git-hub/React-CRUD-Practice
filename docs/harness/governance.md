@@ -32,6 +32,6 @@ Order of work: G-12, G-09, G-11, G-05, G-14, G-24, G-18, G-03, G-04.
 | G-19 | Data | Agents cannot read `.env` and secret files | `.claude/hooks/guard.mjs` | `.claude/hooks/guard-cases.mjs` | partial | Guard only; file permissions come with G-09 |
 | G-20 | Quality | Hidden tests, mutation score, `spec_check`, CI | Gates + CI | `.specify/scripts/test_dispatch_private.py`, `.specify/scripts/test_spec_check.py` | met | — |
 | G-21 | Quality | The judge is another vendor than the coder | Gateway (`judge`) | none | todo | `judge` is a Claude model until `backend: gateway` |
-| G-22 | Supply chain | Pinned versions of runtime, gateway, images, actions | This repository | `.specify/scripts/test_governance.py` | partial | Debian packages and the runner image of GitHub are not pinned |
+| G-22 | Supply chain | Pinned versions of runtime, gateway, images, actions | This repository | `.specify/scripts/test_governance.py` | partial | Debian packages, the runner image of GitHub and the Node / Python patch version of `ci.yml` (`node-version: 22`, `python-version: "3.12"`) are not pinned |
 | G-23 | Supply chain | Agents install no package or plugin outside the plan | `k8s/agents/run.sh` (`--allowedTools`), area gates | `.specify/scripts/test_stack_commands.py` | partial | No test that tries an install on a live session |
 | G-24 | Emergency stop | One command revokes the key of every pod | Gateway | `k8s/gateway/check.sh`, revocation step (needs the cluster) | partial | Stops nothing until the pods use the gateway key (G-13) |

@@ -553,6 +553,13 @@ verdict() { { grep -Eo 'VERDICT: (APPROVE|CHANGES)' "$1" || true; } | tail -n 1 
 # plan_of <agent output>: the "## Plan" section a writer printed (TIER=fast), up to the next "## " heading
 plan_of() { awk '/^## Plan[[:space:]]*$/ { f = 1; next } f && /^## / { exit } f' "$1"; }
 
+# take_plan <writer> <its output> <plan file>: keeps the writer's own plan for the reviewers and the PR body; says so
+# when there is none (an empty section, or the instructions the writer was given, would mislead a reviewer)
+take_plan() {
+  plan_of "$2" > "$3"
+  grep -q '[^[:space:]]' "$3" || echo "(no plan: tier fast runs no planner, and the $1 printed no '## Plan' section)" > "$3"
+}
+
 # ---------- setup ----------
 [[ "${TIER:-}" == fast || "${TIER:-}" == strong ]] || fail "TIER must be fast or strong, got '${TIER:-}' (dispatch.sh is older than this run.sh)"
 [[ "${MODEL:-}" =~ ^[A-Za-z0-9] ]] || fail "MODEL is not set (dispatch.sh is older than this run.sh)"
@@ -835,7 +842,10 @@ ${TEST_PLAN}
 ## Rules
 ${RULES_TEST}" "${TOOLS_TEST_WRITER[@]}"
   unset SKIP_STOP_GATE
-  [[ "$TIER" == strong ]] || plan_of /tmp/out/test.txt > /tmp/plan/test-plan.md
+  if [[ "$TIER" == fast ]]; then
+    take_plan test-writer /tmp/out/test.txt /tmp/plan/test-plan.md
+    TEST_PLAN="$(cat /tmp/plan/test-plan.md)"
+  fi
   assert_only "$BASE_SHA" "$TEST_RE" "test-writer"
   [[ -n "$(changed_since "$BASE_SHA")" ]] || fail "test-writer wrote no tests"
   log "RED gate: new tests must fail on the current code"
@@ -865,7 +875,10 @@ ${CODE_PLAN}
 
 ## Rules
 ${RULES_CODE}" "${TOOLS_CODE_WRITER[@]}"
-  [[ -n "$BUG" || "$TIER" == strong ]] || plan_of /tmp/out/code.txt > /tmp/plan/code-plan.md
+  if [[ "$TIER" == fast && -z "$BUG" ]]; then
+    take_plan code-writer /tmp/out/code.txt /tmp/plan/code-plan.md
+    CODE_PLAN="$(cat /tmp/plan/code-plan.md)"
+  fi
   [[ -n "$(changed_since "$TEST_SHA")" ]] || fail "code-writer made no changes"
   ci_gate "$TEST_SHA" /tmp/out/code.txt
   CODE_SHA="$(commit_stage "${PR_TITLE}")"

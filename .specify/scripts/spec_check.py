@@ -34,7 +34,8 @@
 --stage plan — run by the planner before the user approves the plan (needs --change NNN-<name>): 1 to 5, but the gate plan
   need not be approved yet, plus
   P1. plan.md and tasks.md exist, and every scenario of the change's spec.md is on a task line
-  P2. plan.md has '## Test Strategy' with every subsection of plan-template.md, each with content
+  P2. plan.md has '## Test Strategy' with every subsection of plan-template.md, each with content and
+      without a placeholder of that template left ([NEEDS CLARIFICATION: …] is not one)
 --stage archive — after /spec-archive (CODE + TEST harnesses done): all of the above, plus
   6. for a change branch (`NNN-<name>`): specs/changes/<change>/ is gone and specs/archive/<change>/ exists
   7. every scenario ID in specs/capabilities/ has a test named after it in the public test area of
@@ -94,6 +95,8 @@ SECTIONS = (
 )
 STAGES = ("spec", "plan", "archive")
 TEST_STRATEGY = ("Runner and commands", "Environment", "Naming", "Test level per scenario type", "Data safety")
+# [text], over several lines too; not a markdown link [text](url)
+PLACEHOLDER_RE = re.compile(r"\[[^\[\]]+\](?!\()")
 # Status a spec has before the user approves it (spec-template.md: draft | approved | implementing | archived).
 # Every other value, unknown ones included, comes after the approval and needs a matching gate spec.
 PRE_APPROVAL_STATUSES = ("draft",)
@@ -666,6 +669,16 @@ def check_tasks(root: Path) -> list[str]:
     return errors
 
 
+def template_placeholders() -> set[str]:
+    """The [placeholders] of '## Test Strategy' in plan-template.md, on one line each. Not [CODE], [NNN], [n]: there they
+    are the notation of the naming rule, which a finished plan may keep."""
+    path = Path(__file__).resolve().parents[1] / "templates/overrides/plan-template.md"
+    text = "\n".join(spec_parse.visible_lines(spec_parse.read(path).split("\n")))
+    part = re.search(r"^## Test Strategy$(.*?)(?=^## )", text, re.S | re.M)
+    assert part, f"{path}: no '## Test Strategy'"
+    return {" ".join(p.split()) for p in PLACEHOLDER_RE.findall(part.group(1))} - {"[CODE]", "[NNN]", "[n]"}
+
+
 def check_plan(root: Path, change: str) -> list[str]:
     """--stage plan: the plan of one change is complete enough for the user to approve."""
     folder = root / "specs/changes" / change
@@ -688,6 +701,7 @@ def check_plan(root: Path, change: str) -> list[str]:
     if start is None:
         return errors + [f"{loc}: section '## Test Strategy' is missing"]
     stop = next((i for i, lvl, _ in heads if i > start and lvl <= 2), len(plan))
+    samples = template_placeholders()
     for name in TEST_STRATEGY:
         at = next((i for i, lvl, title in heads if start < i < stop and lvl == 3 and title == name), None)
         if at is None:
@@ -696,6 +710,11 @@ def check_plan(root: Path, change: str) -> list[str]:
         end = next((i for i, lvl, _ in heads if i > at and lvl <= 3), len(plan))
         if not any(line.strip() for line in plan[at + 1:end]):
             errors.append(f"{loc}:{at + 1}: '### {name}' is empty")
+            continue
+        found = [" ".join(p.split()) for p in PLACEHOLDER_RE.findall("\n".join(plan[at + 1:end]))]
+        left = [p for p in found if p in samples or p.startswith("[e.g.")]
+        if left:
+            errors.append(f"{loc}:{at + 1}: '### {name}' still has {len(left)} placeholder(s) of the template, first: {left[0]}")
     return errors
 
 

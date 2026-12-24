@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -762,6 +763,32 @@ class SpecCheckTest(unittest.TestCase):
         self.assertIn("'### Naming' is empty", out)
         self.assertIn("'### Data safety' is missing", out)
         self.assertIn("spec_check: 2 problem(s)", out)
+
+    TEMPLATE = Path(spec_check.__file__).resolve().parents[1] / "templates/overrides/plan-template.md"
+
+    def test_plan_stage_refuses_the_unfilled_template(self) -> None:
+        code, out = self.plan_stage(self.TEMPLATE.read_text(encoding="utf-8"), self.BOTH)
+        self.assertEqual(code, 1)
+        for name in ("Runner and commands", "Environment", "Test level per scenario type", "Data safety"):
+            self.assertIn(f"'### {name}' still has", out)
+
+    def test_plan_stage_one_placeholder_left_over_two_lines(self) -> None:
+        guard = re.search(r"\[where and how[^\]]*\]", self.TEMPLATE.read_text(encoding="utf-8")).group(0)
+        self.assertIn("\n", guard)
+        code, out = self.plan_stage(self.STRATEGY.replace("### Data safety\n\nx", f"### Data safety\n\n- Guard: {guard}"), self.BOTH)
+        self.assertEqual(code, 1)
+        self.assertIn("'### Data safety' still has 1 placeholder(s)", out)
+
+    def test_plan_stage_accepts_other_brackets(self) -> None:
+        text = ("[NEEDS CLARIFICATION: which Redis DB?] see [the guide](docs/x.md), `it.each([1, 2])`, `rows[0]`, "
+                "names `[CODE]-[NNN]-S[n] <text>`")
+        code, out = self.plan_stage(self.STRATEGY.replace("### Naming\n\nx", f"### Naming\n\n{text}"), self.BOTH)
+        self.assertEqual(code, 0, out)
+
+    def test_test_strategy_parts_are_the_headings_of_the_template(self) -> None:
+        # bug caught: a subsection added to or renamed in the template that --stage plan never asks for
+        part = self.TEMPLATE.read_text(encoding="utf-8").split("\n## Test Strategy\n")[1].split("\n## ")[0]
+        self.assertEqual(tuple(re.findall(r"(?m)^### (.+)$", part)), spec_check.TEST_STRATEGY)
 
     def test_task_without_tier_fails_every_stage(self) -> None:
         tasks = self.BOTH.replace(" — tier: fast (1 file)", "")
