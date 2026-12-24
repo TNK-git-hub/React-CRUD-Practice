@@ -4,7 +4,12 @@ Run: python3 -m unittest discover -s .specify/scripts
 They pin TODAY's behaviour, so a later change of dispatch.sh, run.sh or job-template.yaml that leaks the hidden tests
 to the pod, or that stops running them on the PR's branch, fails here:
   1. GoldenRunPrivateTest   run_private end to end (blocks sourced from dispatch.sh, as in test_dispatch_private.py):
-                            a real temporary git repo with a fake origin, fake gh / pnpm / date on PATH.
+                            a real temporary git repo with a fake origin, fake gh / pnpm / date on PATH. The log and the
+                            worktree go to the hidden-test log folder of a temporary XDG_STATE_HOME / HOME, never the
+                            repo. HiddenRunFailureTest: a failed fetch or worktree add copies nothing, an rsync error goes
+                            to the log only, SIGTERM / SIGHUP mid-run or right after mktemp leaves no folder, another
+                            run's fetch (FETCH_HEAD overwritten) does not change the branch tested, the caller's EXIT
+                            trap and exit code stay.
   2. PrivateWiringTest      a copy of dispatch.sh with a fake kubectl: --no-private, or a result line without pr=,
                             never starts the hidden run; the RESULT line stays last with the same exit code.
   3. DryRunCanaryTest       dispatch.sh --dry-run (plain, --change, --bug) with canary files in every hidden area:
@@ -114,6 +119,62 @@ sys.exit(1)
 """
 FAKE_GH_FAILS = FAKE_LOGGER + "sys.exit(1)\n"
 FAKE_DATE = FAKE_LOGGER + "print('2026-01-02T03-04-05')\n"
+# rsync that copies nothing (records the call); FAKE_RSYNC_ERR: also prints that text on stderr and exits 23
+FAKE_RSYNC = FAKE_LOGGER + """
+err = os.environ.get("FAKE_RSYNC_ERR")
+if err:
+    sys.stderr.write(err + "\\n")
+    sys.exit(23)
+sys.exit(0)
+"""
+# git that fails `worktree add` and runs the real git (FAKE_REAL_GIT) for everything else
+FAKE_GIT_NO_WORKTREE = FAKE_LOGGER + """
+a = sys.argv[1:]
+if "worktree" in a and a[a.index("worktree") + 1:a.index("worktree") + 2] == ["add"]:
+    sys.stderr.write("fatal: fake worktree add failure\\n")
+    sys.exit(128)
+os.execv(os.environ["FAKE_REAL_GIT"], [os.environ["FAKE_REAL_GIT"], *a])
+"""
+# pnpm whose `exec vitest run` sends FAKE_KILL_SIG (TERM, HUP) to the shell that runs run_private (FAKE_KILL_PID), mid-run
+FAKE_PNPM_KILL = FAKE_LOGGER + """
+import signal
+if sys.argv[1:4] == ["exec", "vitest", "run"]:
+    os.kill(int(os.environ["FAKE_KILL_PID"]), getattr(signal, "SIG" + os.environ["FAKE_KILL_SIG"]))
+sys.exit(0)
+"""
+# mktemp that makes the worktree folder (real mktemp, FAKE_REAL_MKTEMP), prints it, then sends SIGTERM to the shell
+# (FAKE_KILL_PID): a signal that arrives as soon as the folder exists, before run_private has even stored its name
+FAKE_MKTEMP_KILL = FAKE_LOGGER + """
+import signal, subprocess
+r = subprocess.run([os.environ["FAKE_REAL_MKTEMP"], *sys.argv[1:]], capture_output=True, text=True)
+sys.stdout.write(r.stdout)
+sys.stdout.flush()
+if any("/worktree." in a for a in sys.argv[1:]):
+    os.kill(int(os.environ["FAKE_KILL_PID"]), signal.SIGTERM)
+sys.exit(r.returncode)
+"""
+# git that runs the real git (FAKE_REAL_GIT) and, right after each successful fetch, fetches FAKE_OTHER_BRANCH too: the
+# fetch of a second dispatch run in parallel, which overwrites the repo's FETCH_HEAD before this run's worktree add
+FAKE_GIT_RACE = FAKE_LOGGER + """
+import subprocess
+a = sys.argv[1:]
+real = os.environ["FAKE_REAL_GIT"]
+r = subprocess.run([real, *a])
+if r.returncode == 0 and "fetch" in a:
+    subprocess.run([real, *a[:a.index("fetch")], "fetch", "-q", "origin", os.environ["FAKE_OTHER_BRANCH"]], check=True)
+sys.exit(r.returncode)
+"""
+# git that records every call and runs the real git (FAKE_REAL_GIT)
+FAKE_GIT_PASS = FAKE_LOGGER + """
+os.execv(os.environ["FAKE_REAL_GIT"], [os.environ["FAKE_REAL_GIT"], *sys.argv[1:]])
+"""
+# pnpm (FAKE_PNPM) that also records, on `install`, the MARK file of the worktree it runs in (which branch is checked out)
+FAKE_PNPM_MARK = FAKE_PNPM.replace("args = sys.argv[1:]\n", """args = sys.argv[1:]
+if args[:1] == ["install"]:
+    with open(os.environ["FAKE_MARKS"], "a") as log:
+        log.write(open("MARK").read() if os.path.exists("MARK") else "(no MARK)\\n")
+""", 1)
+HIDDEN_LOG_PARTS = ("ai-native-harness", "hidden-test-logs")  # under ${XDG_STATE_HOME:-$HOME/.local/state}
 
 # kubectl: `create configmap … --dry-run=client -o yaml` prints the data the way kubectl does (literals and file
 # contents) and records it; get / logs answer as a pod that ended; everything else succeeds silently.
@@ -169,10 +230,14 @@ class Sandbox(unittest.TestCase):
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
         (self.tmp / "mktemp").mkdir()
+        (self.tmp / "home").mkdir()
         self.calls_log = self.tmp / "calls.log"
+        # a temporary HOME and XDG_STATE_HOME: the hidden run never writes to the real ones
         self.env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
                     "TMPDIR": str(self.tmp / "mktemp"), "FAKE_CALLS": str(self.calls_log),
+                    "HOME": str(self.tmp / "home"), "XDG_STATE_HOME": str(self.tmp / "state"),
                     "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        self.state = self.tmp.joinpath("state", *HIDDEN_LOG_PARTS)
         self.origin = self.tmp / "origin.git"
         subprocess.run([*GIT, "init", "-q", "--bare", str(self.origin)], check=True)
         git(self.root, "init", "-q")
@@ -203,8 +268,8 @@ class Sandbox(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------------------------------------------- 1
-class GoldenRunPrivateTest(Sandbox):
-    """run_private, end to end, on a PR branch pushed to a fake origin: the exact lines, pnpm calls and clean-up."""
+class PrivateRunSandbox(Sandbox):
+    """run_private sourced from dispatch.sh, on a PR branch pushed to a fake origin."""
 
     BRANCH = "agent/golden-20260102"
     STAMP = "2026-01-02T03-04-05"
@@ -229,31 +294,63 @@ class GoldenRunPrivateTest(Sandbox):
         self.env |= {"FAKE_BRANCH": self.BRANCH, "FAKE_SEEN": str(self.seen_log),
                      "FAKE_TEST_FILE": CONFIG["stack"]["testFile"]}
 
-    def run_private(self) -> subprocess.CompletedProcess:
+    def run_private(self, before: str = "", after: str = "") -> subprocess.CompletedProcess:
+        # before / after: shell lines around the call (a trap of the caller, an exit code), as dispatch.sh has them
         script = (f'set -euo pipefail\nROOT="$1"; DIR="$1/k8s/agents"; JOB_ID=golden\n'
                   f"{block('private_package')}\n{block('copy_private_tests')}\n{function('run_private')}\n"
-                  'run_private "$2" || echo "PRIVATE: SKIPPED (error while running hidden tests)"\n')
+                  f"{before}\n"
+                  'run_private "$2" || echo "PRIVATE: SKIPPED (error while running hidden tests)"\n'
+                  f"{after}\n")
         return subprocess.run([BASH, "-c", script, "x", str(self.root), "https://example.invalid/pull/7"],
                               cwd=self.tmp, env=self.env, capture_output=True, text=True)
 
+    @property
+    def plog(self) -> Path:
+        return self.state / f"golden-private-{self.STAMP}.log"
+
+    def tree(self) -> list[str]:
+        """Every path under the repo, .git/ left out, plus the worktrees git has registered there."""
+        paths = sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*") if ".git" not in p.parts)
+        wts = self.root / ".git/worktrees"
+        return paths + sorted(f".git/worktrees/{p.name}" for p in (wts.iterdir() if wts.exists() else []))
+
+    def assert_clean(self) -> None:
+        """Nothing is left but the log: no worktree folder, no worktree git knows of, no temp folder, no hidden-run ref."""
+        self.assertEqual(sorted(p.name for p in self.state.iterdir()), [self.plog.name])
+        listed = [line for line in git(self.root, "worktree", "list", "--porcelain").splitlines()
+                  if line.startswith("worktree ")]
+        self.assertEqual(listed, [f"worktree {self.root}"])
+        self.assertEqual(list((self.tmp / "mktemp").iterdir()), [])
+        self.assertEqual(git(self.root, "for-each-ref", "refs/hidden-run"), "")
+
+
+class GoldenRunPrivateTest(PrivateRunSandbox):
+    """run_private, end to end: the exact lines, pnpm calls and clean-up."""
+
     def test_golden_run(self) -> None:
+        before = self.tree()
         r = self.run_private()
         self.assertEqual(r.returncode, 0, r.stderr)
-        plog_rel = f"k8s/agents/logs/golden-private-{self.STAMP}.log"
         each = "files 2, load errors 0, tests 0 fail / 2 pass, type errors 0"  # ABC-001 + nested/ABC-002
         joined = "; ".join(f"{d.split('/')[0]}: {each}" for d in HIDDEN)
         self.assertEqual(r.stdout.splitlines(), [
-            f"Running hidden tests on {self.BRANCH} -> {plog_rel}",
+            f"Running hidden tests on {self.BRANCH} -> {self.plog}",
             f"PRIVATE: PASS ({joined})",
         ])
-        self.assertTrue((self.root / plog_rel).is_file())
+        self.assertTrue(self.plog.is_file())
+        # the folder is the user's only (0700), the log too (0600)
+        self.assertEqual(self.state.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.plog.stat().st_mode & 0o777, 0o600)
+        # nothing of the hidden run is written under the repo (no log, no worktree, no registered worktree)
+        self.assertEqual(self.tree(), before)
+        self.assert_clean()
 
         self.assertEqual([c["args"] for c in self.calls("gh")],
                          [["pr", "view", "https://example.invalid/pull/7", "--json", "headRefName", "-q", ".headRefName"]])
         pnpm = self.calls("pnpm")
         wt = Path(pnpm[0]["cwd"])
-        # mktemp -d (macOS ignores TMPDIR there): a fresh folder outside the repo
-        self.assertNotEqual(wt, self.root)
+        # a fresh folder inside the hidden-test log folder, outside the repo
+        self.assertEqual(wt.parent, self.state)
         self.assertNotIn(self.root, wt.parents)
         want = [{"prog": "pnpm", "args": ["install", "--frozen-lockfile", "--prefer-offline"], "cwd": str(wt)}]
         for d in HIDDEN:
@@ -279,6 +376,171 @@ class GoldenRunPrivateTest(Sandbox):
         self.assertEqual(listed, [f"worktree {self.root}"])
         for d in HIDDEN:
             self.assertTrue((self.root / d / "_stale/ABC-003-golden.test.ts").is_file())
+
+    def test_without_xdg_state_home_the_folder_is_under_home(self) -> None:
+        del self.env["XDG_STATE_HOME"]
+        self.state = self.tmp.joinpath("home", ".local", "state", *HIDDEN_LOG_PARTS)
+        r = self.run_private()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[0], f"Running hidden tests on {self.BRANCH} -> {self.plog}")
+        self.assertTrue(r.stdout.splitlines()[1].startswith("PRIVATE: PASS ("), r.stdout)
+        self.assertFalse((self.tmp / "state").exists())
+        self.assert_clean()
+
+    def test_relative_xdg_state_home_is_ignored(self) -> None:
+        # XDG Base Directory spec: a relative XDG_STATE_HOME is invalid and ignored, HOME/.local/state is used
+        self.env["XDG_STATE_HOME"] = "rel-state"
+        self.state = self.tmp.joinpath("home", ".local", "state", *HIDDEN_LOG_PARTS)
+        r = self.run_private()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[0], f"Running hidden tests on {self.BRANCH} -> {self.plog}")
+        self.assertTrue(r.stdout.splitlines()[1].startswith("PRIVATE: PASS ("), r.stdout)
+        self.assertFalse((self.tmp / "rel-state").exists())  # not made in the folder dispatch.sh runs from
+        self.assertFalse((self.root / "rel-state").exists())
+        self.assert_clean()
+
+    def test_no_absolute_state_folder_is_skipped(self) -> None:
+        base = dict(self.env)
+        for label, change in (("HOME unset", {"HOME": None, "XDG_STATE_HOME": None}),
+                              ("HOME unset, XDG_STATE_HOME relative", {"HOME": None, "XDG_STATE_HOME": "rel-state"}),
+                              ("HOME relative", {"HOME": "home", "XDG_STATE_HOME": None})):
+            with self.subTest(label):
+                self.env = {k: v for k, v in base.items() if change.get(k, v) is not None}
+                self.env |= {k: v for k, v in change.items() if v is not None}
+                if self.calls_log.exists():
+                    self.calls_log.unlink()
+                r = self.run_private()
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout.splitlines(), ["PRIVATE: SKIPPED (no absolute state folder)"])
+                self.assertEqual(self.calls("pnpm"), [])
+                for where in (self.tmp, self.root):  # nothing made relative to the folder it runs from
+                    self.assertFalse((where / "rel-state").exists())
+                    self.assertFalse((where / "home" / ".local").exists())
+                    self.assertFalse((where / ".local").exists())
+                self.assertFalse((self.tmp / "state").exists())
+
+    def test_ref_is_per_job_and_process(self) -> None:
+        # two dispatches of the same job id (a re-dispatch while the first still runs) must not share the ref
+        self.env["FAKE_REAL_GIT"] = shutil.which("git") or "/usr/bin/git"
+        self.fake("git", FAKE_GIT_PASS)
+        r = self.run_private(before='echo "PID=$$"')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        pid = r.stdout.splitlines()[0].removeprefix("PID=")
+        ref = f"refs/hidden-run/golden.{pid}"
+        fetch = [c["args"] for c in self.calls("git") if "fetch" in c["args"]]
+        self.assertEqual([a[-1] for a in fetch], [f"+refs/heads/{self.BRANCH}:{ref}"])
+        adds = [c["args"] for c in self.calls("git") if "worktree" in c["args"] and "add" in c["args"]]
+        self.assertEqual([a[-1] for a in adds], [ref])
+        self.assert_clean()  # the ref is deleted again (for-each-ref refs/hidden-run is empty)
+
+
+class HiddenRunFailureTest(PrivateRunSandbox):
+    """What run_private does when a step fails or the run is killed: copy nothing, leave nothing, keep the caller."""
+
+    def assert_nothing_copied(self, r: subprocess.CompletedProcess, reason: str) -> None:
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), [f"Running hidden tests on {self.BRANCH} -> {self.plog}",
+                                                 f"PRIVATE: SKIPPED ({reason})"])
+        self.assertEqual(r.stderr, "")  # git's own errors go to the log
+        self.assertEqual(self.calls("rsync"), [])
+        self.assertEqual(self.calls("pnpm"), [])
+        self.assert_clean()
+
+    def test_fetch_failure_is_skipped_and_copies_nothing(self) -> None:
+        # a FETCH_HEAD from an earlier fetch is still there: it must not be checked out in place of the PR branch
+        git(self.root, "fetch", "-q", "origin", self.BRANCH)
+        self.BRANCH = "agent/never-pushed"
+        self.env["FAKE_BRANCH"] = self.BRANCH
+        self.fake("rsync", FAKE_RSYNC)
+        r = self.run_private()
+        self.assert_nothing_copied(r, f"cannot fetch {self.BRANCH}")
+
+    def test_worktree_add_failure_copies_nothing(self) -> None:
+        self.env["FAKE_REAL_GIT"] = shutil.which("git") or "/usr/bin/git"
+        self.fake("git", FAKE_GIT_NO_WORKTREE)
+        self.fake("rsync", FAKE_RSYNC)
+        r = self.run_private()
+        self.assert_nothing_copied(r, f"cannot create a worktree of {self.BRANCH}")
+        self.assertIn("fake worktree add failure", self.plog.read_text())
+
+    def test_rsync_error_goes_to_the_log_only(self) -> None:
+        canary = f"rsync-canary-{uuid.uuid4().hex}"
+        self.env["FAKE_RSYNC_ERR"] = canary
+        self.fake("rsync", FAKE_RSYNC)
+        r = self.run_private()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn(canary, r.stdout + r.stderr)
+        self.assertIn(canary, self.plog.read_text())
+        self.assertEqual(r.stdout.splitlines(), [f"Running hidden tests on {self.BRANCH} -> {self.plog}",
+                                                 "PRIVATE: SKIPPED (cannot copy the hidden tests)"])
+        self.assertEqual(self.calls("pnpm"), [])
+        self.assert_clean()
+
+    def test_signal_mid_run_leaves_no_folder(self) -> None:
+        for sig, code in (("TERM", 143), ("HUP", 129)):  # 128 + the signal's number, not the 7 of a normal end
+            with self.subTest(sig=sig):
+                if self.calls_log.exists():
+                    self.calls_log.unlink()
+                self.env["FAKE_KILL_SIG"] = sig
+                self.fake("pnpm", FAKE_PNPM_KILL)
+                r = self.run_private(before="export FAKE_KILL_PID=$$\ntrap 'echo CALLER-EXIT-TRAP' EXIT", after="exit 7")
+                vitest = [c for c in self.calls("pnpm") if c["args"][:3] == ["exec", "vitest", "run"]]
+                self.assertEqual(len(vitest), 1, self.calls("pnpm"))  # killed during the first package
+                self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+                self.assertFalse(Path(vitest[0]["cwd"]).parent.exists())  # the worktree folder
+                self.assertFalse(any(line.startswith("PRIVATE:") for line in r.stdout.splitlines()), r.stdout)
+                self.assertEqual(r.stdout.splitlines()[-1], "CALLER-EXIT-TRAP")  # the caller's EXIT trap still ran
+                self.assert_clean()
+
+    def test_signal_right_after_mktemp_leaves_no_folder(self) -> None:
+        # the traps are set before mktemp: a signal that comes once the folder exists, before its name is stored, still
+        # removes it
+        self.env |= {"FAKE_REAL_MKTEMP": shutil.which("mktemp") or "/usr/bin/mktemp"}
+        self.fake("mktemp", FAKE_MKTEMP_KILL)
+        r = self.run_private(before="export FAKE_KILL_PID=$$")
+        made = [c for c in self.calls("mktemp") if any("/worktree." in a for a in c["args"])]
+        self.assertEqual(len(made), 1, self.calls("mktemp"))
+        self.assertEqual(r.returncode, 143, r.stdout + r.stderr)
+        self.assertEqual(self.calls("pnpm"), [])
+        self.assertFalse(any(line.startswith("PRIVATE:") for line in r.stdout.splitlines()), r.stdout)
+        self.assert_clean()
+
+    def test_parallel_fetch_does_not_change_the_branch_tested(self) -> None:
+        # the PR branch and another one (a second dispatch's PR) each hold a MARK file naming them
+        git(self.root, "checkout", "-q", self.BRANCH)
+        write(self.root / "MARK", "pr-branch\n")
+        git(self.root, "add", "MARK")  # only MARK: the hidden tests planted by setUp stay untracked
+        git(self.root, "commit", "-q", "-m", "mark the PR branch")
+        git(self.root, "push", "-q", "origin", self.BRANCH)
+        git(self.root, "checkout", "-q", "-b", "agent/other-20260102", "main")
+        write(self.root / "MARK", "other-branch\n")
+        git(self.root, "add", "MARK")  # only MARK: the hidden tests planted by setUp stay untracked
+        git(self.root, "commit", "-q", "-m", "mark the other branch")
+        git(self.root, "push", "-q", "origin", "agent/other-20260102")
+        git(self.root, "checkout", "-q", "main")
+        marks = self.tmp / "marks.log"
+        self.env |= {"FAKE_REAL_GIT": shutil.which("git") or "/usr/bin/git",
+                     "FAKE_OTHER_BRANCH": "agent/other-20260102", "FAKE_MARKS": str(marks)}
+        self.fake("git", FAKE_GIT_RACE)
+        self.fake("pnpm", FAKE_PNPM_MARK)
+        r = self.run_private()
+        # the other run's fetch did happen (FETCH_HEAD names the other branch now) ...
+        self.assertIn("agent/other-20260102", (self.root / ".git/FETCH_HEAD").read_text())
+        # ... and this run still installed and tested its own branch
+        self.assertEqual(marks.read_text() if marks.exists() else "(install never ran)", "pr-branch\n",
+                         r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout, r"\nPRIVATE: PASS \(")
+        self.assert_clean()
+
+    def test_caller_trap_and_exit_code_are_kept(self) -> None:
+        r = self.run_private(before="trap 'echo CALLER-EXIT-TRAP' EXIT", after='trap -p EXIT; exit 7')
+        self.assertEqual(r.returncode, 7, r.stderr)
+        lines = r.stdout.splitlines()
+        self.assertTrue(lines[1].startswith("PRIVATE: PASS ("), r.stdout)
+        # after run_private the caller's EXIT trap is exactly its own again, and runs at the end
+        self.assertEqual(lines[2:], ["trap -- 'echo CALLER-EXIT-TRAP' EXIT", "CALLER-EXIT-TRAP"])
+        self.assert_clean()
 
 
 # ------------------------------------------------------------------------------------------------------- 2 and 3
@@ -333,6 +595,7 @@ class PrivateWiringTest(DispatchCopy):
             self.assertEqual(self.calls("gh"), [])
             self.assertEqual(sorted(p.name for p in (self.root / "k8s/agents/logs").iterdir()
                                     if "-private-" in p.name), [])
+            self.assertFalse(self.state.exists())  # the hidden-test log folder is not even made
 
     def test_success_with_pr_starts_the_hidden_run(self) -> None:
         self.check(f"RESULT: SUCCESS pr={self.PR}", (), started=True)

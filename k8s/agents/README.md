@@ -65,7 +65,7 @@ Changing the folder layout = edit that file + the prose in `CLAUDE.md` and the a
 | `../../harness/tiers.yaml` | Which model each label (`strong`, `fast`, `judge`) is; read by `dispatch.sh` through `.specify/scripts/tiers.py` |
 | `run.sh` | The script that runs in the pod (ConfigMap `agent-script`, updated by `dispatch.sh`) |
 | `job-template.yaml` | Template of one Job; `dispatch.sh` fills in `JOB_ID`, `BASE_BRANCH`, `MODE`, the deadline. Set `REVIEW_ROUNDS`, `MUTATION_MIN` here |
-| `dispatch.sh` | Creates the task ConfigMap + Job, follows the log into `logs/`, calls `collect.sh`, runs the hidden tests, prints `PRIVATE` and `RESULT` |
+| `dispatch.sh` | Creates the task ConfigMap + Job, follows the log into `logs/`, calls `collect.sh`, runs the hidden tests (log and temporary worktree in `${XDG_STATE_HOME:-~/.local/state}/ai-native-harness/hidden-test-logs/`, outside the repo, mode 0700; for the user only, a Claude session must not read it and the guard blocks it), prints `PRIVATE` and `RESULT` |
 | `collect.sh` | On this machine: takes the job's artifact from the log, checks it (as data only), pushes the branch (no force), opens the PR with `gh` |
 | `watch-pr.sh` | Waits for the PR's checks, prints the logs of the failed steps on failure |
 | `tasks/EXAMPLE.md` | Sample task file |
@@ -181,5 +181,5 @@ bash k8s/agents/dispatch.sh example-bug - --title "<PR title>" --bug 20261125-ex
 - Every run (and every CI fix round) counts against the Claude subscription plan's limits.
 - Do not set `ANTHROPIC_API_KEY` in the pod: if it is there, Claude Code uses it instead of the subscription token.
 - The company proxy (MWG) re-signs HTTPS, so the ConfigMap `mwg-ca` and `NODE_EXTRA_CA_CERTS` are needed.
-- The pod is kept 10 minutes after it ends (`ttlSecondsAfterFinished: 600`); the full logs are in `k8s/agents/logs/` (gitignored).
+- The pod is kept 10 minutes after it ends (`ttlSecondsAfterFinished: 600`); the full pod logs are in `k8s/agents/logs/` (gitignored); the hidden-test logs are not there (see `dispatch.sh` above).
 - Two tasks must never change the same file, or their PRs will conflict.
