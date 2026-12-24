@@ -132,7 +132,7 @@ requirement, and declares any other feature it finds the behavior in. `/speckit-
    `## Architecture Decisions` (ADRs) and `## Data Model` in `spec.md`. No research.md, data-model.md, contracts/ or
    quickstart.md.
 6. `/speckit-tasks` → `tasks.md` from `.specify/templates/overrides/tasks-template.md`: no test tasks, every task lists
-   `Scenarios: <ID,…>`, every scenario of `spec.md` belongs to at least one task.
+   `Scenarios: <ID,…>` and ends with `tier: fast|strong (<reason>)` (which model runs it, `harness/tiers.yaml`), every scenario of `spec.md` belongs to at least one task.
 7. `/speckit-analyze` → fix CRITICAL findings in plan / tasks (spec problems: stop and report).
 8. **STOP — wait for the user to approve plan and tasks.** The user runs, in their own terminal,
    `python3 .specify/scripts/approval.py approve --change <change> --gate plan` (hashes `spec.md` + `plan.md` +

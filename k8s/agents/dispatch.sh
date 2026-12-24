@@ -4,7 +4,7 @@
 # Usage (from the repo root):
 #   bash k8s/agents/dispatch.sh <job-id> <task-file|-> --title "<PR title>" [--mode full|code-only] [--base <branch>]
 #                               [--change NNN-<feature> [--tasks T001,T002] | --bug <YYYYMMDD>-<slug>]
-#                               [--no-wait] [--no-private] [--dry-run]
+#                               [--tier fast|strong] [--no-wait] [--no-private] [--dry-run]
 #
 #   <job-id>     lower-case letters, digits, "-" (e.g. example-task). The branch will be agent/<job-id>-<timestamp>.
 #   <task-file>  a markdown file describing the task (goal, files that may change, done criteria). See tasks/EXAMPLE.md.
@@ -18,21 +18,28 @@
 #   --mode      full (default): plan → test-writer (RED) → code-writer (GREEN) → mutation + review → PR.
 #                code-only: only code-writer, then the PR (small jobs that need no new tests).
 #   --base       the branch to clone and open the PR into (default: the "Base branch" line of CLAUDE.md). It must be pushed to origin.
+#   --tier       the model label of a run without --change (default: strong). With --change the label is the approved one:
+#                the highest `tier:` of the selected tasks of tasks.md; a task without one stops here.
+#                harness/tiers.yaml turns the label into a model name.
+#   --escalate "<reason>"  run with strong whatever the tier. dispatch.sh calls itself with it, once, when a `fast` run
+#                had escalate_after red CI gates, a mutation score below the minimum, or failing hidden tests on a green PR.
 #   --no-wait    create the Job and exit at once, without following the log.
 #   --no-private do not run the hidden tests (test/private, only on this machine) on the PR's branch.
 #   --dry-run    only check the input and print the manifests; create NOTHING in the cluster.
 #
 # To run in parallel: call several commands at once (one job-id per task).
 # When there is a PR (SUCCESS, or FAILED with a draft PR): also prints "PRIVATE: PASS|FAIL|SKIPPED" (counts only, no test content, so nothing leaks to the agents).
+# Every run it waited for adds a row to docs/harness/runs.csv (tier, model, red gates, result; no hidden-test content).
 # The last line is always "RESULT: SUCCESS pr=<url>" or "RESULT: FAILED reason=<reason>"; exit 0 only on SUCCESS.
 set -euo pipefail
 
-usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 fail() { echo "RESULT: FAILED reason=$*"; exit 1; }
 
 [[ $# -ge 2 ]] || usage
+ORIG_ARGS=("$@")
 JOB_ID="$1"; TASK_FILE="$2"; shift 2
-TITLE=""; BASE=""; MODE="full"; WAIT=1; DRY=0; PRIVATE=1; CHANGE=""; SPEC_TASKS=""; BUG=""
+TITLE=""; BASE=""; MODE="full"; WAIT=1; DRY=0; PRIVATE=1; CHANGE=""; SPEC_TASKS=""; BUG=""; TIER=""; ESCALATE=""; HIDDEN=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --title) TITLE="${2:-}"; shift 2 ;;
@@ -41,6 +48,8 @@ while [[ $# -gt 0 ]]; do
     --change) CHANGE="${2:-}"; shift 2 ;;
     --tasks) SPEC_TASKS="${2:-}"; shift 2 ;;
     --bug) BUG="${2:-}"; shift 2 ;;
+    --tier) TIER="${2:-}"; [[ "$TIER" == fast || "$TIER" == strong ]] || fail "invalid --tier '$TIER' (fast|strong)"; shift 2 ;;
+    --escalate) ESCALATE="${2:-}"; [[ -n "${ESCALATE// }" ]] || fail "--escalate needs a reason"; shift 2 ;;
     --no-private) PRIVATE=0; shift ;;
     --no-wait) WAIT=0; shift ;;
     --dry-run) DRY=1; shift ;;
@@ -87,6 +96,10 @@ if [[ -n "$CHANGE" ]]; then
   SCENARIOS="$(python3 "$ROOT/.specify/scripts/spec_parse.py" scenarios "$CDIR/tasks.md" --tasks "$SPEC_TASKS")" \
     || fail "specs/changes/$CHANGE/tasks.md: see spec_parse.py above (python3 .specify/scripts/spec_check.py --change $CHANGE)"
   [[ -n "${TASK_LINES// }" ]] || fail "no tasks found in specs/changes/$CHANGE/tasks.md"
+  # The tier is part of the plan the user approved (tasks.md is in the hash of gate plan): never overridden from here
+  [[ -z "$TIER" ]] || fail "--tier cannot go with --change: the tier is in the approved tasks.md"
+  TIER="$(python3 "$ROOT/.specify/scripts/spec_parse.py" tier "$CDIR/tasks.md" --tasks "$SPEC_TASKS")" \
+    || fail "specs/changes/$CHANGE/tasks.md: a selected task has no valid tier (see spec_parse.py above)"
   # specs/archive is not needed by the agents; leave out macOS junk files
   COPYFILE_DISABLE=1 tar -C "$ROOT" --exclude '.DS_Store' --exclude 'specs/archive' -czf "$TMP/spec.tgz" specs
   [[ "$(wc -c < "$TMP/spec.tgz")" -lt 900000 ]] || fail "specs/ is too big for a ConfigMap (max ~1 MiB)"
@@ -191,8 +204,21 @@ EOF
 fi
 [[ -s "$TASK_FILE" ]] || fail "task file '$TASK_FILE' not found or empty"
 
+# --- model: the label (tier) becomes a model name in harness/tiers.yaml; the pod gets plain values ---
+[[ -z "$ESCALATE" ]] || TIER=strong
+TIER="${TIER:-strong}"
+tiers() { python3 "$ROOT/.specify/scripts/tiers.py" --root "$ROOT" "$@"; }
+BACKEND="$(tiers backend)" || fail "harness/tiers.yaml missing or invalid (see tiers.py above)"
+[[ "$BACKEND" == subscription ]] \
+  || fail "backend '$BACKEND' of harness/tiers.yaml: the agent pod is not connected to the gateway yet (control G-13)"
+MODEL="$(tiers model "$TIER")" || fail "harness/tiers.yaml missing or invalid (see tiers.py above)"
+ESCALATE_AFTER="$(tiers escalate-after)" || fail "harness/tiers.yaml missing or invalid (see tiers.py above)"
+# A fast run stops at its escalate_after-th red CI gate; a strong run keeps its two fix rounds
+MAX_FIX=2; [[ "$TIER" == strong ]] || MAX_FIX=$((ESCALATE_AFTER - 1))
+
 render() {
   sed -e "s|__JOB_ID__|$JOB_ID|g" -e "s|__BASE_BRANCH__|$BASE|g" -e "s|__MODE__|$MODE|g" -e "s|__DEADLINE__|$DEADLINE|g" \
+    -e "s|__TIER__|$TIER|g" -e "s|__MODEL__|$MODEL|g" -e "s|__MAX_FIX__|$MAX_FIX|g" \
     "$DIR/job-template.yaml"
 }
 if [[ "$DRY" == 1 ]]; then
@@ -205,7 +231,7 @@ if [[ "$DRY" == 1 ]]; then
   if [[ -n "$BUG" ]]; then echo "# bug.tgz ($(wc -c < "$TMP/bug.tgz" | tr -d ' ') bytes):"; tar -tzf "$TMP/bug.tgz" | sed 's/^/#   /'; fi
   echo "---"
   render
-  echo "RESULT: DRY-RUN job=agent-$JOB_ID base=$BASE mode=$MODE${CHANGE:+ change=$CHANGE tasks=${SPEC_TASKS:-all}}${BUG:+ bug=$BUG}"
+  echo "RESULT: DRY-RUN job=agent-$JOB_ID base=$BASE mode=$MODE tier=$TIER model=$MODEL${CHANGE:+ change=$CHANGE tasks=${SPEC_TASKS:-all}}${BUG:+ bug=$BUG}"
   exit 0
 fi
 
@@ -223,7 +249,7 @@ kubectl delete configmap "task-$JOB_ID" --ignore-not-found >/dev/null
 kubectl create configmap "task-$JOB_ID" --from-file=task.md="$TASK_FILE" --from-literal=title.txt="$TITLE" \
   ${SPEC_ARGS[@]+"${SPEC_ARGS[@]}"} ${BUG_ARGS[@]+"${BUG_ARGS[@]}"} >/dev/null
 render | kubectl apply -f - >/dev/null
-echo "Dispatched job agent-$JOB_ID (base: $BASE, mode: $MODE${CHANGE:+, change: $CHANGE, tasks: ${SPEC_TASKS:-all}}${BUG:+, bug: $BUG})"
+echo "Dispatched job agent-$JOB_ID (base: $BASE, mode: $MODE, tier: $TIER, model: $MODEL${CHANGE:+, change: $CHANGE, tasks: ${SPEC_TASKS:-all}}${BUG:+, bug: $BUG})"
 
 if [[ "$WAIT" != 1 ]]; then
   echo "The pod has no GitHub write token: when the job is done, open its PR from this machine with"
@@ -251,6 +277,36 @@ if [[ -z "$line" ]]; then
   status="$(kubectl get job "agent-$JOB_ID" -o jsonpath='{.status.conditions[*].reason}' 2>/dev/null || true)"
   line="RESULT: FAILED reason=pod ended without a result line (job status: ${status:-unknown}); see ${LOG#$ROOT/}"
 fi
+# --- numbers of the run and the escalation fast -> strong ---
+# The last METRICS line is the one run.sh prints on exit; every value is matched whole, anything else reads as unknown
+metrics="$(grep -E '^==> METRICS ' "$LOG" | tail -n 1 || true)"
+GATE_RED=""; MUTATION=""
+[[ "$metrics" =~ \ gate_red=([0-9]{1,3})(\ |$) ]] && GATE_RED="${BASH_REMATCH[1]}"
+[[ "$metrics" =~ \ mutation=(ok|low|none)(\ |$) ]] && MUTATION="${BASH_REMATCH[1]}"
+# record_run <hidden: PASS|FAIL|SKIPPED|""> <escalated> <reason>: one row of docs/harness/runs.csv; a failure only warns
+record_run() {
+  local result="${line#RESULT: }"
+  python3 "$ROOT/.specify/scripts/runs_csv.py" append --root "$ROOT" job="$JOB_ID" change="${CHANGE:-$BUG}" \
+    task="${SPEC_TASKS:-${CHANGE:+all}}" runtime=claude tier="$TIER" model="$MODEL" gate_red="$GATE_RED" \
+    mutation="$MUTATION" hidden="$1" seconds="$SECONDS" result="${result%% *}" escalated="$2" reason="$3" \
+    pr="$(sed -nE 's/.*[[:space:]]pr=([^[:space:]]+).*/\1/p' <<<"$line")" >&2 \
+    || echo "WARN: this run is not in docs/harness/runs.csv (see above)"
+}
+# escalate <hidden> <reason>: records the fast run, then runs the same dispatch once more with strong; its RESULT is the last line
+escalate() {
+  record_run "$1" "to strong" "$2"
+  echo "ESCALATE: $JOB_ID runs again with strong: $2"
+  rc=0; bash "$DIR/dispatch.sh" "${ORIG_ARGS[@]}" --escalate "$2" || rc=$?
+  exit "$rc"
+}
+if [[ "$TIER" == fast && -z "$ESCALATE" && "$line" == "RESULT: FAILED"* ]]; then
+  # No PR for the fast branch in these two cases: the strong run starts again from the base branch
+  if [[ "$line" == *"local CI still failing"* && "${GATE_RED:-0}" -ge "$ESCALATE_AFTER" ]]; then
+    escalate "" "CI gate red $GATE_RED times"
+  elif [[ "$line" == *"review not approved"* && "$MUTATION" == low ]]; then
+    escalate "" "mutation score below the minimum"
+  fi
+fi
 # --- PR: the pod has no GitHub write token; it printed the branch as an artifact, collect.sh pushes and opens the PR ---
 # The final RESULT line is collect.sh's ("... pr=<url>"), so the hidden tests below run on that PR as before.
 if [[ "$line" == *" artifact=ready"* ]]; then
@@ -264,7 +320,9 @@ fi
 # --- hidden tests: test/private exists only on this machine (gitignored); the agents in the pod never see it ---
 # Run on the PR's branch in a temporary git worktree, one package at a time (a failing package does not make the other one skipped).
 # Prints only counts: files that do not load / failing tests / passing tests / type errors. Never test names or content;
-# the full log (test runner + typecheck) is in logs/ for the user. How to run them: the stack profile of
+# the full log (git, rsync, test runner + typecheck) and the temporary worktree are in the hidden-test log folder
+# ${XDG_STATE_HOME:-$HOME/.local/state}/ai-native-harness/hidden-test-logs/ (mode 0700), outside the repo: for the user
+# only, never read by a Claude session (guard.mjs blocks it). How to run them: the stack profile of
 # .claude/harness.json (stack.commands.install, private, privateTypecheck; the report read by stack_adapter.py).
 # >>> private_package (self-contained: .specify/scripts/test_dispatch_private.py extracts this block and sources it)
 # private_package <root with .claude/harness.json> <worktree> <package> <folder inside the package> <log>: runs the hidden
@@ -322,64 +380,122 @@ private_package() {
 # <<< private_package
 # >>> copy_private_tests (self-contained: the harness check extracts this block and sources it)
 # copy_private_tests <from root> <to root> <hidden test folder>...: copies each folder WITHOUT its _stale/ (tests
-# quarantined by private_tests.py), so vitest and typecheck:private in the worktree never see them.
+# quarantined by private_tests.py), so vitest and typecheck:private in the worktree never see them. Returns 1 as soon as
+# one folder cannot be copied (a partial copy would count fewer hidden tests and could pass).
 copy_private_tests() {
   local from="$1" to="$2" d; shift 2
   for d in "$@"; do
     [[ -d "$from/$d" ]] || continue
-    mkdir -p "$to/$d"
-    rsync -a --exclude '/_stale/' "$from/$d/" "$to/$d/"
+    mkdir -p "$to/$d" || return 1
+    rsync -a --exclude '/_stale/' "$from/$d/" "$to/$d/" || return 1
   done
 }
 # <<< copy_private_tests
+# run_private <PR url>: the hidden run; sets HIDDEN to PASS, FAIL or SKIPPED. Every failure prints one
+# "PRIVATE: SKIPPED (<reason>)" line and returns 0.
+# The PR's branch is fetched into a ref of this run only, refs/hidden-run/<job-id>.<pid> (two dispatches of the same job
+# id do not share it), and the worktree is made from that ref, never from FETCH_HEAD: dispatches run in parallel (one per
+# task) share the repo's FETCH_HEAD, so another run's
+# fetch between this fetch and the worktree add would make this run test the other branch. The hidden tests are copied
+# only into that worktree (a failed fetch or worktree add copies nothing). Traps on EXIT, INT, TERM and HUP are set
+# BEFORE mktemp makes the worktree folder; they remove every folder of this run (worktree.<job-id>.<pid>.*: the name is
+# not known yet when the traps are set), prune git's worktree list and delete the ref. The caller's own traps are put
+# back afterwards, and the EXIT trap of the caller runs from it in the meantime. INT / TERM / HUP end the script with
+# 130 / 143 / 129 after the clean-up: no PRIVATE line, and dispatch.sh prints no RESULT line after it. A normal end keeps
+# the caller's exit code.
 run_private() {
-  local pr_url="$1" branch wt plog pkg sub d private_dirs test_file_re install_argv a have=0 sum ok=1 joined parts=() install=()
+  local pr_url="$1" branch wt wt_prefix ref plog state pkg sub d private_dirs test_file_re install_argv a have=0 sum ok=1
+  local joined clean old_exit old_int old_term old_hup exit_body="" parts=() install=() t=()
+  # the PRIVATE line, and its first word in HIDDEN for the caller (no pipe or $(...): "Running ..." must show at once)
+  private_line() { HIDDEN="${1%% *}"; echo "PRIVATE: $1"; }
   # hidden test folders (areas.testPrivate of .claude/harness.json), each "<package>/<folder in the package>"
   private_dirs="$(python3 "$ROOT/.specify/scripts/harness_config.py" get areas.testPrivate --list --root "$ROOT")" \
-    || { echo "PRIVATE: SKIPPED (harness.json missing or invalid)"; return 0; }
+    || { private_line "SKIPPED (harness.json missing or invalid)"; return 0; }
   test_file_re="$(python3 "$ROOT/.specify/scripts/harness_config.py" get testFile --regex --root "$ROOT")" \
-    || { echo "PRIVATE: SKIPPED (harness.json missing or invalid)"; return 0; }
+    || { private_line "SKIPPED (harness.json missing or invalid)"; return 0; }
   for d in $private_dirs; do   # a file whose name matches stack.testFile; quarantined tests (_stale/) do not count
     [[ -n "$(find "$ROOT/$d" -path "$ROOT/$d/_stale" -prune -o -type f -print 2>/dev/null | sed 's#.*/##' \
       | grep -E "$test_file_re" | head -n 1)" ]] && have=1
   done
-  [[ "$have" == 1 ]] || { echo "PRIVATE: SKIPPED (no hidden tests on this machine)"; return 0; }
-  branch="$(gh pr view "$pr_url" --json headRefName -q .headRefName)" || { echo "PRIVATE: SKIPPED (cannot read PR branch)"; return 0; }
-  plog="$DIR/logs/$JOB_ID-private-$(date +%Y-%m-%dT%H-%M-%S).log"
-  wt="$(mktemp -d)"
-  echo "Running hidden tests on $branch -> ${plog#"$ROOT"/}"
-  git -C "$ROOT" fetch -q origin "$branch"
-  git -C "$ROOT" worktree add -q --detach "$wt" FETCH_HEAD
-  # shellcheck disable=SC2086
-  copy_private_tests "$ROOT" "$wt" $private_dirs
-  : > "$plog"
+  [[ "$have" == 1 ]] || { private_line "SKIPPED (no hidden tests on this machine)"; return 0; }
+  branch="$(gh pr view "$pr_url" --json headRefName -q .headRefName)" || { private_line "SKIPPED (cannot read PR branch)"; return 0; }
+  # the log and the worktree: outside the repo, in a folder only the user can open
+  # XDG Base Directory spec: a relative XDG_STATE_HOME is invalid and ignored; $HOME/.local/state only with an absolute
+  # HOME. No absolute folder: skip (a relative one would be made under the folder dispatch.sh runs from, the repo)
+  if [[ "${XDG_STATE_HOME:-}" == /* ]]; then state="$XDG_STATE_HOME"
+  elif [[ "${HOME:-}" == /* ]]; then state="$HOME/.local/state"
+  else private_line "SKIPPED (no absolute state folder)"; return 0
+  fi
+  state+="/ai-native-harness/hidden-test-logs"
+  (umask 077 && mkdir -p "$state" && chmod 700 "$state") 2>/dev/null \
+    || { private_line "SKIPPED (cannot create the hidden-test log folder $state)"; return 0; }
+  plog="$state/$JOB_ID-private-$(date +%Y-%m-%dT%H-%M-%S).log"
+  (umask 077 && : > "$plog") 2>/dev/null || { private_line "SKIPPED (cannot write $plog)"; return 0; }
+  # this run's ref and worktree folders (the pid tells apart two dispatches of the same job id)
+  ref="refs/hidden-run/$JOB_ID.$$"
+  wt_prefix="$state/worktree.$JOB_ID.$$."
+  # clean-up of this run, run by the traps and at the end; the caller's traps are restored at the end. Each step ends in
+  # "|| true": a trap runs under the caller's set -e. rm -rf before prune: prune drops the worktrees whose folder is gone
+  clean="rm -rf -- $(printf %q "$wt_prefix")* 2>/dev/null || true;"
+  clean+=" git -C $(printf %q "$ROOT") worktree prune >/dev/null 2>&1 || true;"
+  clean+=" git -C $(printf %q "$ROOT") update-ref -d $(printf %q "$ref") >/dev/null 2>&1 || true"
+  old_exit="$(trap -p EXIT)"; old_int="$(trap -p INT)"; old_term="$(trap -p TERM)"; old_hup="$(trap -p HUP)"
+  if [[ -n "$old_exit" ]]; then eval "t=($old_exit)"; exit_body="${t[2]}"; fi   # trap -- '<body>' EXIT
+  # shellcheck disable=SC2064   # expand now: $clean is local to this function
+  trap "$clean; ${exit_body:-:}" EXIT
+  # shellcheck disable=SC2064
+  trap "$clean; exit 130" INT
+  # shellcheck disable=SC2064
+  trap "$clean; exit 143" TERM
+  # shellcheck disable=SC2064
+  trap "$clean; exit 129" HUP
+  echo "Running hidden tests on $branch -> $plog"
   # stack.commands.install (null: no install step); exit 3 of `argv` = not set
   if install_argv="$(python3 "$ROOT/.specify/scripts/harness_config.py" argv install --root "$ROOT" 2>/dev/null)"; then
     while IFS= read -r a; do install+=("$a"); done <<<"$install_argv"
-    if ! (cd "$wt" && "${install[@]}") > "$plog" 2>&1; then
-      echo "PRIVATE: SKIPPED (${install[0]} ${install[1]:-} failed, see ${plog#"$ROOT"/})"
-      git -C "$ROOT" worktree remove --force "$wt"; return 0
+  fi
+  # every step's output goes to the log; stdout gets one PRIVATE line of counts
+  if ! wt="$(mktemp -d "${wt_prefix}XXXXXX" 2>>"$plog")"; then
+    private_line "SKIPPED (cannot create a temporary folder)"
+  elif ! git -C "$ROOT" fetch -q origin "+refs/heads/$branch:$ref" >>"$plog" 2>&1; then
+    private_line "SKIPPED (cannot fetch $branch)"
+  elif ! git -C "$ROOT" worktree add -q --detach "$wt" "$ref" >>"$plog" 2>&1; then
+    private_line "SKIPPED (cannot create a worktree of $branch)"
+  # shellcheck disable=SC2086
+  elif ! copy_private_tests "$ROOT" "$wt" $private_dirs >>"$plog" 2>&1; then
+    private_line "SKIPPED (cannot copy the hidden tests)"
+  elif [[ ${#install[@]} -gt 0 ]] && ! (cd "$wt" && "${install[@]}") >>"$plog" 2>&1; then
+    private_line "SKIPPED (${install[0]} ${install[1]:-} failed, see $plog)"
+  else
+    for d in $private_dirs; do
+      pkg="${d%%/*}"; sub="${d#*/}"
+      [[ -d "$wt/$d" ]] || continue
+      sum="$(private_package "$ROOT" "$wt" "$pkg" "$sub" "$plog")" || ok=0
+      parts+=("$pkg: $sum")
+    done
+    printf -v joined '%s; ' "${parts[@]}"; joined="${joined%; }"
+    if [[ "$ok" == 1 ]]; then
+      private_line "PASS (${joined})"
+    else
+      private_line "FAIL (${joined}) - full log is for the user only, do not pass it to an agent: $plog"
     fi
   fi
-  for d in $private_dirs; do
-    pkg="${d%%/*}"; sub="${d#*/}"
-    [[ -d "$wt/$d" ]] || continue
-    sum="$(private_package "$ROOT" "$wt" "$pkg" "$sub" "$plog")" || ok=0
-    parts+=("$pkg: $sum")
-  done
-  printf -v joined '%s; ' "${parts[@]}"; joined="${joined%; }"
-  if [[ "$ok" == 1 ]]; then
-    echo "PRIVATE: PASS (${joined})"
-  else
-    echo "PRIVATE: FAIL (${joined}) - full log is for the user only, do not pass it to an agent: ${plog#"$ROOT"/}"
-  fi
-  git -C "$ROOT" worktree remove --force "$wt"
+  eval "$clean"
+  eval "${old_exit:-trap - EXIT}"; eval "${old_int:-trap - INT}"; eval "${old_term:-trap - TERM}"
+  eval "${old_hup:-trap - HUP}"
 }
 # Runs whenever there is a PR, a draft PR too (FAILED because the review did not pass): the user needs to know whether the code is right to decide
 PR_IN_LINE="$(sed -nE 's/.*[[:space:]]pr=([^[:space:]]+).*/\1/p' <<<"$line")"
 if [[ -n "$PR_IN_LINE" && "$PRIVATE" == 1 ]]; then
-  run_private "$PR_IN_LINE" || echo "PRIVATE: SKIPPED (error while running hidden tests)"
+  # in this shell (no pipe, no $(...)): it sets HIDDEN, and its own traps and exits keep working
+  run_private "$PR_IN_LINE" || { HIDDEN=SKIPPED; echo "PRIVATE: SKIPPED (error while running hidden tests)"; }
 fi
+if [[ "$TIER" == fast && -z "$ESCALATE" && "$HIDDEN" == FAIL && "$line" == "RESULT: SUCCESS"* ]]; then
+  echo "Close $PR_IN_LINE: the strong run opens its own PR"
+  escalate "$HIDDEN" "hidden tests failed while the public tests passed"
+fi
+reason=""; [[ "$line" != *" reason="* ]] || reason="$(sed -E 's/.* reason=//; s/ pr=[^ ]+$//' <<<"$line")"
+record_run "$HIDDEN" "${ESCALATE:+from fast}" "${ESCALATE:+$ESCALATE${reason:+; }}$reason"
 
 echo "$line"
 [[ "$line" == "RESULT: SUCCESS"* ]]

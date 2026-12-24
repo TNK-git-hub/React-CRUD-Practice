@@ -4,6 +4,7 @@
 #
 # MODE=full (default), each step is a new `claude -p --agent <role>` session, with no shared context:
 #   1. PLAN    code-planner + test-planner (read-only) → /tmp/plan/*.md (outside the repo)
+#              TIER=fast: no planner sessions; each writer plans first and prints its plan, which goes into the PR body
 #   2. RED     test-writer writes tests → gate: only test/public changed, the new tests must FAIL → commit "test: ..."
 #   3. GREEN   code-writer writes the code → gate: only src changed, no code that probes the test environment,
 #              pnpm ci:local passes (at most MAX_FIX_ATTEMPTS fix rounds) → commit
@@ -49,6 +50,7 @@ ulimit -c 0
 MODE="${MODE:-full}"
 MAX_FIX_ATTEMPTS="${MAX_FIX_ATTEMPTS:-2}"
 REVIEW_ROUNDS="${REVIEW_ROUNDS:-2}"
+GATE_RED=0   # red runs of ci:local in this job; dispatch.sh reads it from the METRICS line
 MUTATION_MIN="${MUTATION_MIN:-70}"
 RED_TIMEOUT="${RED_TIMEOUT:-600}"   # seconds per package for the RED run (stack_adapter.py red --timeout)
 
@@ -101,6 +103,7 @@ export_artifact() {
 on_exit() {
   set +e
   local commits=0 draft=true reason exported=0
+  echo "==> METRICS tier=${TIER:-} gate_red=${GATE_RED:-0} mutation=${MUT_STATE:-none}"
   if [[ -n "${BASE_SHA:-}" ]] && git rev-parse --git-dir >/dev/null 2>&1; then
     commits="$(git rev-list --count "${BASE_SHA}..HEAD" 2>/dev/null || echo 0)"
   fi
@@ -185,6 +188,7 @@ Run only the tests you wrote or changed (\`pnpm --filter <package> test test/pub
 # Roles that never edit files: their tools have no Edit / Write (TOOLS_PLANNER, TOOLS_REVIEWER)
 READ_ONLY_ROLES=" code-planner test-planner code-reviewer test-critic security-reviewer "
 # run_agent <role> <output file> <prompt> <tools...>: a new session, its output saved to a file and printed in the log.
+# Every session uses the model dispatch.sh chose for the task (MODEL, from its tier).
 # Environment of that one `claude` command only (never exported, so nothing else the script runs sees it):
 #   HARNESS_CI_GATE=run.sh  half of the pod signal of stop-gate.sh / code-gate.sh (the other half is /task/task.md): they
 #                           skip their test / gate runs because ci_gate runs `ci:local` afterwards
@@ -195,7 +199,7 @@ run_agent() {
   local -a agent_env=(HARNESS_CI_GATE=run.sh)
   [[ "$READ_ONLY_ROLES" == *" ${agent} "* ]] && agent_env+=(SKIP_STOP_GATE=1)
   log "agent ${agent} starting"
-  if ! env "${agent_env[@]}" claude -p --agent "$agent" "$prompt" --allowedTools "$@" > "$out" 2>&1; then
+  if ! env "${agent_env[@]}" claude -p --model "$MODEL" --agent "$agent" "$prompt" --allowedTools "$@" > "$out" 2>&1; then
     log "agent ${agent} exited non-zero (gates below still decide)"
   fi
   sed 's/^/    | /' "$out"
@@ -342,6 +346,7 @@ ci_gate() {
       FIX_ROUNDS=$((FIX_ROUNDS + attempt))
       return 0
     fi
+    GATE_RED=$((GATE_RED + 1))
     if [[ "$MODE" == full && "$ARBITRATED" == 0 && -n "$code_out" ]] && grep -Eq '^[[:space:]]*TEST_WRONG:' "$code_out"; then
       arbitrate "$sha" "$code_out"
       if [[ "$ARB_RESULT" == TESTS_WRONG ]]; then
@@ -545,7 +550,19 @@ scenario_gate() {
 
 verdict() { { grep -Eo 'VERDICT: (APPROVE|CHANGES)' "$1" || true; } | tail -n 1 | awk '{print $2}'; }
 
+# plan_of <agent output>: the "## Plan" section a writer printed (TIER=fast), up to the next "## " heading
+plan_of() { awk '/^## Plan[[:space:]]*$/ { f = 1; next } f && /^## / { exit } f' "$1"; }
+
+# take_plan <writer> <its output> <plan file>: keeps the writer's own plan for the reviewers and the PR body; says so
+# when there is none (an empty section, or the instructions the writer was given, would mislead a reviewer)
+take_plan() {
+  plan_of "$2" > "$3"
+  grep -q '[^[:space:]]' "$3" || echo "(no plan: tier fast runs no planner, and the $1 printed no '## Plan' section)" > "$3"
+}
+
 # ---------- setup ----------
+[[ "${TIER:-}" == fast || "${TIER:-}" == strong ]] || fail "TIER must be fast or strong, got '${TIER:-}' (dispatch.sh is older than this run.sh)"
+[[ "${MODEL:-}" =~ ^[A-Za-z0-9] ]] || fail "MODEL is not set (dispatch.sh is older than this run.sh)"
 # python3: harness_config.py (the agent areas, every run) and approval.py (--change / --bug) need it
 command -v python3 >/dev/null 2>&1 || fail "python3 not found in the pod image (needed by harness_config.py and approval.py)"
 log "Trusting corporate CA (MWG TLS inspection)"
@@ -553,7 +570,8 @@ update-ca-certificates >/dev/null
 
 # No GitHub CLI in the pod: it neither pushes nor opens PRs (collect.sh on the host does)
 log "Installing Claude Code and pnpm"
-npm install -g @anthropic-ai/claude-code >/dev/null
+CLAUDE_CODE_VERSION=2.1.352   # G-22: pinned; raise it on purpose, then run one task in a pod
+npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" >/dev/null
 corepack enable
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 claude --version
@@ -773,6 +791,11 @@ else
     stage "PLAN: skipped (bug mode: the approved root cause is the code plan)"
     printf '%s\n' "$ROOT_CAUSE" > /tmp/plan/code-plan.md
     echo "Reproduction test already written and approved; add tests only if review asks" > /tmp/plan/test-plan.md
+  elif [[ "$TIER" == fast ]]; then
+    stage "PLAN: skipped (tier fast: each writer plans its own part)"
+    OWN_PLAN="(tier fast: no planner ran.) Read the spec and the related code, plan your part in a few lines, then do it.
+Put that plan in your final answer under a line that is exactly \`## Plan\`: files, cases, order."
+    printf '%s\n' "$OWN_PLAN" | tee /tmp/plan/code-plan.md > /tmp/plan/test-plan.md
   else
   stage "PLAN: code-planner + test-planner (read-only)"
   run_agent code-planner /tmp/plan/code-plan.md "Plan the production code change for this task. The code is not written yet.
@@ -819,6 +842,10 @@ ${TEST_PLAN}
 ## Rules
 ${RULES_TEST}" "${TOOLS_TEST_WRITER[@]}"
   unset SKIP_STOP_GATE
+  if [[ "$TIER" == fast ]]; then
+    take_plan test-writer /tmp/out/test.txt /tmp/plan/test-plan.md
+    TEST_PLAN="$(cat /tmp/plan/test-plan.md)"
+  fi
   assert_only "$BASE_SHA" "$TEST_RE" "test-writer"
   [[ -n "$(changed_since "$BASE_SHA")" ]] || fail "test-writer wrote no tests"
   log "RED gate: new tests must fail on the current code"
@@ -848,6 +875,10 @@ ${CODE_PLAN}
 
 ## Rules
 ${RULES_CODE}" "${TOOLS_CODE_WRITER[@]}"
+  if [[ "$TIER" == fast && -z "$BUG" ]]; then
+    take_plan code-writer /tmp/out/code.txt /tmp/plan/code-plan.md
+    CODE_PLAN="$(cat /tmp/plan/code-plan.md)"
+  fi
   [[ -n "$(changed_since "$TEST_SHA")" ]] || fail "code-writer made no changes"
   ci_gate "$TEST_SHA" /tmp/out/code.txt
   CODE_SHA="$(commit_stage "${PR_TITLE}")"
@@ -895,6 +926,7 @@ $(cat /tmp/out/code-fix.txt)
 "
     fi
     mutation_gate
+    MUT_STATE="$([[ "$MUT_OK" == 1 ]] && echo ok || echo low)"
     scenario_gate
     run_agent code-reviewer /tmp/out/code-review.txt "Review the change on this branch: \`git diff ${BASE_SHA} HEAD\` (tests were written first by another agent, then the code).
 
@@ -1052,7 +1084,7 @@ git --no-pager diff --stat "${BASE_SHA}" HEAD
 section() { echo "<details><summary>$1</summary>"; echo; echo '```'; head -c "${3:-6000}" "$2"; echo; echo '```'; echo "</details>"; echo; }
 {
   echo "## Task"; echo "${TASK}"; echo
-  echo "## Pipeline (mode: ${MODE})"
+  echo "## Pipeline (mode: ${MODE}, tier: ${TIER}, model: ${MODEL})"
   echo '```'; git --no-pager log --reverse --format='%h %s' "${BASE_SHA}..HEAD"; echo '```'
   echo "CI fix rounds: ${FIX_ROUNDS}"; echo
   if [[ "$MODE" == full ]]; then
@@ -1060,8 +1092,8 @@ section() { echo "<details><summary>$1</summary>"; echo; echo '```'; head -c "${
     if [[ -n "$BUG" ]]; then
       section "Code plan (approved root cause, bugs/${BUG}/investigation.md)" /tmp/plan/code-plan.md
     else
-      section "Code plan (code-planner)" /tmp/plan/code-plan.md
-      section "Test plan (test-planner)" /tmp/plan/test-plan.md
+      section "Code plan ($([[ "$TIER" == fast ]] && echo code-writer || echo code-planner))" /tmp/plan/code-plan.md
+      section "Test plan ($([[ "$TIER" == fast ]] && echo test-writer || echo test-planner))" /tmp/plan/test-plan.md
     fi
     strip_colors < /tmp/out/red.txt | tail -n 60 > /tmp/out/red-tail.txt
     section "RED: new tests failing before the code change" /tmp/out/red-tail.txt

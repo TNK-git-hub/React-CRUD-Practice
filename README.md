@@ -82,7 +82,7 @@ public tests = `backend/test/public`, `frontend/test/public`; e2e = `frontend/te
 | `bug-investigator` | bug flow, step d | main session | code, `bugs/<id>/`, test output | nothing; may run `pnpm --filter <pkg> test -t=<scenario ID>` | session |
 | main session | always | you | everything except `test/private` and `.env` | `bugs/<id>/`, `k8s/agents/tasks/`; never `src/` or `test/`; asked for harness files and Bash writes to `specs/` | session |
 | `run.sh` | inside the Job | the Job that `dispatch.sh` creates | the task, `specs/` (sent through a ConfigMap) | commits on branch `agent/<job-id>-<timestamp>`; checks each step's diff against the role's area | pod |
-| `dispatch.sh` | to start a pod run | you or the main session (`/dispatch-agents`) | task file / spec, `specs/`, `test/private` (here only) | ConfigMaps + Job in kind, `k8s/agents/logs/` | this machine |
+| `dispatch.sh` | to start a pod run | you or the main session (`/dispatch-agents`) | task file / spec, `specs/`, `test/private` (here only) | ConfigMaps + Job in kind, pod logs in `k8s/agents/logs/`, hidden-test logs in `${XDG_STATE_HOME:-~/.local/state}/ai-native-harness/hidden-test-logs/` (outside the repo, yours only) | this machine |
 | `collect.sh` | after the Job | `dispatch.sh` (or you) | the Job log | pushes the branch (no force), opens the PR with `gh` | this machine |
 | you | at every 🧑 box | — | everything | approvals (own terminal), hidden tests, `/spec-bootstrap`, `/spec-archive`, merges, pushes | your terminal |
 
@@ -218,15 +218,23 @@ specs/
   changes/NNN-<name>/               a change in progress:
     spec.md                           delta spec (ADDED / MODIFIED / REMOVED / RENAMED / MOVED, scenarios, ADRs, Data Model)
     plan.md                           plan with Test Strategy and Quickstart
-    tasks.md                          tasks, each listing its scenario IDs
+    tasks.md                          tasks, each listing its scenario IDs and its tier (fast | strong: which model runs it)
     checklists/                       requirements.md (/speckit-specify), edge-cases.md (/spec-edge-cases); quality.md only if /speckit-checklist is run by hand
     approval.json                     sha256 per approved gate (written only by approval.py approve)
     .approved/<gate>/                 normalized copy of what was approved (verify prints a diff against it)
   archive/NNN-<name>/               changes already merged into capabilities/
 bugs/<YYYYMMDD>-<slug>/             report.md, investigation.md, fix.md, approval.json + .approved/ (root-cause gate)
 <package>/test/private/<change>/    hidden tests (gitignored, only on your machine)
-k8s/agents/logs/                    pod logs and hidden-test logs (gitignored)
+k8s/agents/logs/                    pod logs (gitignored)
 ```
+
+Hidden-test logs are not in the repo: `dispatch.sh` writes them, and its temporary worktree, to
+`${XDG_STATE_HOME:-~/.local/state}/ai-native-harness/hidden-test-logs/` (mode 0700). They are for you only: a Claude
+session must not read them, the main session included. The guard blocks every Read, Grep and Glob that names that
+folder or resolves into it (symlinks followed), a Grep / Glob whose search root or glob prefix is a parent of it
+(`~/.local/state`, `~`, `/`), and every Bash command that names it. Remaining limit: a Bash command that builds the
+name at run time (a variable, a wildcard such as `hidden-test-l*gs`, a string put together by a script) is not caught;
+the guard is a reminder there, not a lock.
 
 ## Repo map
 
@@ -240,16 +248,20 @@ CLAUDE.md                     CODE / TEST rules, commands, base branch line
   hooks/                      guard.mjs, stop-gate.sh, code-gate.sh, lint-changed.mjs, allow_paths.py + their tests
   stacks/                     stack profiles: ts-pnpm-vitest.json, python-pytest.json
   harness.json                the agent areas + the active stack profile (one source of truth)
-  settings.json               shared permissions and the hook wiring
+  settings.json               shared permissions, the hook wiring and the default model of a session (strong of
+                              harness/tiers.yaml; change it for one session with /model)
 .specify/
   scripts/                    approval.py, spec_check.py, red_check.py, private_tests.py, next_change.py,
-                              harness_config.py, stack_adapter.py + unittests; bash/ (Spec Kit core scripts)
+                              harness_config.py, stack_adapter.py, tiers.py, runs_csv.py + unittests; bash/ (Spec Kit core scripts)
   templates/                  Spec Kit core templates; overrides/ = this harness's templates
   memory/constitution.md      project principles
   presets/                    speckit-level4/ = the one copy of our preset (replaces specify / clarify / plan); edit it
                               there, bump its version, run `python3 .specify/scripts/preset_lock.py update`, then `check`
                               (procedure and warnings: .claude/CLAUDE.md, "Editing the preset")
   presets.lock.json           hashes of the preset files and of the 3 skills rendered from it (preset_lock.py check)
+harness/tiers.yaml            which model each label (strong | fast | judge) is; read by .specify/scripts/tiers.py
+docs/harness/governance.md    the controls G-01 … G-24: where each is enforced, how it is checked, what is missing
+docs/harness/runs.csv         one row per pod run (tier, model, red gates, result), written by dispatch.sh
 k8s/agents/                   run.sh, dispatch.sh, collect.sh, watch-pr.sh, job-template.yaml, tasks/EXAMPLE.md
 ci/                           local-ci.sh (the pipeline of `pnpm ci:local`)
 .github/workflows/ci.yml      jobs ci, spec-check, red-check
@@ -308,7 +320,9 @@ The scripts' `--root` / `--config` options are for tests and `collect.sh`; see e
 **Known limits**
 
 - `guard.mjs` matches command strings and tool paths, so it cannot be complete: a shell can build a command it does not
-  recognise. **In an interactive session the hidden tests are protected only by the guard** (and the `Read` deny rules of
+  recognise. Paths are resolved first (`./x`, `../<project>/x`, absolute, `~/x`, `$PWD/x`, `$(pwd)/x`, after `cd dir`);
+  not recognised: a name built at run time (a wildcard, another variable, the code of `python -c`), a script file that
+  writes, a write to a whole parent folder (`rm -rf .`). **In an interactive session the hidden tests are protected only by the guard** (and the `Read` deny rules of
   `settings.json`); the locks above apply to the pod and to CI.
 - In the local fallback, nothing like the `run.sh` gates checks each role's diff: only the guard and your review do.
 - In the pod, commands an agent runs through Bash inherit the Claude token, and outbound network is not filtered yet.
@@ -336,7 +350,7 @@ as harness files.
 | `approval.py verify` exits 2 | a file or heading the gate hashes is missing, or `approval.json` is broken |
 | `[stop-gate] approval.py verify --bug <id> crashed` | `verify` neither answered (0 / 2) nor printed this bug's pending line first with exit 1, e.g. a syntax error or failed import in `approval.py` (Python exits 1 before `main()`). The hook blocks once and shows the first line and the end of stderr; run `python3 .specify/scripts/approval.py verify --bug <id>` yourself and fix `approval.py` or the Python install. Never edit tests for it |
 | `PRIVATE: SKIPPED (…)` | the reason is in brackets: no hidden tests on this machine, the PR branch cannot be read, the install failed, or `harness.json` is invalid. Not a pass |
-| `PRIVATE: FAIL (…)` | the log is `k8s/agents/logs/<job-id>-private-<time>.log`, **for you only**: never pass it to an agent; decide yourself. `files N of M expected, K NOT RUN`: the runner never saw K hidden test files, usually because the runner config excludes the folder (see [What your app must provide](#what-your-app-must-provide)). `…, NO TEST RAN`: every hidden test file was reported but no test passed or failed (all skipped, or the report gives no counts). Known limits: the check compares counts, not paths, so an extra file the runner collects (a `*.spec.ts`, a file reported twice) can hide a missing one; pytest keys a test by the file where the test function is defined, so tests inherited from a class in another file can give a false NOT RUN |
+| `PRIVATE: FAIL (…)` | the log is `${XDG_STATE_HOME:-~/.local/state}/ai-native-harness/hidden-test-logs/<job-id>-private-<time>.log`, outside the repo and **for you only**: open it in your own terminal, never pass it to an agent, and do not ask a Claude session to read it (the guard blocks it); decide yourself. `files N of M expected, K NOT RUN`: the runner never saw K hidden test files, usually because the runner config excludes the folder (see [What your app must provide](#what-your-app-must-provide)). `…, NO TEST RAN`: every hidden test file was reported but no test passed or failed (all skipped, or the report gives no counts). Known limits: the check compares counts, not paths, so an extra file the runner collects (a `*.spec.ts`, a file reported twice) can hide a missing one; pytest keys a test by the file where the test function is defined, so tests inherited from a class in another file can give a false NOT RUN |
 | red-check FAIL | the branch history is not test commit (failing) → code: see the printed reason, rebuild the commits in that order |
 | Pod `RESULT: FAILED reason=…` | full log in `k8s/agents/logs/<job-id>-<time>.log`; the pod stays 10 minutes (`kubectl logs job/agent-<job-id>`); with `artifact=ready` a draft PR is opened |
 | `CHECKS: TIMEOUT` | look at the run in the Actions tab (queued or stuck) |

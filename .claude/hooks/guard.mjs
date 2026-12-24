@@ -12,10 +12,16 @@
 //   per-agent exceptions: commands the agent's skill tells it to run (BASH_WRITE_EXCEPTIONS), test-writer deletes exactly one test file,
 //   code-writer rm / git mv / git restore -- exact files in the src area. Subagents do not run the spec-archive script.
 //   Main session: a Bash write into specs/ -> ask the user.
+//   Paths in a Bash command are checked as written and resolved (./x, an absolute path, $PWD/x, x after cd …: cmdPaths).
 // approval.json and .approved/ (an approval locked by hash): nobody writes them, the main session included; nobody runs
 //   `approval.py approve` through Claude (only the user, in their own terminal); anybody may run `approval.py verify`.
 //   `private_tests.py` (stale hidden tests): nobody runs it through Claude, the main session included.
 // Nobody may read <package>/test/private and .env (private-test-writer included: settings.json also denies Read).
+// Nobody (the main session included) reads the hidden-test logs of dispatch.sh (${XDG_STATE_HOME:-~/.local/state}/
+//   ai-native-harness/hidden-test-logs/: the hidden tests' output and worktree): no Read / Grep / Glob whose path,
+//   pattern or glob names that folder, resolves into it or into a parent of it, no Bash command that names it.
+//   Commit and PR text must not name it either (the Bash check sees the whole command line, -m / --body included):
+//   write the message to a file with Write and use `git commit -F <file>` (`gh pr create --body-file <file>`).
 // Except private-test-writer, nobody may write <package>/test/private.
 // Nobody (the main session included) runs test:private / typecheck:private / tsconfig.private through Claude (the output shows the tests);
 // test / typecheck commands only follow a strict allow-list (STRICT_TEST below).
@@ -224,7 +230,7 @@ const SPEC_WRITABLE = /^(specs\/changes\/|\.specify\/feature\.json$)/;
 const SPEC_SYSTEM_APPEND = /^specs\/_system\/(traceability|glossary|domain-model)\.md$/;
 // k8s/agents/tasks/ is not harness: the main session writes task files there (skill dispatch-agents)
 // i flag: it holds CLAUDE.md (capitals) and must still match after fold
-const HARNESS = /^(\.claude\/|\.github\/|ci\/|k8s\/(?!agents\/tasks\/)|CLAUDE\.md$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)|(^|\/)(package\.json|(vitest|stryker)\.config\.[cm]?[jt]s)$/i;
+const HARNESS = /^(\.claude\/|\.github\/|ci\/|harness\/|k8s\/(?!agents\/tasks\/)|CLAUDE\.md$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)|(^|\/)(package\.json|(vitest|stryker)\.config\.[cm]?[jt]s)$/i;
 
 // ---------- private-test-writer: writes hidden tests from the spec only ----------
 const PTW = "private-test-writer";
@@ -260,6 +266,88 @@ const realRelWith = (p, realpath) => {
 const realRel = (p) => {
   const r = realRelWith(p, fs.realpathSync);
   return r === null ? null : fold(r);
+};
+
+// ---------- Hidden-test logs: k8s/agents/dispatch.sh (run_private) writes the hidden tests' output and their worktree to
+// ${XDG_STATE_HOME:-$HOME/.local/state}/ai-native-harness/hidden-test-logs/, outside the repo. They are for the user only.
+// Matched on the folder's name (any form: absolute, ~, $HOME, ${XDG_STATE_HOME…}; quotes and backslashes dropped first, so
+// hidden-test-"logs" does not slip through; always case-insensitive) and, for Read / Grep / Glob, on the path after
+// resolving symlinks (hiddenLogsSearch). A Bash command that builds the name at run time (a variable, a glob, a string
+// put together by a script) is not caught: a reminder, not a lock.
+// The base folder as dispatch.sh computes it: XDG_STATE_HOME only when absolute (XDG Base Directory spec: a relative one
+// is ignored), otherwise ~/.local/state.
+const XDG_STATE = process.env.XDG_STATE_HOME || "";
+const HIDDEN_LOGS_DIR = path.join(path.isAbsolute(XDG_STATE) ? XDG_STATE : path.join(os.homedir(), ".local", "state"),
+  "ai-native-harness", "hidden-test-logs");
+const HIDDEN_LOGS_MSG = `The hidden-test logs (${HIDDEN_LOGS_DIR}/) are for the user only: they hold the output of the hidden tests. Nobody reads them through Claude, the main session included. Report dispatch.sh's PRIVATE line to the user; the user opens the log in their own terminal.`;
+const namesHiddenLogs = (s) => /hidden-test-logs/i.test(String(s || "").replace(/["'\\]/g, ""));
+// ~, ~/…, $HOME, ${HOME} at the start -> the home folder (the tools get the path as written)
+const expandHome = (p) => String(p || "").replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, () => os.homedir());
+// Absolute path after symlinks, one segment at a time as the file system walks it: each existing segment is replaced by
+// its realpath BEFORE a later ".." is applied ("link/.." is the parent of the link's target, not the folder that holds
+// the link). A segment that does not exist, or a broken symlink: kept as written (its name is still checked). Lower
+// case: the check always ignores case.
+const realAbs = (p, base = cwd) => {
+  const s = expandHome(p);
+  let cur = path.parse(cwd).root;
+  for (const seg of (path.isAbsolute(s) ? s : `${base}${path.sep}${s}`).split(/[\\/]+/)) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      cur = path.dirname(cur);
+      continue;
+    }
+    const next = path.join(cur, seg);
+    try {
+      cur = lexists(next) ? fs.realpathSync.native(next) : next;
+    } catch {
+      cur = next;
+    }
+  }
+  return cur.toLowerCase();
+};
+const within = (dir, p) => {
+  const r = path.relative(dir, p);
+  return r === "" || (r !== ".." && !r.startsWith(`..${path.sep}`) && !path.isAbsolute(r));
+};
+const HIDDEN_LOGS_REAL = realAbs(HIDDEN_LOGS_DIR);
+// a resolved path that is the folder, inside it, a parent of it (a search there walks into it), or names it
+const touchesHiddenLogs = (real) => within(HIDDEN_LOGS_REAL, real) || within(real, HIDDEN_LOGS_REAL) || namesHiddenLogs(real);
+// The folder a glob starts from: its literal prefix (before the first * ? [ {) cut back to the last "/". No wildcard:
+// the glob is a path. "a/b*" -> "a", "*.ts" -> "" (the base itself), "/x*" -> "/".
+const globDir = (g) => {
+  const s = String(g || "");
+  const i = s.search(/[*?[{]/);
+  if (i < 0) return s;
+  const j = s.slice(0, i).lastIndexOf("/");
+  return j < 0 ? "" : s.slice(0, j) || "/";
+};
+// Read / Grep / Glob: true when the call names the folder, or its target (Read: the file; Grep / Glob: the search root,
+// the working folder when no path is given) or the folder a glob starts from resolves into it, or (Grep / Glob) to a
+// parent of it (~/.local/state, ~/.local, ~, /). Grep's pattern is a regular expression, never a path: name check only.
+const hiddenLogsSearch = (tool, input) => {
+  const target = String(input.file_path || input.path || "");
+  if ([target, input.pattern, input.glob].some(namesHiddenLogs)) return true;
+  const root = realAbs(target);
+  if (tool === "Read") return within(HIDDEN_LOGS_REAL, root) || namesHiddenLogs(root);
+  if (touchesHiddenLogs(root)) return true;
+  const globs = [tool === "Glob" ? input.pattern : "", input.glob].filter((g) => g);
+  return globs.some((g) => touchesHiddenLogs(realAbs(globDir(g), path.resolve(cwd, expandHome(target)))));
+};
+// Glob pattern / Grep glob with a ".." segment (between / { , } or at an end): the glob climbs out of the folder it
+// starts from. Blocked when that folder (globDir, from the search root) is "" (a wildcard or brace comes before the "..",
+// so how far it climbs is not known here) or resolves, after symlinks, outside the project; "src/../src/**" stays
+// allowed. Every role: the hidden-test logs and the rest of the home folder are outside the project.
+const DOTDOT_SEGMENT = /(^|[\\/{,])\.\.(?=[\\/},]|$)/;
+const ROOT_REAL = realAbs(root);
+const globEscapes = (tool, input) => {
+  const base = path.resolve(cwd, expandHome(String(input.path || "")));
+  return [tool === "Glob" ? input.pattern : "", input.glob]
+    .map((g) => String(g || ""))
+    .some((g) => {
+      if (!DOTDOT_SEGMENT.test(g)) return false;
+      const d = globDir(g);
+      return d === "" || !within(ROOT_REAL, realAbs(d, base));
+    });
 };
 // True both on the literal path and after following symlinks.
 // exactCase: matched on the path NOT folded, the existing part taken with its exact case on disk (realpathSync.native):
@@ -299,7 +387,8 @@ if (["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(tool)) {
     block(`${who} may not edit ${r}. Only code-writer may edit production code.`);
   }
   if (HARNESS.test(r)) {
-    if (agent === "main" || agent === "code-writer") ask(`${who} wants to edit the harness file ${r}.`);
+    // harness/ (the model table) is the main session's only: code-writer has no reason to ask for it
+    if (agent === "main" || (agent === "code-writer" && !/^harness\//i.test(r))) ask(`${who} wants to edit the harness file ${r}.`);
     block(`${who} may not edit the harness file ${r}.`);
   }
   // Spec harness: spec-writer / planner only write the spec of the change in progress.
@@ -313,6 +402,11 @@ if (["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(tool)) {
 // ---------- Read / Grep / Glob ----------
 if (["Read", "Grep", "Glob"].includes(tool)) {
   const target = input.file_path || input.path || "";
+  // hidden-test logs: every role, the main session and private-test-writer included
+  if (hiddenLogsSearch(tool, input)) block(HIDDEN_LOGS_MSG);
+  if (globEscapes(tool, input)) {
+    block(`A glob with ".." may only climb inside the project: start it from a folder inside the project (e.g. "src/**"), not "" or a folder outside.`);
+  }
   if (agent === PTW) {
     // allow-list: only specs/ => src/, test/public/, test/private/ and every other place are blocked
     if (!target) block(`${PTW} must pass a path inside specs/ (e.g. "specs/changes/NNN-<name>").`);
@@ -338,6 +432,8 @@ if (tool === "Bash") {
   // fold: `cat …/Private/…` and `PNPM test a` do not slip past the lower-case regexes below
   const rawCmd = String(input.command || "");
   const cmd = fold(rawCmd);
+  // hidden-test logs: matched on the raw command (pcmd below drops paths outside the project), every role
+  if (namesHiddenLogs(rawCmd)) block(HIDDEN_LOGS_MSG);
 
   // ---- Text for the PATH rules (test/, test/private, src/, harness, approval.json / .approved/, specs/) ----
   // 1. Heredoc bodies fed to a command that does not run code (cat, tee, git commit -F -, …) are data: dropped.
@@ -441,6 +537,73 @@ if (tool === "Bash") {
   const HEREDOC_TEST_MSG = "Code in a heredoc mentions test/ (it may read, run or write tests). Run tests with a command of the allowed form (`pnpm [--filter " + PACKAGES.join("|") + "] test [" + PKG_TEST_DIRS.map((d) => `${d}/…`).join(" | ") + "] [-t=<scenario ID>]`); for anything else, ask the user.";
   const HEREDOC_APPROVAL_MSG = "Code in a heredoc may write approval files. Read the approval state with `python3 .specify/scripts/approval.py verify ...`; for anything else, ask the user.";
 
+  // ---- The same paths, resolved ----
+  // The regexes on pcmd below only see a path as it is written. cmdPaths works out where every word of the command points
+  // and returns it relative to the project root (folded, no "." / ".."): ./x, a/../x, ../<project>/x, an absolute path,
+  // ~/x, $PWD/x, $HOME/x, $CLAUDE_PROJECT_DIR/x, $(pwd)/x, $(git rev-parse --show-toplevel)/x, a VAR of `vars`, >x with no
+  // space, quotes inside a name, and x after `cd dir` or `git -C dir`. Words that point outside the project are left out.
+  // It is used IN ADDITION to the regexes, so it can only make a rule stricter. Not caught: a name built at run time (a
+  // glob, another variable, the code of python -c / node -e), a script file that writes, a whole parent folder (rm -rf .).
+  //   every: also bare words with no "/" that no command is known to take as a file (for rules that forbid reading)
+  const KNOWN = { ...vars, PWD: cwd, HOME: os.homedir(), CLAUDE_PROJECT_DIR: root };
+  const FILE_ARGS = /^(rm|rmdir|mv|cp|tee|touch|mkdir|chmod|truncate|sed)$/;
+  const isDir = (d) => {
+    try {
+      return fs.statSync(d).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  const cmdPaths = (dropAll, every) => {
+    const text = stripHeredocs(rawCmd, dropAll)
+      .replace(/\\\n/g, " ")
+      .replace(/>\|/g, ">").replace(/>&(?!\s*[\d-])/g, ">") // >| file, >& file: not a pipe, not a background job
+      .replace(/\$\(\s*pwd(\s+-[LP])?\s*\)|`\s*pwd(\s+-[LP])?\s*`/g, "$${PWD}")
+      .replace(/\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)|`\s*git\s+rev-parse\s+--show-toplevel\s*`/g, "$${CLAUDE_PROJECT_DIR}");
+    const bare = (s) => s.replace(/["'\\]/g, "");
+    const expand = (s) =>
+      s.replace(/\$(?:\{(\w+)\}|(\w+))/g, (all, a, b) => (Object.hasOwn(KNOWN, a || b) ? KNOWN[a || b] : all))
+        .replace(/^~(?=\/|$)/, () => os.homedir());
+    const found = new Set();
+    const add = (word, bases) => {
+      for (const base of bases) {
+        const abs = path.resolve(base, expand(word));
+        for (const q of new Set([abs, realish(abs)])) {
+          if (q === null) continue;
+          for (const top of new Set([path.resolve(root), rootReal])) {
+            const r = path.relative(fold(top), fold(q)).split(path.sep).join("/");
+            if (r && r !== ".." && !r.startsWith("../") && !path.isAbsolute(r)) found.add(r);
+          }
+        }
+      }
+    };
+    // Folders the words may be relative to. After `cd dir` only dir, when that is certain: dir exists and the command has
+    // no ( ) (a subshell ends) and no | & (a cd there does not last); otherwise the earlier folders stay possible too.
+    let bases = [cwd];
+    const certain = !/[()`]|(^|[^|])\|([^|]|$)|(^|[^&>])&([^&>]|$)/.test(text);
+    for (const piece of text.split(/&&|\|\||[;&|\n()`]/)) {
+      const cd = /^\s*(?:(?:\{|!|if|then|else|do|while|until|builtin|command)\s+)*(?:cd|pushd)\s+(?:-[LPe]+\s+|--\s+)*(\S.*?)\s*$/.exec(piece);
+      if (cd) {
+        const to = bases.map((b) => path.resolve(b, expand(bare(cd[1]))));
+        bases = [...new Set(certain && to.every(isDir) ? to : [...bases, ...to])].slice(0, 16);
+        if (every) add(".", bases);
+        continue;
+      }
+      const plain = bare(piece);
+      const c = /\s-C\s*(\S+)/.exec(plain);
+      const from = c ? [...bases, ...bases.map((b) => path.resolve(b, expand(c[1])))] : bases;
+      const split = (s) => s.split(/[\s'"=<>,]+/).filter(Boolean);
+      const quoted = [...piece.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2]).filter((s) => /\s/.test(s) && /^[~$./]/.test(s));
+      for (const w of new Set([...split(piece), ...split(plain), ...quoted])) if (every || /\/|^\./.test(w)) add(w, from);
+      // words with no "/": only where a file is expected, so that `npm ci > log` does not name the folder ci/
+      for (const m of plain.matchAll(/>+\s*([^\s<>]+)/g)) add(m[1], from);
+      const w = plain.trim().replace(/^((\w+=\S*|time|command|exec|nice|nohup|sudo|env|xargs|\{|!|if|then|else|do)\s+)+/, "").split(/\s+/);
+      const g = w[0] === "git" ? w.findIndex((a) => /^(rm|mv)$/.test(a)) : -1;
+      if (FILE_ARGS.test(path.basename(w[0])) || g > 0) for (const a of w.slice(g > 0 ? g + 1 : 1)) if (!a.startsWith("-")) add(a, from);
+    }
+    return [...found];
+  };
+
   // Drop heredoc bodies, quoted strings and harmless redirects: a commit message or a quoted string is not blocked by mistake.
   // Used for every check below, except the test/private path check (run on the raw command, so that `cat "…"` does not slip through).
   // stripHeredocs drops only the BODY: the rest of the line that opens it (`| python3`, `> path`) stays visible.
@@ -455,6 +618,8 @@ if (tool === "Bash") {
     block("Do not run hidden (private) tests through Claude (the output shows the content of the tests). The user runs `pnpm test:private` / `pnpm typecheck:private` in their own terminal.");
   }
   if (/test\/private/.test(pcmd)) block(fromCode(/test\/private/) ? HEREDOC_TEST_MSG : "Reading or running test/private through Claude is not allowed.");
+  const everyPath = cmdPaths(false, true);
+  if (everyPath.some((r) => PRIVATE.test(r))) block("Reading or running test/private through Claude is not allowed.");
   // Approval: only the user (even when the string is in quotes or after `script`, `bash -c`). approval.py verify is allowed.
   if (/approval\.py\s+approve\b/.test(cmd)) {
     block("Only the user runs this command, in their own terminal: `python3 .specify/scripts/approval.py approve …`. Agents may only run `approval.py verify`.");
@@ -598,7 +763,7 @@ if (tool === "Bash") {
   if (CONFIG_ERR && segsU.some((s) => bashWrite(s))) block(CONFIG_MSG);
 
   // A Bash write to approval.json / .approved/: blocked for every agent, the main session included (git add / commit are still allowed)
-  if (APPROVAL_REF.test(pcmd) && segsU.some((s) => bashWrite(s, false))) {
+  if ((APPROVAL_REF.test(pcmd) || everyPath.some((r) => APPROVAL_REF.test(r))) && segsU.some((s) => bashWrite(s, false))) {
     block(fromCode(APPROVAL_REF)
       ? HEREDOC_APPROVAL_MSG
       : `${who} may not write approval.json or .approved/ with Bash: only the user writes them, with approval.py approve in their own terminal.`);
@@ -626,6 +791,7 @@ if (tool === "Bash") {
   // Subagents: no file writes with Bash (an allow-list, as for Edit/Write); only the exceptions above.
   const SPEC_ARCHIVE = ".claude/skills/spec-archive/scripts/change.py";
   if (agent !== "main") {
+    if (everyPath.includes(SPEC_ARCHIVE)) block(`${who} may not run ${SPEC_ARCHIVE} (main session only, through /spec-archive).`);
     for (const seg of segsU) {
       // change.py writes specs/capabilities/: only the main session runs it (through /spec-archive)
       if (words(seg).some((t) => relCmd(t) === SPEC_ARCHIVE)) block(`${who} may not run ${SPEC_ARCHIVE} (main session only, through /spec-archive).`);
@@ -637,7 +803,9 @@ if (tool === "Bash") {
   }
 
   // Main session writes into specs/ with Bash -> ask (after the test/ and src/ block rules below)
-  const mentionsSpecs = pcmd.split(/[\s'"=<>|;&()`]+/).some((t) => t && /^specs(\/|$)/.test(relCmd(t)));
+  const writtenPaths = agent === "main" && segsU.some((s) => bashWrite(s, false)) ? cmdPaths(true, false) : [];
+  const SPECS_DIR = /^specs(\/|$)/;
+  const mentionsSpecs = pcmd.split(/[\s'"=<>|;&()`]+/).some((t) => t && SPECS_DIR.test(relCmd(t))) || writtenPaths.some((r) => SPECS_DIR.test(r));
   const mainSpecsWrite = agent === "main" && mentionsSpecs && segsU.some((s) => bashWrite(s, false));
 
   const writes = /(\bsed\s+-i|>|\brm\b|\brmdir\b|\bmv\b|\bcp\b|\btee\b|\btouch\b|\bmkdir\b|\bchmod\b|\btruncate\b|\bgit\s+(checkout|restore|rm|mv|clean)\b)/;
@@ -648,11 +816,18 @@ if (tool === "Bash") {
   if (new RegExp(`\\b(${alt(SRC_AREAS.map(fold))})\\b`).test(pcmd) && agent !== "code-writer") {
     block(`${who} may not edit production code with Bash. Only code-writer may edit it.`);
   }
+  // the same two rules on the resolved paths (writtenPaths: empty for a subagent, whose Bash writes were blocked above)
+  const inArea = (areas) => new RegExp(`^(${alt(areas.map(fold))})(\\/|$)`);
+  if (writtenPaths.some((r) => inArea(PACKAGES.map((p) => `${p}/test`)).test(r))) block("Editing / creating / deleting files in test/ with Bash is not allowed.");
+  if (writtenPaths.some((r) => inArea(SRC_AREAS).test(r))) block(`${who} may not edit production code with Bash. Only code-writer may edit it.`);
   if (mainSpecsWrite) ask("The main session wants to write to specs/ with Bash.");
   // i flag: CLAUDE.md must match after fold too
-  if (/(^|[\s'"=])(\.claude\/|\.github\/|ci\/|k8s\/(?!agents\/(tasks|logs)\/)|CLAUDE\.md)/i.test(pcmd)) {
+  if (/(^|[\s'"=])(\.claude\/|\.github\/|ci\/|harness\/|k8s\/(?!agents\/(tasks|logs)\/)|CLAUDE\.md)/i.test(pcmd)) {
     if (agent === "main") ask("The main session wants to edit a harness file with Bash.");
     block(`${who} may not edit harness files.`);
+  }
+  if (writtenPaths.some((r) => /^((\.claude|\.github|ci|harness)(\/|$)|k8s(\/(?!agents\/(tasks|logs)(\/|$))|$)|claude\.md$)/i.test(r))) {
+    ask("The main session wants to edit a harness file with Bash.");
   }
   allow();
 }

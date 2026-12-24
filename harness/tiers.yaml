@@ -1,0 +1,21 @@
+# Which model each step of the harness uses. Read by .specify/scripts/tiers.py (the host's dispatch.sh and the tests);
+# changing a model = edit this file only. Format: a strict YAML subset, `key: value` and one level of nesting.
+backend: subscription        # subscription (Claude Code + Claude plan) | gateway (k8s/gateway, needs API keys)
+escalate_after: 2            # red CI gates of a `fast` task before it is run again with `strong`
+
+subscription:                # label -> model name of Claude Code (use a full model name to compare runs over time)
+  strong: opus
+  fast: sonnet
+  judge: opus                # same vendor as the coder for now: control G-21 is not met until backend is gateway
+
+gateway:                     # label -> alias of the gateway (k8s/gateway/config.yaml)
+  strong: strong
+  fast: fast
+  judge: judge
+
+steps:                       # fixed labels of the interactive steps; a code task has its own `tier:` in tasks.md
+  main-session: strong       # `model` of .claude/settings.json; the others: `model:` of .claude/agents/<name>.md
+  spec-writer: strong
+  planner: strong
+  bug-investigator: strong
+  private-test-writer: judge

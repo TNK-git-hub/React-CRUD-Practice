@@ -261,6 +261,16 @@ class ApprovalTest(unittest.TestCase):
         self.assertIn("gate plan changed since approval", out)
         self.assertIn("+- [ ] T001 Endpoint and UI", out)
 
+    def test_changing_a_tier_reopens_the_plan_gate(self) -> None:
+        # bug caught: a task moved to the cheaper model after the user approved the plan
+        path = f"specs/changes/{CHANGE}/tasks.md"
+        self.write(path, TASKS.rstrip("\n") + " — tier: strong (permission rule)\n")
+        self.approve_change("spec")
+        self.approve_change("plan")
+        self.assertEqual(self.verify("--change", CHANGE, "--gate", "plan")[0], 0)
+        self.edit(path, "tier: strong", "tier: fast")
+        self.assertEqual(self.verify("--change", CHANGE, "--gate", "plan")[0], 1)
+
     def test_plan_gate_changes_with_plan_md(self) -> None:
         self.approve_change("spec")
         self.approve_change("plan")

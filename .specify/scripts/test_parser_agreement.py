@@ -275,13 +275,13 @@ TASKS = """\
 
 ## Phase 1: Setup
 
-- [ ] T001 Add the `renewals` column to `loans` (004-ADR-1) — Scenarios: —
+- [ ] T001 Add the `renewals` column to `loans` (004-ADR-1) — Scenarios: — — tier: fast (1 file)
 
 ## Phase 2: User Story 1 - Renew a loan (Priority: P1)
 
-- [ ] T002 [US1] Implement `POST /api/loans/{id}/renewals` — Scenarios: LIB-007-S1, LIB-007-S2
-- [ ] T003 [P] [US1] Deny renewals of another member's loan ("Not your loan") — Scenarios: LIB-007-S3
-- [x] T004 [US1] Show "Renouvellements" on the loans page — Scenarios: LIB-002-S1
+- [ ] T002 [US1] Implement `POST /api/loans/{id}/renewals` — Scenarios: LIB-007-S1, LIB-007-S2 — tier: fast (1 file)
+- [ ] T003 [P] [US1] Deny renewals of another member's loan ("Not your loan") — Scenarios: LIB-007-S3 — tier: fast (1 file)
+- [x] T004 [US1] Show "Renouvellements" on the loans page — Scenarios: LIB-002-S1 — tier: fast (1 file)
 
 ## Notes
 
@@ -371,6 +371,8 @@ class Repo:
             self.write(rel, text)
         (root / "bin/kubectl").chmod(0o755)
         shutil.copy(REPO / ".claude/harness.json", root / ".claude/harness.json")
+        (root / "harness").mkdir()
+        shutil.copy(REPO / "harness/tiers.yaml", root / "harness/tiers.yaml")
         (root / ".specify/scripts").mkdir(parents=True, exist_ok=True)
         for py in HERE.glob("*.py"):
             if not py.name.startswith("test_"):
@@ -480,9 +482,9 @@ class ParserAgreementTest(unittest.TestCase):
         code, out, err = self.repo.change_py("status", "--change", CHANGE)
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["open_tasks"], [
-            "- [ ] T001 Add the `renewals` column to `loans` (004-ADR-1) — Scenarios: —",
-            "- [ ] T002 [US1] Implement `POST /api/loans/{id}/renewals` — Scenarios: LIB-007-S1, LIB-007-S2",
-            "- [ ] T003 [P] [US1] Deny renewals of another member's loan (\"Not your loan\") — Scenarios: LIB-007-S3",
+            "- [ ] T001 Add the `renewals` column to `loans` (004-ADR-1) — Scenarios: — — tier: fast (1 file)",
+            "- [ ] T002 [US1] Implement `POST /api/loans/{id}/renewals` — Scenarios: LIB-007-S1, LIB-007-S2 — tier: fast (1 file)",
+            "- [ ] T003 [P] [US1] Deny renewals of another member's loan (\"Not your loan\") — Scenarios: LIB-007-S3 — tier: fast (1 file)",
         ])
 
     @unittest.skipUnless(HAS_BASH, "bash not found")
@@ -556,7 +558,7 @@ class ParserAgreementTest(unittest.TestCase):
 
     @unittest.skipUnless(HAS_BASH, "bash not found")
     def test_E_scenario_id_look_alike_on_a_task_line_is_refused(self) -> None:
-        self.repo.edit(TASKS_REL, "Scenarios: LIB-007-S3\n", "Scenarios: XLIBRARY-007-S3\n")
+        self.repo.edit(TASKS_REL, "Scenarios: LIB-007-S3 —", "Scenarios: XLIBRARY-007-S3 —")
         self.assert_refused_by_spec_check("tasks.md")
         self.assert_refused_by_dispatch("--change", CHANGE, "--tasks", "T003")
 

@@ -26,6 +26,7 @@ Infrastructure details and the anti-reward-hacking gates: `k8s/agents/README.md`
   `run.sh` appends a `## Spec` section (the assigned tasks, scenario IDs, the files each role must read) to the task of every agent.
 - Split the work by the task IDs of `tasks.md`: only `[P]` tasks that touch different files may be dispatched in parallel.
 - The task file may be `-` (generated) or a hand-written file that only adds constraints (Files you may change, Out of scope).
+- The model comes from the `tier:` of the tasks (approved with the plan). Do not mix `fast` and `strong` tasks in one dispatch: all of them would run with `strong`. Never edit a tier yourself.
 - Do not edit `specs/`. If the PR has a "Spec problems" section, tell the user to go back to the spec harness; do not fix the spec yourself.
 
 ## 1c. A bug whose root cause is approved (`bugs/<id>/`, skill bug-fix-flow)
@@ -49,14 +50,16 @@ Create `k8s/agents/tasks/<job-id>.md` from the sample `k8s/agents/tasks/EXAMPLE.
 ## 3. Dispatch
 - Preview: `bash k8s/agents/dispatch.sh <job-id> k8s/agents/tasks/<job-id>.md --title "<PR title>" [--mode code-only] --dry-run`
 - Real run: drop `--dry-run`. With several tasks, run them in parallel (one background Bash command per task), then wait for all of them. Mode full takes about 20–60 minutes per task.
-- Read the last line: `RESULT: SUCCESS pr=<url>` or `RESULT: FAILED reason=...`. On failure read the log in `k8s/agents/logs/<job-id>-*.log` (the `==> ... =====` lines show the step it was in, the last `==>` line shows the step that broke).
+- Read the last line: `RESULT: SUCCESS pr=<url>` or `RESULT: FAILED reason=...`. A run stopped by INT / TERM / HUP (Ctrl-C, `kill`, a closed terminal) during the hidden tests ends with exit 130 / 143 / 129 after removing its temporary worktree: there is then no `PRIVATE:` line and no `RESULT` line. Tell the user the run was stopped; do not read that as a pass or a failure. On failure read the pod log, the one file `k8s/agents/logs/<job-id>-<time>.log` that the `Following pod ... ->` line names (the `==> ... =====` lines show the step it was in, the last `==>` line shows the step that broke).
 - `FAILED reason=review not approved ... pr=<url>`: a draft PR was opened with the review report (hidden tests still run on the draft PR). Tell the user; do not dispatch again yourself.
 - The `PRIVATE:` line (hidden tests, run on the local machine), of the form
   `PRIVATE: PASS|FAIL (backend: files N, load errors N, tests N fail / N pass, type errors N; frontend: ...)` or `PRIVATE: SKIPPED (<reason>)`.
   When the runner saw fewer hidden test files than the folder holds, a package reads `files N of M expected, K NOT RUN, ...`: that is a FAIL, not a pass (usually a runner config that excludes the folder).
   - `PASS` (every package: every hidden test file run, load errors 0, tests 0 fail, type errors 0) → go on to step 4.
   - `SKIPPED` → **not a pass**: tell the user the reason in brackets (no hidden tests yet, the PR branch could not be read, pnpm install failed...). Still do step 4, but do not report the task as passed until the user decides.
-  - `FAIL`, even when only `type errors` > 0 → **not a pass**: tell the user, with the log path. **Do not read that log, and do not put its content or test names into a fix task**: showing hidden tests to an agent defeats their purpose (catching code tailored to the public tests).
+  - `FAIL`, even when only `type errors` > 0 → **not a pass**: tell the user, with the log path (the hidden-test log, outside the repo; the guard blocks reading it). **Do not read that log, and do not put its content or test names into a fix task**: showing hidden tests to an agent defeats their purpose (catching code tailored to the public tests).
+
+- An `ESCALATE:` line: the `fast` run was not good enough and `dispatch.sh` started the job again with `strong` by itself. Wait for the last `RESULT` line, and do not dispatch it a second time. If a line `Close <pr>` was printed, tell the user to close that PR.
 
 ## 4. Watch GitHub Actions
 - For each PR: `bash k8s/agents/watch-pr.sh <pr-url>`.
