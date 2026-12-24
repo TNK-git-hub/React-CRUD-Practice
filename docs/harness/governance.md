@@ -26,11 +26,11 @@ Order of work: G-12, G-09, G-11, G-05, G-14, G-24, G-18, G-03, G-04.
 | G-13 | Isolation | The pod holds only a virtual key | k8s Secret | none | todo | The pod holds `CLAUDE_CODE_OAUTH_TOKEN`; `dispatch.sh` refuses `backend: gateway` until this is done |
 | G-14 | Isolation | Limits on CPU, memory and time | `k8s/agents/job-template.yaml` | none | partial | Memory and time are limited, CPU is not |
 | G-15 | Audit | Log of every model call: key, alias, model, tokens, cost | Gateway | `k8s/gateway/check.sh`, alias step (needs the cluster) | partial | Pod calls on the subscription do not go through it |
-| G-16 | Audit | Session logs kept for a limited time, never committed | `.gitignore` | none | partial | Nothing deletes old files of `k8s/agents/logs/` |
+| G-16 | Audit | Session logs kept for a limited time, never committed | `.gitignore`; hidden-test logs outside the repo, mode 0700 (`dispatch.sh`) | `.specify/scripts/test_dispatch_hidden.py` (hidden-test logs only) | partial | Nothing deletes old files of `k8s/agents/logs/` or of the hidden-test log folder |
 | G-17 | Audit | Who approved what | `approval.json` + the PR | none | met | — |
 | G-18 | Data | Code goes only to allowed vendors | Gateway (vendor list) | none | todo | Waits for API keys; every vendor is allowed for now (answer of 2026-12-04) |
 | G-19 | Data | Agents cannot read `.env` and secret files | `.claude/hooks/guard.mjs` | `.claude/hooks/guard-cases.mjs` | partial | Guard only; file permissions come with G-09 |
-| G-20 | Quality | Hidden tests, mutation score, `spec_check`, CI | Gates + CI | `.specify/scripts/test_dispatch_private.py`, `.specify/scripts/test_spec_check.py` | met | — |
+| G-20 | Quality | Hidden tests, mutation score, `spec_check`, CI | Gates + CI | `.specify/scripts/test_dispatch_private.py`, `.specify/scripts/test_dispatch_hidden.py`, `.specify/scripts/test_spec_check.py` | met | — |
 | G-21 | Quality | The judge is another vendor than the coder | Gateway (`judge`) | none | todo | `judge` is a Claude model until `backend: gateway` |
 | G-22 | Supply chain | Pinned versions of runtime, gateway, images, actions | This repository | `.specify/scripts/test_governance.py` | partial | Debian packages, the runner image of GitHub and the Node / Python patch version of `ci.yml` (`node-version: 22`, `python-version: "3.12"`) are not pinned |
 | G-23 | Supply chain | Agents install no package or plugin outside the plan | `k8s/agents/run.sh` (`--allowedTools`), area gates | `.specify/scripts/test_stack_commands.py` | partial | No test that tries an install on a live session |

@@ -82,7 +82,7 @@ public tests = `backend/test/public`, `frontend/test/public`; e2e = `frontend/te
 | `bug-investigator` | bug flow, step d | main session | code, `bugs/<id>/`, test output | nothing; may run `pnpm --filter <pkg> test -t=<scenario ID>` | session |
 | main session | always | you | everything except `test/private` and `.env` | `bugs/<id>/`, `k8s/agents/tasks/`; never `src/` or `test/`; asked for harness files and Bash writes to `specs/` | session |
 | `run.sh` | inside the Job | the Job that `dispatch.sh` creates | the task, `specs/` (sent through a ConfigMap) | commits on branch `agent/<job-id>-<timestamp>`; checks each step's diff against the role's area | pod |
-| `dispatch.sh` | to start a pod run | you or the main session (`/dispatch-agents`) | task file / spec, `specs/`, `test/private` (here only) | ConfigMaps + Job in kind, `k8s/agents/logs/` | this machine |
+| `dispatch.sh` | to start a pod run | you or the main session (`/dispatch-agents`) | task file / spec, `specs/`, `test/private` (here only) | ConfigMaps + Job in kind, pod logs in `k8s/agents/logs/`, hidden-test logs in `${XDG_STATE_HOME:-~/.local/state}/ai-native-harness/hidden-test-logs/` (outside the repo, yours only) | this machine |
 | `collect.sh` | after the Job | `dispatch.sh` (or you) | the Job log | pushes the branch (no force), opens the PR with `gh` | this machine |
 | you | at every 🧑 box | — | everything | approvals (own terminal), hidden tests, `/spec-bootstrap`, `/spec-archive`, merges, pushes | your terminal |
 
@@ -225,8 +225,16 @@ specs/
   archive/NNN-<name>/               changes already merged into capabilities/
 bugs/<YYYYMMDD>-<slug>/             report.md, investigation.md, fix.md, approval.json + .approved/ (root-cause gate)
 <package>/test/private/<change>/    hidden tests (gitignored, only on your machine)
-k8s/agents/logs/                    pod logs and hidden-test logs (gitignored)
+k8s/agents/logs/                    pod logs (gitignored)
 ```
+
+Hidden-test logs are not in the repo: `dispatch.sh` writes them, and its temporary worktree, to
+`${XDG_STATE_HOME:-~/.local/state}/ai-native-harness/hidden-test-logs/` (mode 0700). They are for you only: a Claude
+session must not read them, the main session included. The guard blocks every Read, Grep and Glob that names that
+folder or resolves into it (symlinks followed), a Grep / Glob whose search root or glob prefix is a parent of it
+(`~/.local/state`, `~`, `/`), and every Bash command that names it. Remaining limit: a Bash command that builds the
+name at run time (a variable, a wildcard such as `hidden-test-l*gs`, a string put together by a script) is not caught;
+the guard is a reminder there, not a lock.
 
 ## Repo map
 
@@ -340,7 +348,7 @@ as harness files.
 | `approval.py verify` exits 2 | a file or heading the gate hashes is missing, or `approval.json` is broken |
 | `[stop-gate] approval.py verify --bug <id> crashed` | `verify` neither answered (0 / 2) nor printed this bug's pending line first with exit 1, e.g. a syntax error or failed import in `approval.py` (Python exits 1 before `main()`). The hook blocks once and shows the first line and the end of stderr; run `python3 .specify/scripts/approval.py verify --bug <id>` yourself and fix `approval.py` or the Python install. Never edit tests for it |
 | `PRIVATE: SKIPPED (…)` | the reason is in brackets: no hidden tests on this machine, the PR branch cannot be read, the install failed, or `harness.json` is invalid. Not a pass |
-| `PRIVATE: FAIL (…)` | the log is `k8s/agents/logs/<job-id>-private-<time>.log`, **for you only**: never pass it to an agent; decide yourself. `files N of M expected, K NOT RUN`: the runner never saw K hidden test files, usually because the runner config excludes the folder (see [What your app must provide](#what-your-app-must-provide)). `…, NO TEST RAN`: every hidden test file was reported but no test passed or failed (all skipped, or the report gives no counts). Known limits: the check compares counts, not paths, so an extra file the runner collects (a `*.spec.ts`, a file reported twice) can hide a missing one; pytest keys a test by the file where the test function is defined, so tests inherited from a class in another file can give a false NOT RUN |
+| `PRIVATE: FAIL (…)` | the log is `${XDG_STATE_HOME:-~/.local/state}/ai-native-harness/hidden-test-logs/<job-id>-private-<time>.log`, outside the repo and **for you only**: open it in your own terminal, never pass it to an agent, and do not ask a Claude session to read it (the guard blocks it); decide yourself. `files N of M expected, K NOT RUN`: the runner never saw K hidden test files, usually because the runner config excludes the folder (see [What your app must provide](#what-your-app-must-provide)). `…, NO TEST RAN`: every hidden test file was reported but no test passed or failed (all skipped, or the report gives no counts). Known limits: the check compares counts, not paths, so an extra file the runner collects (a `*.spec.ts`, a file reported twice) can hide a missing one; pytest keys a test by the file where the test function is defined, so tests inherited from a class in another file can give a false NOT RUN |
 | red-check FAIL | the branch history is not test commit (failing) → code: see the printed reason, rebuild the commits in that order |
 | Pod `RESULT: FAILED reason=…` | full log in `k8s/agents/logs/<job-id>-<time>.log`; the pod stays 10 minutes (`kubectl logs job/agent-<job-id>`); with `artifact=ready` a draft PR is opened |
 | `CHECKS: TIMEOUT` | look at the run in the Actions tab (queued or stuck) |

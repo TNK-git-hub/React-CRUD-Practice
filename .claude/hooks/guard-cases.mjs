@@ -99,6 +99,31 @@ for (const [r, testFile] of [[ALT_ROOT, String.raw`\.test\.ts$|\.spec\.ts$`], [G
   fs.mkdirSync(path.join(r, "backend/test/public"), { recursive: true });
   fs.writeFileSync(path.join(r, ".claude/harness.json"), withStack((s) => { s.testFile = testFile; }));
 }
+// Hidden-test logs of dispatch.sh: the guard's folder is ${XDG_STATE_HOME:-~/.local/state}/ai-native-harness/
+// hidden-test-logs. LOGS = that folder under the environment the cases run in (named, never created or read here);
+// STATE_TMP = a temporary XDG_STATE_HOME that holds the folder for real, with a symlink to it from the fake project
+const LOGS_NAME = ["hidden", "test", "logs"].join("-");
+const LOGS_TAIL = `.local/state/ai-native-harness/${LOGS_NAME}`;
+// a relative XDG_STATE_HOME is ignored (XDG Base Directory spec), by dispatch.sh and the guard alike
+const RUN_XDG = process.env.XDG_STATE_HOME || "";
+const LOGS = path.join(path.isAbsolute(RUN_XDG) ? RUN_XDG : path.join(os.homedir(), ".local", "state"), "ai-native-harness", LOGS_NAME);
+// a relative XDG_STATE_HOME: the folder is the one under ~/.local/state, never <project>/rel-state/…
+const REL_XDG = { env: { XDG_STATE_HOME: "rel-state" } };
+const STATE_TMP = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "guard-state-")));
+fs.mkdirSync(path.join(STATE_TMP, "ai-native-harness", LOGS_NAME), { recursive: true });
+fs.writeFileSync(path.join(STATE_TMP, "ai-native-harness", LOGS_NAME, "job-private-1.log"), "x");
+fs.symlinkSync(path.join(STATE_TMP, "ai-native-harness", LOGS_NAME), path.join(FAKE, "logs-link"));
+fs.symlinkSync(path.join(STATE_TMP, "ai-native-harness"), path.join(FAKE, "state-link"));
+const IN_STATE_TMP = { env: { XDG_STATE_HOME: STATE_TMP } };
+// A folder of that name somewhere else (not the guard's folder in any environment), reached through a symlink in the
+// fake project: blocked on the name of the resolved path
+fs.mkdirSync(path.join(OUTSIDE, "elsewhere", "ai-native-harness", LOGS_NAME), { recursive: true });
+fs.writeFileSync(path.join(OUTSIDE, "elsewhere", "ai-native-harness", LOGS_NAME, "x.log"), "x");
+fs.symlinkSync(path.join(OUTSIDE, "elsewhere", "ai-native-harness", LOGS_NAME), path.join(FAKE, "other-logs-link"));
+// LOGS with the last letters of its name replaced by a wildcard: the name never appears whole
+const LOGS_WILD = `${LOGS.slice(0, -3)}*gs`;
+const LOGS_PARENT = path.dirname(LOGS); // …/ai-native-harness
+const HOME = os.homedir();
 // File system of the temp dir ignores case (default on macOS, Windows)?
 const CASE_INSENSITIVE_FS = fs.existsSync(path.join(FAKE, "SPECS"));
 
@@ -430,6 +455,113 @@ const cases = [
   ["test-writer", "Bash", { command: "rm backend/src/a.spec.ts" }, B, "testFile (a|b)$: test-writer rm a src file", { root: GROUP_ROOT }],
   ["test-writer", "Bash", { command: "rm backend/test/public/a.spec.ts" }, A, "testFile (a|b)$: test-writer rm one test file", { root: GROUP_ROOT }],
   ["test-writer", "Bash", { command: "rm backend/test/public/a.test.ts" }, B, "testFile ending in \\$: no crash, a file without the literal $ is not a test file", { root: ESC_ROOT }],
+  // ---- hidden-test logs of dispatch.sh: nobody reads them, every role (main included), every form of the path ----
+  ...["main", "code-writer", "test-writer", "code-reviewer", "bug-investigator", PTW].flatMap((who) => [
+    [who, "Read", { file_path: `${LOGS}/job-private-2026-01-02T03-04-05.log` }, B, `${who} Read hidden-test log (absolute)`],
+    [who, "Read", { file_path: `~/${LOGS_TAIL}/job-private-1.log` }, B, `${who} Read hidden-test log (~)`],
+    [who, "Read", { file_path: `$HOME/${LOGS_TAIL}/job-private-1.log` }, B, `${who} Read hidden-test log ($HOME)`],
+    [who, "Read", { file_path: `${LOGS}/worktree.Ab12Cd/backend/test/x/a.test.ts` }, B, `${who} Read a file of the hidden-run worktree`],
+    [who, "Grep", { pattern: "FAIL", path: LOGS }, B, `${who} Grep path = hidden-test logs (absolute)`],
+    [who, "Grep", { pattern: "FAIL", path: `~/${LOGS_TAIL}` }, B, `${who} Grep path = hidden-test logs (~)`],
+    [who, "Grep", { pattern: "FAIL", path: "specs", glob: `**/${LOGS_NAME}/**` }, B, `${who} Grep glob names hidden-test logs`],
+    [who, "Grep", { pattern: LOGS_NAME, path: "specs" }, B, `${who} Grep pattern names hidden-test logs`],
+    [who, "Glob", { pattern: `${LOGS}/*.log` }, B, `${who} Glob pattern = hidden-test logs (absolute)`],
+    [who, "Glob", { pattern: `~/${LOGS_TAIL}/*.log` }, B, `${who} Glob pattern = hidden-test logs (~)`],
+    [who, "Glob", { pattern: "*.log", path: LOGS }, B, `${who} Glob path = hidden-test logs`],
+    [who, "Read", { file_path: "logs-link/job-private-1.log" }, B, `${who} Read hidden-test log through a symlink in the project`, IN_STATE_TMP],
+    [who, "Grep", { pattern: "x", path: "logs-link" }, B, `${who} Grep through a symlink to the hidden-test logs`, IN_STATE_TMP],
+    [who, "Read", { file_path: `${STATE_TMP}/ai-native-harness/${LOGS_NAME.toUpperCase()}/job-private-1.log` }, B, `${who} Read hidden-test logs in capitals`, IN_STATE_TMP],
+    // a) the literal prefix of a glob (before the first * ? [ {) resolves into the folder or to a parent of it
+    [who, "Glob", { pattern: `${LOGS_WILD}/*.log` }, B, `${who} Glob pattern hidden-test-l*gs (absolute, name never whole)`],
+    [who, "Glob", { pattern: `~/.local/state/ai-native-harness/${LOGS_NAME.slice(0, -3)}*gs/*.log` }, B, `${who} Glob pattern ~/…/hidden-test-l*gs`],
+    [who, "Glob", { pattern: `${LOGS_PARENT}/*/*.log` }, B, `${who} Glob pattern from the folder's parent (absolute)`],
+    [who, "Glob", { pattern: "~/.local/st{ate,x}/**/*.log" }, B, `${who} Glob pattern from ~/.local (brace)`],
+    [who, "Glob", { pattern: "~/**/*.log" }, B, `${who} Glob pattern from ~`],
+    [who, "Glob", { pattern: `${HOME}/**/*.log` }, B, `${who} Glob pattern from the home folder (absolute)`],
+    [who, "Glob", { pattern: "/**/*.log" }, B, `${who} Glob pattern from /`],
+    [who, "Glob", { pattern: `${LOGS}/job-[0-9]*.log` }, B, `${who} Glob pattern inside the folder ([ wildcard)`],
+    [who, "Grep", { pattern: "FAIL", path: "specs", glob: `${LOGS_WILD}/**` }, B, `${who} Grep glob hidden-test-l*gs (absolute)`],
+    [who, "Grep", { pattern: "FAIL", path: "specs", glob: `${LOGS_PARENT}/**` }, B, `${who} Grep glob from the folder's parent`],
+    // b) the search root (Grep / Glob path) is a parent of the folder
+    [who, "Grep", { pattern: "FAIL", path: "~/.local/state" }, B, `${who} Grep path ~/.local/state`],
+    [who, "Grep", { pattern: "FAIL", path: "~/.local" }, B, `${who} Grep path ~/.local`],
+    [who, "Grep", { pattern: "FAIL", path: "~" }, B, `${who} Grep path ~`],
+    [who, "Grep", { pattern: "FAIL", path: HOME }, B, `${who} Grep path = the home folder (absolute)`],
+    [who, "Grep", { pattern: "FAIL", path: "/" }, B, `${who} Grep path /`],
+    [who, "Grep", { pattern: "FAIL", path: LOGS_PARENT, glob: "*.log" }, B, `${who} Grep path = the folder's parent`],
+    [who, "Glob", { pattern: "**/*.log", path: "~/.local/state" }, B, `${who} Glob path ~/.local/state`],
+    [who, "Glob", { pattern: "**/*.log", path: "~" }, B, `${who} Glob path ~`],
+    [who, "Glob", { pattern: "**/*.log", path: "/" }, B, `${who} Glob path /`],
+    [who, "Grep", { pattern: "x", path: "state-link" }, B, `${who} Grep a parent of the folder through a symlink`, IN_STATE_TMP],
+    [who, "Glob", { pattern: "state-link/*/*.log" }, B, `${who} Glob from a parent of the folder through a symlink`, IN_STATE_TMP],
+    // c) the resolved (realpath) target names the folder: a folder of that name elsewhere, through a symlink
+    [who, "Read", { file_path: "other-logs-link/x.log" }, B, `${who} Read through a symlink to a folder of that name elsewhere`],
+    [who, "Grep", { pattern: "x", path: "other-logs-link" }, B, `${who} Grep through a symlink to a folder of that name elsewhere`],
+    [who, "Glob", { pattern: "*.log", path: "other-logs-link" }, B, `${who} Glob path through a symlink to a folder of that name elsewhere`],
+    [who, "Glob", { pattern: "other-logs-link/*.log" }, B, `${who} Glob pattern through a symlink to a folder of that name elsewhere`],
+  ]),
+  // searches inside the project (and Read of a file anywhere that is not in the folder) stay allowed
+  ...["main", "code-reviewer", "bug-investigator"].flatMap((who) => [
+    [who, "Grep", { pattern: "x", path: "specs" }, A, `${who} Grep inside the project (still allowed)`],
+    [who, "Grep", { pattern: "x" }, A, `${who} Grep with no path = the project (still allowed)`],
+    [who, "Grep", { pattern: "/api/", path: "backend" }, A, `${who} Grep regex that looks like an absolute path (still allowed)`],
+    [who, "Grep", { pattern: "x", path: "backend", glob: "*.ts" }, A, `${who} Grep glob *.ts inside the project (still allowed)`],
+    [who, "Grep", { pattern: "x", path: "backend", glob: "**/*.{ts,tsx}" }, A, `${who} Grep glob with braces inside the project (still allowed)`],
+    [who, "Glob", { pattern: "**/*.ts" }, A, `${who} Glob relative **/*.ts (still allowed)`],
+    [who, "Glob", { pattern: "specs/**/*.md" }, A, `${who} Glob specs/**/*.md (still allowed)`],
+    [who, "Glob", { pattern: "**/*.ts", path: "backend" }, A, `${who} Glob **/*.ts with path backend (still allowed)`],
+    [who, "Glob", { pattern: `${FAKE}/specs/**/*.md` }, A, `${who} Glob absolute pattern inside the project (still allowed)`],
+    [who, "Read", { file_path: "README.md" }, A, `${who} Read README.md (still allowed)`],
+    [who, "Read", { file_path: "~/.local/state/other-tool/state.json" }, A, `${who} Read a file in ~/.local/state outside the folder (still allowed)`],
+    [who, "Grep", { pattern: "x", path: "specs" }, A, `${who} Grep inside the project with XDG_STATE_HOME set (still allowed)`, IN_STATE_TMP],
+    [who, "Glob", { pattern: "**/*.ts" }, A, `${who} Glob **/*.ts with XDG_STATE_HOME set (still allowed)`, IN_STATE_TMP],
+  ]),
+  ...["main", "code-writer", "test-writer", "code-reviewer", "bug-investigator"].flatMap((who) => [
+    [who, "Bash", { command: `cat ${LOGS}/job-private-1.log` }, B, `${who} Bash cat hidden-test log (absolute)`],
+    [who, "Bash", { command: `cat ~/${LOGS_TAIL}/job-private-1.log` }, B, `${who} Bash cat hidden-test log (~)`],
+    [who, "Bash", { command: `cat "$HOME/${LOGS_TAIL}/job-private-1.log"` }, B, `${who} Bash cat hidden-test log ("$HOME")`],
+    [who, "Bash", { command: `tail -50 \${XDG_STATE_HOME:-$HOME/.local/state}/ai-native-harness/${LOGS_NAME}/job-private-1.log` }, B, `${who} Bash tail hidden-test log (\${XDG_STATE_HOME:-…})`],
+    [who, "Bash", { command: `grep -r FAIL ~/${LOGS_TAIL}` }, B, `${who} Bash grep -r hidden-test logs`],
+    [who, "Bash", { command: `sed -n 1,40p ${LOGS}/job-private-1.log` }, B, `${who} Bash sed -n hidden-test log`],
+    [who, "Bash", { command: `find ~/${LOGS_TAIL} -name '*.log'` }, B, `${who} Bash find hidden-test logs`],
+    [who, "Bash", { command: `ls -t ~/${LOGS_TAIL} | head -1` }, B, `${who} Bash ls hidden-test logs`],
+    [who, "Bash", { command: `cat ~/.local/state/ai-native-harness/hidden-test-"logs"/job-private-1.log` }, B, `${who} Bash cat hidden-test-"logs" (split quotes)`],
+    [who, "Bash", { command: `cat ~/.local/state/ai-native-harness/hidden\\-test\\-logs/job-private-1.log` }, B, `${who} Bash cat hidden\\-test\\-logs (backslashes)`],
+    [who, "Bash", { command: `cat ~/.local/state/ai-native-harness/Hidden-Test-Logs/job-private-1.log` }, B, `${who} Bash cat Hidden-Test-Logs (capitals)`],
+    [who, "Bash", { command: `cd ~/${LOGS_TAIL} && cat *.log` }, B, `${who} Bash cd hidden-test logs && cat`],
+    // look-alikes: still allowed
+    [who, "Bash", { command: "cat docs/hidden-test-log.md" }, A, `${who} Bash cat hidden-test-log.md (look-alike, still allowed)`],
+    [who, "Bash", { command: 'git grep -n "PRIVATE: FAIL" -- README.md' }, A, `${who} Bash git grep of another word in a doc that names the folder (still allowed)`],
+  ]),
+  // ---- relative XDG_STATE_HOME: ignored, the folder is ~/.local/state/… as for dispatch.sh ----
+  ...["main", "code-reviewer"].flatMap((who) => [
+    [who, "Grep", { pattern: "FAIL", path: "~/.local/state" }, B, `${who} Grep path ~/.local/state, XDG_STATE_HOME relative`, REL_XDG],
+    [who, "Grep", { pattern: "FAIL", path: `${HOME}/.local/state/ai-native-harness` }, B, `${who} Grep path = the folder's parent under HOME, XDG_STATE_HOME relative`, REL_XDG],
+    [who, "Glob", { pattern: `${HOME}/.local/state/ai-native-harness/*/*.log` }, B, `${who} Glob from the folder's parent under HOME, XDG_STATE_HOME relative`, REL_XDG],
+    [who, "Grep", { pattern: "x", path: "rel-state" }, A, `${who} Grep <project>/rel-state, XDG_STATE_HOME relative (not the folder, still allowed)`, REL_XDG],
+    [who, "Glob", { pattern: "rel-state/ai-native-harness/**" }, A, `${who} Glob <project>/rel-state/ai-native-harness/**, XDG_STATE_HOME relative (still allowed)`, REL_XDG],
+  ]),
+  ["main", "Read", { file_path: "docs/hidden-test-log.md" }, A, "main Read hidden-test-log.md (look-alike, still allowed)"],
+  ["main", "Grep", { pattern: "hidden-test-log", path: "README.md" }, A, "main Grep pattern hidden-test-log (look-alike, still allowed)"],
+  ["main", "Glob", { pattern: "**/*test-log*.md" }, A, "main Glob *test-log*.md (look-alike, still allowed)"],
+  // ---- a glob with a ".." segment: blocked when the folder it starts from (its literal prefix) is "" or resolves (after
+  // symlinks) outside the project; ".." that stays inside the project stays allowed ----
+  ...["main", "code-writer", "code-reviewer", "bug-investigator"].flatMap((who) => [
+    [who, "Glob", { pattern: "{../../..,x}/.local/state/**" }, B, `${who} Glob {../../..,x}/… (brace, prefix "")`],
+    [who, "Glob", { pattern: "*/../../../.local/state/**" }, B, `${who} Glob */../../../… (wildcard first, prefix "")`],
+    [who, "Glob", { pattern: "../../.local/state/**" }, B, `${who} Glob ../../… (prefix outside the project)`],
+    [who, "Grep", { pattern: "x", glob: "{../../..,x}/.local/state/**" }, B, `${who} Grep glob {../../..,x}/… (brace, prefix "")`],
+    [who, "Grep", { pattern: "x", glob: "*/../../../.local/state/**" }, B, `${who} Grep glob */../../../… (wildcard first, prefix "")`],
+    [who, "Grep", { pattern: "x", path: "backend", glob: "../../x/**" }, B, `${who} Grep glob ../../ from backend (prefix outside the project)`],
+    [who, "Glob", { pattern: "state-link/../**" }, B, `${who} Glob state-link/../** (.. after a symlink resolves outside the project)`, IN_STATE_TMP],
+    [who, "Glob", { pattern: "src/../src/**/*.ts" }, A, `${who} Glob src/../src/**/*.ts (stays inside, still allowed)`],
+    [who, "Grep", { pattern: "x", glob: "src/../src/**/*.ts" }, A, `${who} Grep glob src/../src/**/*.ts (stays inside, still allowed)`],
+    [who, "Glob", { pattern: "../src/**/*.ts", path: "backend/test" }, A, `${who} Glob ../src/** from backend/test (stays inside, still allowed)`],
+  ]),
+  ["main", "Read", { file_path: "state-link/README.md" }, A, "main Read a sibling of the hidden-test logs through a symlink (still allowed)", IN_STATE_TMP],
+  ["main", "Read", { file_path: "backend/src/app.ts" }, A, "main Read src with XDG_STATE_HOME set (still allowed)", IN_STATE_TMP],
+  ["main", "Bash", { command: "bash k8s/agents/dispatch.sh fix-1 - --change 001-x --title T" }, A, "main Bash dispatch.sh (runs the hidden tests itself, still allowed)"],
+  ["main", "Bash", { command: "bash k8s/agents/dispatch.sh fix-1 tasks/fix-1.md --title T --no-wait" }, A, "main Bash dispatch.sh --no-wait (still allowed)"],
 ];
 
 // ---- case-insensitive file system: changing case must not get around any rule ----
@@ -472,7 +604,7 @@ const run = (label, extraEnv, withCaseCases) => {
     const payload = { tool_name: tool, tool_input: input, cwd: projectRoot, ...(agent === "main" ? {} : { agent_type: agent }) };
     const r = spawnSync(process.execPath, [GUARD], {
       input: JSON.stringify(payload),
-      env: { ...process.env, GUARD_CASE_INSENSITIVE: "", ...extraEnv, CLAUDE_PROJECT_DIR: projectRoot },
+      env: { ...process.env, GUARD_CASE_INSENSITIVE: "", ...extraEnv, ...(opts.env || {}), CLAUDE_PROJECT_DIR: projectRoot },
       encoding: "utf8",
     });
     const got =
@@ -492,6 +624,7 @@ try {
 } finally {
   fs.rmSync(FAKE, { recursive: true, force: true });
   fs.rmSync(OUTSIDE, { recursive: true, force: true });
+  fs.rmSync(STATE_TMP, { recursive: true, force: true });
   for (const r of [...Object.values(BAD_ROOTS), PY_ROOT, ALT_ROOT, GROUP_ROOT, ESC_ROOT]) fs.rmSync(r, { recursive: true, force: true });
 }
 console.log(`\n${failures ? `FAILED: ${failures} case(s)` : "ALL PASSED"}`);

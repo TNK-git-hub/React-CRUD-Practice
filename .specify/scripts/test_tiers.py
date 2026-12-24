@@ -9,6 +9,8 @@ from __future__ import annotations
 import csv
 import json
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -133,6 +135,15 @@ class RunsCsvTest(unittest.TestCase):
         self.assertEqual(first.split(","), list(runs_csv.COLUMNS))
 
 
+# FAKE_PNPM_KILL; INT goes to the whole process group, as Ctrl-C does, and pnpm handles it and exits 130, as node programs do
+FAKE_PNPM_CTRL_C = tdh.FAKE_PNPM_KILL.replace('if sys.argv[1:4] ==', """if sys.argv[1:4] == ["exec", "vitest", "run"] and os.environ["FAKE_KILL_SIG"] == "INT":
+    import time
+    signal.signal(signal.SIGINT, lambda *a: sys.exit(130))
+    os.killpg(int(os.environ["FAKE_KILL_PID"]), signal.SIGINT)
+    time.sleep(5)
+if sys.argv[1:4] ==""", 1)
+
+
 class DispatchTierTest(tdh.DispatchCopy):
     CHANGE = "001-tier"
     PR = "https://example.invalid/pull/9"
@@ -224,25 +235,107 @@ class DispatchTierTest(tdh.DispatchCopy):
                     f"==> METRICS tier=strong gate_red=0 mutation=ok\n==> RESULT: SUCCESS pr={self.PR}"))
                 self.assertEqual(len(self.pod_env("MODEL")), runs)
 
-    def test_failing_hidden_tests_on_a_green_pr_escalate_without_telling_the_pod(self) -> None:
-        # run_private is replaced: what it runs is tested in test_dispatch_hidden.py
-        script = self.root / "k8s/agents/dispatch.sh"
-        body = tdh.function("run_private")
-        text = script.read_text()
-        self.assertEqual(text.count(body), 1)
-        script.write_text(text.replace(body, 'run_private() { echo "PRIVATE: FAIL (backend: secret-canary)"; }'))
-        code, lines = self.go("--tasks", "T001", pods=(
-            f"==> METRICS tier=fast gate_red=0 mutation=ok\n==> RESULT: SUCCESS pr={self.PR}",))
-        self.assertEqual(code, 0)
+    # ---- the real run_private inside dispatch.sh (gh, pnpm and kubectl are fake, git is real)
+    GREEN = f"==> METRICS tier=fast gate_red=0 mutation=ok\n==> RESULT: SUCCESS pr={PR}"
+    BRANCH = "agent/tier-20260102"
+
+    def hidden_run(self, pnpm: str) -> None:
+        """A PR branch on origin, hidden tests on this machine, and a pnpm that runs them."""
+        tdh.git(self.root, "checkout", "-q", "-b", self.BRANCH)
+        for pkg in tdh.CONFIG["packages"]:
+            tdh.write(self.root / pkg / "package.json", "{}\n")
+            tdh.git(self.root, "add", f"{pkg}/package.json")
+        tdh.git(self.root, "commit", "-q", "-m", "agent work")
+        tdh.git(self.root, "push", "-q", "origin", self.BRANCH)
+        tdh.git(self.root, "checkout", "-q", self.BASE)
+        self.plant_hidden("tier", "secret-canary")
+        self.fake("gh", tdh.FAKE_GH_BRANCH)
+        self.fake("git", tdh.FAKE_GIT_PASS)
+        self.fake("pnpm", pnpm)
+        self.env |= {"FAKE_BRANCH": self.BRANCH, "FAKE_SEEN": str(self.tmp / "seen.log"),
+                     "FAKE_TEST_FILE": tdh.CONFIG["stack"]["testFile"],
+                     "FAKE_REAL_GIT": shutil.which("git") or "/usr/bin/git"}
+
+    def assert_hidden_run_clean(self, logs: int) -> None:
+        """Only the logs are left: no worktree folder or registration, no ref, no temporary folder of dispatch.sh."""
+        left = [p.name for p in self.state.iterdir()]
+        self.assertEqual([n for n in left if not re.fullmatch(r"tier-private-[\dT-]+\.log", n)], [])
+        self.assertLessEqual(len(left), logs)  # two runs within one second share the name
+        self.assertEqual(tdh.git(self.root, "worktree", "list", "--porcelain").count("worktree "), 1)
+        self.assertEqual(tdh.git(self.root, "for-each-ref", "refs/hidden-run"), "")
+        self.assertEqual(list((self.tmp / "mktemp").iterdir()), [])
+
+    def test_failing_hidden_tests_on_a_green_pr_escalate_once_and_leave_nothing(self) -> None:
+        failing = tdh.FAKE_PNPM.replace('"numFailedTests": 0, "numPassedTests": len(tests)',
+                                        '"numFailedTests": len(tests), "numPassedTests": 0').replace('"passed"', '"failed"')
+        self.assertNotIn('"passed"', failing)
+        self.hidden_run(failing)
+        code, lines = self.go("--tasks", "T001", pods=(self.GREEN,))
+        self.assertEqual(code, 0, self.err)
+        self.assertEqual(len([line for line in lines if line.startswith("PRIVATE: FAIL (")]), 2, lines)
+        self.assertEqual([line for line in lines if line.startswith("ESCALATE:")],
+                         ["ESCALATE: tier runs again with strong: hidden tests failed while the public tests passed"])
         self.assertIn(f"Close {self.PR}: the strong run opens its own PR", lines)
         self.assertEqual(self.pod_env("MODEL"), ["sonnet", "opus"])  # once: the strong run also fails them and stops
         self.assertEqual([(r["hidden"], r["escalated"]) for r in self.rows()],
                          [("FAIL", "to strong"), ("FAIL", "from fast")])
+        refs = {c["args"][-1].split(":")[-1] for c in self.calls("git")
+                if "fetch" in c["args"] and "refs/hidden-run/" in c["args"][-1]}
+        self.assertEqual(len(refs), 2, refs)  # each run had its own ref ...
+        self.assert_hidden_run_clean(logs=2)  # ... and both are gone
+        # the pod of the strong run is not told why it runs, and nothing shows the content of the tests
         for cm in self.configmap_values():
             for value in cm["data"].values():
                 self.assertNotIn("hidden tests failed", value)
         self.assertNotIn("hidden tests failed", self.applied.read_text())
-        self.assertNotIn("secret-canary", (self.root / runs_csv.REL).read_text())
+        self.assertNotIn("secret-canary", (self.root / runs_csv.REL).read_text() + "\n".join(lines) + self.err)
+
+    def test_passing_hidden_tests_do_not_escalate(self) -> None:
+        self.hidden_run(tdh.FAKE_PNPM)
+        code, lines = self.go("--tasks", "T001", pods=(self.GREEN,))
+        self.assertEqual((code, lines[-1]), (0, f"RESULT: SUCCESS pr={self.PR}"), self.err)
+        self.assertEqual([(r["tier"], r["hidden"], r["escalated"]) for r in self.rows()], [("fast", "PASS", "")])
+        self.assert_hidden_run_clean(logs=1)
+
+    def start(self, pods: tuple[str, ...]) -> tuple[int, str]:
+        """dispatch.sh with its stdout in a file ($FAKE_STDOUT) and its pid in $FAKE_KILL_PID, for the fake pnpm."""
+        self.pods.mkdir(exist_ok=True)
+        tdh.write(self.pods / "n", "0")
+        for i, text in enumerate(pods):
+            tdh.write(self.pods / str(i), text)
+        out = self.tmp / "stdout"
+        with out.open("w") as f:
+            r = subprocess.run([tdh.BASH, "-c", 'export FAKE_KILL_PID=$$; exec "$0" "$@"', tdh.BASH,
+                                str(self.root / "k8s/agents/dispatch.sh"), "tier", "-", "--title", "T",
+                                "--change", self.CHANGE, "--tasks", "T001"], cwd=self.root, text=True,
+                               env={**self.env, "FAKE_STDOUT": str(out)}, stdout=f, stderr=subprocess.PIPE,
+                               start_new_session=True)  # its own group: the INT must not reach this test
+        self.err = r.stderr
+        return r.returncode, out.read_text()
+
+    def test_the_user_sees_the_hidden_run_start(self) -> None:
+        # bug caught: "Running hidden tests on ..." held back until the hidden run, minutes long, has ended
+        self.hidden_run(tdh.FAKE_PNPM.replace("args = sys.argv[1:]\n", """args = sys.argv[1:]
+if args[:1] == ["install"]:
+    open(os.environ["FAKE_STDOUT"] + ".at-install", "w").write(open(os.environ["FAKE_STDOUT"]).read())
+""", 1))
+        code, _ = self.start((self.GREEN,))
+        self.assertEqual(code, 0, self.err)
+        self.assertIn(f"\nRunning hidden tests on {self.BRANCH} -> ", (self.tmp / "stdout.at-install").read_text())
+
+    def test_a_signal_during_the_hidden_run_ends_the_dispatch(self) -> None:
+        self.hidden_run(FAKE_PNPM_CTRL_C)
+        for n, (sig, want) in enumerate((("INT", 130), ("TERM", 143), ("HUP", 129)), 1):
+            with self.subTest(sig):
+                self.env["FAKE_KILL_SIG"] = sig
+                self.applied.write_text("")
+                code, out = self.start((self.GREEN,))
+                self.assertEqual(code, want, out + self.err)
+                self.assertIn("\nRunning hidden tests on ", out)
+                self.assertNotRegex(out, r"(?m)^(PRIVATE|RESULT|ESCALATE):")
+                self.assertEqual(self.pod_env("MODEL"), ["sonnet"])
+                self.assertFalse((self.root / runs_csv.REL).exists())
+                self.assert_hidden_run_clean(logs=n)
 
     def test_a_forged_metrics_line_is_not_trusted_past_its_format(self) -> None:
         self.go("--tasks", "T002", pods=(

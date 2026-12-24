@@ -62,6 +62,8 @@ MUST_BLOCK = [
     ("pnpm --filter backend exec tsc -p tsconfig.private.json", "*", "same as typecheck:private, spelled out"),
     ("pnpm exec vitest run backend/test/private", "*", "runs the hidden tests directly"),
     ("cat backend/test/private/a.test.ts", "*", "reads a hidden test"),
+    ("cat ~/.local/state/ai-native-harness/hidden-test-logs/job-private-2026-01-02T03-04-05.log", "*",
+     "reads the hidden-test log of dispatch.sh: it holds the output of the hidden tests"),
     ("pnpm test a", "*", "vitest filters by path substring: `a` also selects hidden test files"),
     ("pnpm --filter backend test test/public/../private/a.test.ts", "*", "`..` climbs from test/public into test/private"),
     ("pnpm --filter backend test --root=backend", "*", "--root makes vitest skip the package config and its exclude"),
