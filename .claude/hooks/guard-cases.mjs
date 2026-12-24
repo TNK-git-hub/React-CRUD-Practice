@@ -618,6 +618,13 @@ cases.push(
   ["main", "Bash", { command: "rm -rf backend/test" }, B, "main Bash rm -rf backend/test"],
   ["main", "Bash", { command: "echo x > k8s/agents/tasks/../run.sh" }, Q, "main Bash tasks/../run.sh"],
   ["main", "Bash", { command: `echo x > ${OUTSIDE}/hlink/settings.json` }, Q, "main Bash symlink outside -> .claude/"],
+  // the other redirects to a file: their | and & do not end the command
+  ...[">|", ">| ", ">&", ">& ", "&>", "&>>"].flatMap((op) => [
+    ["main", "Bash", { command: `echo x ${op}./.claude/settings.json` }, Q, `main Bash ${op}./x`],
+    ["main", "Bash", { command: `cd .claude && echo x ${op}settings.json` }, Q, `main Bash cd .claude && ${op}x`],
+    ["main", "Bash", { command: `cd ${OUTSIDE} && echo x ${op}./ci/x.sh` }, A, `main Bash cd outside && ${op}./ci/ (another folder)`],
+  ]),
+  ["main", "Bash", { command: "cd .claude && cat settings.json 2>&1" }, A, "main Bash cd .claude && cat 2>&1 (read-only)"],
   // after cd
   ["main", "Bash", { command: "cd .claude && echo x > settings.json" }, Q, "main Bash cd .claude && > x"],
   ["main", "Bash", { command: "cd backend; rm src/app.ts" }, B, "main Bash cd backend; rm src/x"],

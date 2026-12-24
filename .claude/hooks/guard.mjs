@@ -557,6 +557,7 @@ if (tool === "Bash") {
   const cmdPaths = (dropAll, every) => {
     const text = stripHeredocs(rawCmd, dropAll)
       .replace(/\\\n/g, " ")
+      .replace(/>\|/g, ">").replace(/>&(?!\s*[\d-])/g, ">") // >| file, >& file: not a pipe, not a background job
       .replace(/\$\(\s*pwd(\s+-[LP])?\s*\)|`\s*pwd(\s+-[LP])?\s*`/g, "$${PWD}")
       .replace(/\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)|`\s*git\s+rev-parse\s+--show-toplevel\s*`/g, "$${CLAUDE_PROJECT_DIR}");
     const bare = (s) => s.replace(/["'\\]/g, "");
