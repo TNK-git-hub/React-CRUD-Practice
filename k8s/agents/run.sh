@@ -563,7 +563,8 @@ update-ca-certificates >/dev/null
 
 # No GitHub CLI in the pod: it neither pushes nor opens PRs (collect.sh on the host does)
 log "Installing Claude Code and pnpm"
-npm install -g @anthropic-ai/claude-code >/dev/null
+CLAUDE_CODE_VERSION=2.1.352   # G-22: pinned; raise it on purpose, then run one task in a pod
+npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" >/dev/null
 corepack enable
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 claude --version

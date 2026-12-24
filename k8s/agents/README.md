@@ -64,7 +64,7 @@ Changing the folder layout = edit that file + the prose in `CLAUDE.md` and the a
 |---|---|
 | `../../harness/tiers.yaml` | Which model each label (`strong`, `fast`, `judge`) is; read by `dispatch.sh` through `.specify/scripts/tiers.py` |
 | `run.sh` | The script that runs in the pod (ConfigMap `agent-script`, updated by `dispatch.sh`) |
-| `job-template.yaml` | Template of one Job; `dispatch.sh` fills in `JOB_ID`, `BASE_BRANCH`, `MODE`, `TIER`, `MODEL`, `MAX_FIX_ATTEMPTS`, the deadline. Set `REVIEW_ROUNDS`, `MUTATION_MIN` here |
+| `job-template.yaml` | Template of one Job; `dispatch.sh` fills in `JOB_ID`, `BASE_BRANCH`, `MODE`, the deadline. Set `REVIEW_ROUNDS`, `MUTATION_MIN` here |
 | `dispatch.sh` | Creates the task ConfigMap + Job, follows the log into `logs/`, calls `collect.sh`, runs the hidden tests, prints `PRIVATE` and `RESULT` |
 | `collect.sh` | On this machine: takes the job's artifact from the log, checks it (as data only), pushes the branch (no force), opens the PR with `gh` |
 | `watch-pr.sh` | Waits for the PR's checks, prints the logs of the failed steps on failure |
@@ -133,7 +133,7 @@ bash k8s/agents/dispatch.sh example-be k8s/agents/tasks/example-be.md --title ".
 ### Model by difficulty (`tier`)
 Every task line of `tasks.md` ends with ` — tier: fast (<reason>)` or ` — tier: strong (<reason>)`. The planner writes it,
 the user approves it with the plan (`tasks.md` is in the hash of gate `plan`, so changing a tier reopens the gate), and
-`dispatch.sh` turns it into a model name with `harness/tiers.yaml`. All agents of the pod run use that model.
+`dispatch.sh` turns it into a model name with `harness/tiers.yaml` and fills in `TIER`, `MODEL` and `MAX_FIX_ATTEMPTS` of the Job. All agents of the pod run use that model.
 - Several tasks in one dispatch take the highest tier among them. A task without a valid tier stops `dispatch.sh`.
 - Without `--change` there is no approved tier: the run uses `strong`, or what `--tier fast|strong` says.
 - `fast` runs have no `code-planner` / `test-planner` session: each writer plans first and prints a `## Plan` section, which goes into the PR body.

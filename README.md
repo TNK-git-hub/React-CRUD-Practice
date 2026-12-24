@@ -251,6 +251,7 @@ CLAUDE.md                     CODE / TEST rules, commands, base branch line
                               (procedure and warnings: .claude/CLAUDE.md, "Editing the preset")
   presets.lock.json           hashes of the preset files and of the 3 skills rendered from it (preset_lock.py check)
 harness/tiers.yaml            which model each label (strong | fast | judge) is; read by .specify/scripts/tiers.py
+docs/harness/governance.md    the controls G-01 … G-24: where each is enforced, how it is checked, what is missing
 docs/harness/runs.csv         one row per pod run (tier, model, red gates, result), written by dispatch.sh
 k8s/agents/                   run.sh, dispatch.sh, collect.sh, watch-pr.sh, job-template.yaml, tasks/EXAMPLE.md
 ci/                           local-ci.sh (the pipeline of `pnpm ci:local`)
