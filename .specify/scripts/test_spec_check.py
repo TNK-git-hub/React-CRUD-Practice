@@ -673,7 +673,7 @@ class SpecCheckTest(unittest.TestCase):
 
     def add_plan(self) -> None:
         self.write(f"specs/changes/{OPEN}/plan.md", "# Plan\n\n## Test Strategy\n\nVitest.\n")
-        self.write(f"specs/changes/{OPEN}/tasks.md", "# Tasks\n\n- [ ] T001 Search. Scenarios: PROD-002-S1, PROD-002-S2\n")
+        self.write(f"specs/changes/{OPEN}/tasks.md", "# Tasks\n\n- [ ] T001 Search. Scenarios: PROD-002-S1, PROD-002-S2 — tier: fast (1 file)\n")
 
     def test_approved_status_needs_spec_gate(self) -> None:
         code, out = self.spec_stage(DELTA.replace("status: draft", "status: approved"))
@@ -729,6 +729,48 @@ class SpecCheckTest(unittest.TestCase):
         self.approve("plan")
         code, out = self.run_check(OPEN, stage="spec")
         self.assertEqual(code, 0, out)
+
+    # ---- --stage plan: what the planner runs before the user approves the plan ----
+    STRATEGY = "# Plan\n\n## Test Strategy\n\n" + "".join(f"### {n}\n\nx\n\n" for n in spec_check.TEST_STRATEGY)
+
+    def plan_stage(self, plan: str, tasks: str) -> tuple[int, str]:
+        self.open_change()
+        self.approve("spec")
+        self.write(f"specs/changes/{OPEN}/plan.md", plan)
+        self.write(f"specs/changes/{OPEN}/tasks.md", tasks)
+        return self.run_check(OPEN, stage="plan")
+
+    BOTH = "- [ ] T001 a — Scenarios: PROD-002-S1, PROD-002-S2 — tier: fast (1 file)\n"
+
+    def test_plan_stage_passes_before_the_plan_is_approved(self) -> None:
+        code, out = self.plan_stage(self.STRATEGY, self.BOTH)
+        self.assertEqual(code, 0, out)
+        code, out = self.run_check(OPEN, stage="spec")  # the CI stage still wants the approval
+        self.assertEqual(code, 1)
+        self.assertIn("gate plan is not approved", out)
+
+    def test_plan_stage_names_a_scenario_without_task(self) -> None:
+        code, out = self.plan_stage(self.STRATEGY, self.BOTH.replace(", PROD-002-S2", ""))
+        self.assertEqual(code, 1)
+        self.assertIn("tasks.md: no task lists scenario PROD-002-S2", out)
+        self.assertNotIn("PROD-002-S1", out)
+
+    def test_plan_stage_needs_every_test_strategy_part_filled(self) -> None:
+        code, out = self.plan_stage(self.STRATEGY.replace("### Naming\n\nx\n", "### Naming\n\n<!-- x -->\n")
+                                    .replace("### Data safety", "### Data"), self.BOTH)
+        self.assertEqual(code, 1)
+        self.assertIn("'### Naming' is empty", out)
+        self.assertIn("'### Data safety' is missing", out)
+        self.assertIn("spec_check: 2 problem(s)", out)
+
+    def test_task_without_tier_fails_every_stage(self) -> None:
+        tasks = self.BOTH.replace(" — tier: fast (1 file)", "")
+        for stage in ("plan", "spec"):
+            with self.subTest(stage):
+                self.plan_stage(self.STRATEGY, tasks)
+                code, out = self.run_check(OPEN, stage=stage)
+                self.assertEqual(code, 1)
+                self.assertIn("tasks.md: line 1: task T001 must end with", out)
 
     def test_plan_changed_after_approval(self) -> None:
         self.open_change()

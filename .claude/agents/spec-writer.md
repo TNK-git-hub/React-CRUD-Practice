@@ -2,7 +2,7 @@
 name: spec-writer
 description: Writes the delta spec of one change — runs /speckit-specify and /spec-edge-cases for a change in specs/changes/NNN-<name>/. Use for "write the spec", "add edge cases". Never runs /speckit-clarify (that needs the user, main session only). Can only write to specs/changes/, .specify/feature.json and (append-only rows) specs/_system/traceability.md, glossary.md, domain-model.md.
 tools: Read, Write, Edit, Glob, Grep, Bash
-model: inherit
+model: opus
 permissionMode: default
 skills:
   - speckit-specify

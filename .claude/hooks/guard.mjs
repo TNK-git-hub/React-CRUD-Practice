@@ -224,7 +224,7 @@ const SPEC_WRITABLE = /^(specs\/changes\/|\.specify\/feature\.json$)/;
 const SPEC_SYSTEM_APPEND = /^specs\/_system\/(traceability|glossary|domain-model)\.md$/;
 // k8s/agents/tasks/ is not harness: the main session writes task files there (skill dispatch-agents)
 // i flag: it holds CLAUDE.md (capitals) and must still match after fold
-const HARNESS = /^(\.claude\/|\.github\/|ci\/|k8s\/(?!agents\/tasks\/)|CLAUDE\.md$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)|(^|\/)(package\.json|(vitest|stryker)\.config\.[cm]?[jt]s)$/i;
+const HARNESS = /^(\.claude\/|\.github\/|ci\/|harness\/|k8s\/(?!agents\/tasks\/)|CLAUDE\.md$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)|(^|\/)(package\.json|(vitest|stryker)\.config\.[cm]?[jt]s)$/i;
 
 // ---------- private-test-writer: writes hidden tests from the spec only ----------
 const PTW = "private-test-writer";

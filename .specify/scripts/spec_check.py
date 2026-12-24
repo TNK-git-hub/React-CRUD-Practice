@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CI gate for the spec harness (no LLM, runs in a few seconds).
 
-    python3 .specify/scripts/spec_check.py --change <branch name> [--stage spec|archive]
+    python3 .specify/scripts/spec_check.py --change <branch name> [--stage spec|plan|archive]
 
 --stage spec (default) — the SPEC harness gate (handoff, CI):
   1. every open change (specs/changes/*/spec.md) has the structure of the rich delta template:
@@ -24,12 +24,17 @@
      change.py and dispatch.sh): the frontmatter opens and closes with lines that are exactly '---' and has at most one
      `status:` line; in tasks.md, every line that starts (after any indentation) with '-', '*' or '+', optional
      blanks and '[ ]', '[x]', '[X]' or '[]' is a visible task line '- [ ] T<n> …' with a unique ID that holds no
-     look-alike of a scenario ID (other bracket lines, such as '1. [ ]' or '- [y]', are not read)
+     look-alike of a scenario ID (other bracket lines, such as '1. [ ]' or '- [y]', are not read) and ends with
+     ' — tier: fast|strong (<reason>)' (dispatch.sh picks the model from it)
   4. every scenario of an open change, and every NFR row, is listed in its "## Traceability"
   5. no delta keyword (ADDED, MODIFIED, REMOVED, RENAMED, MOVED) in specs/capabilities/ or specs/_system/nfr.md
   5b. approvals (approval.py, approved by the user in a terminal) of every open change: any frontmatter status other
      than the pre-approval one (`draft`; the template lists draft | approved | implementing | archived) needs a gate
      spec that matches; plan.md + tasks.md present needs a gate plan that matches
+--stage plan — run by the planner before the user approves the plan (needs --change NNN-<name>): 1 to 5, but the gate plan
+  need not be approved yet, plus
+  P1. plan.md and tasks.md exist, and every scenario of the change's spec.md is on a task line
+  P2. plan.md has '## Test Strategy' with every subsection of plan-template.md, each with content
 --stage archive — after /spec-archive (CODE + TEST harnesses done): all of the above, plus
   6. for a change branch (`NNN-<name>`): specs/changes/<change>/ is gone and specs/archive/<change>/ exists
   7. every scenario ID in specs/capabilities/ has a test named after it in the public test area of
@@ -87,7 +92,8 @@ SECTIONS = (
     "Edge Cases & Error Handling", "Architecture Decisions", "Data Model", "Clarifications", "Assumptions",
     "Open Questions", "Traceability",
 )
-STAGES = ("spec", "archive")
+STAGES = ("spec", "plan", "archive")
+TEST_STRATEGY = ("Runner and commands", "Environment", "Naming", "Test level per scenario type", "Data safety")
 # Status a spec has before the user approves it (spec-template.md: draft | approved | implementing | archived).
 # Every other value, unknown ones included, comes after the approval and needs a matching gate spec.
 PRE_APPROVAL_STATUSES = ("draft",)
@@ -654,13 +660,48 @@ def check_tasks(root: Path) -> list[str]:
     """tasks.md of every open change: the task-line rule of spec_parse.py (dispatch.sh reads tasks with it)."""
     errors: list[str] = []
     for path in sorted((root / "specs/changes").glob("*/tasks.md")):
-        _, problems = spec_parse.parse_tasks(spec_parse.read(path))
+        tasks, problems = spec_parse.parse_tasks(spec_parse.read(path))
+        problems = problems + spec_parse.tier_problems(tasks)
         errors += [f"{rel(root, path)}: {p}" for p in problems]
     return errors
 
 
-def check_approvals(root: Path) -> list[str]:
-    """Open changes only (not specs/archive/, not bugs/): an approved spec / a plan must match its approval.json gate."""
+def check_plan(root: Path, change: str) -> list[str]:
+    """--stage plan: the plan of one change is complete enough for the user to approve."""
+    folder = root / "specs/changes" / change
+    missing = [f"{rel(root, folder / n)}: not found" for n in ("spec.md", "plan.md", "tasks.md")
+               if not (folder / n).is_file()]
+    if missing:
+        return missing
+    errors: list[str] = []
+    # the spec's scenarios, read from its scenario headings (the same rule as check_change)
+    spec = spec_parse.visible_lines(spec_parse.read(folder / "spec.md").split("\n"))
+    wanted = [f"{m.group(1)}-S{m.group(2)}" for m in map(SCENARIO_HEAD_RE.match, spec) if m]
+    tasks, _ = spec_parse.parse_tasks(spec_parse.read(folder / "tasks.md"))  # its problems: check_tasks
+    covered = {s for t in tasks for s in t.scenarios}
+    errors += [f"{rel(root, folder / 'tasks.md')}: no task lists scenario {s}"
+               for s in dict.fromkeys(wanted) if s not in covered]
+    plan = spec_parse.visible_lines(spec_parse.read(folder / "plan.md").split("\n"))
+    loc = rel(root, folder / "plan.md")
+    heads = spec_parse.headings(plan)
+    start = next((i for i, lvl, title in heads if lvl == 2 and title == "Test Strategy"), None)
+    if start is None:
+        return errors + [f"{loc}: section '## Test Strategy' is missing"]
+    stop = next((i for i, lvl, _ in heads if i > start and lvl <= 2), len(plan))
+    for name in TEST_STRATEGY:
+        at = next((i for i, lvl, title in heads if start < i < stop and lvl == 3 and title == name), None)
+        if at is None:
+            errors.append(f"{loc}: '### {name}' is missing in '## Test Strategy'")
+            continue
+        end = next((i for i, lvl, _ in heads if i > at and lvl <= 3), len(plan))
+        if not any(line.strip() for line in plan[at + 1:end]):
+            errors.append(f"{loc}:{at + 1}: '### {name}' is empty")
+    return errors
+
+
+def check_approvals(root: Path, plan_of: str | None = None) -> list[str]:
+    """Open changes only (not specs/archive/, not bugs/): an approved spec / a plan must match its approval.json gate.
+    `plan_of`: the change whose gate plan need not be approved yet (--stage plan)."""
     errors: list[str] = []
     for path in sorted((root / "specs/changes").glob("*/spec.md")):
         folder, loc = path.parent, rel(root, path)
@@ -673,7 +714,7 @@ def check_approvals(root: Path) -> list[str]:
             wanted.append(("spec", "the frontmatter cannot be read"))
         elif status and status not in PRE_APPROVAL_STATUSES:
             wanted.append(("spec", f"status is {status}"))
-        if (folder / "plan.md").is_file() and (folder / "tasks.md").is_file():
+        if (folder / "plan.md").is_file() and (folder / "tasks.md").is_file() and folder.name != plan_of:
             wanted.append(("plan", "plan.md and tasks.md exist"))
         for gate, why in wanted:
             code, reason, _ = approval.check_gate(root, folder, gate)
@@ -702,7 +743,9 @@ def run(root: Path, change: str, stage: str = "spec") -> list[str]:
     errors += check_changes(root, cap, nfr_where)
     errors += check_pointers(root)
     errors += check_tasks(root)
-    errors += check_approvals(root)
+    errors += check_approvals(root, change if stage == "plan" else None)
+    if stage == "plan":
+        errors += check_plan(root, change)
     if stage == "archive":
         errors += check_tests(root, scenarios)
     return errors
@@ -712,12 +755,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="spec harness CI gate")
     parser.add_argument("--change", required=True, help="branch name, e.g. 001-product-bulk-delete")
     parser.add_argument("--stage", choices=STAGES, default="spec",
-                        help="spec (default): structure, IDs, traceability; archive: + archived change and tests")
+                        help="spec (default): structure, IDs, traceability; plan: + plan and tasks complete; archive: + archived change and tests")
     parser.add_argument("--root", type=Path, default=None, help="repo root (default: auto)")
     args = parser.parse_args(argv)
     root = (args.root or default_root()).resolve()
     change = args.change.strip()
 
+    if args.stage == "plan" and not CHANGE_RE.match(change):
+        parser.error("--stage plan needs --change NNN-<name>")
     kind = "change" if CHANGE_RE.match(change) else "non-change branch"
     print(f"spec_check: {change} — {kind}, stage {args.stage}")
     errors = run(root, change, args.stage)

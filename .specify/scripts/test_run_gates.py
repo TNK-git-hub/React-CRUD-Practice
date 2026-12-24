@@ -104,7 +104,7 @@ class RunAgentEnvTest(unittest.TestCase):
         calling shell sees afterwards (`after`: HARNESS_CI_GATE in the script's own environment)."""
         func = between(run_sh(), "READ_ONLY_ROLES=", "# Files changed since a SHA")
         log = self.tmp / "claude.log"
-        script = ("log() { :; }\nJOB_ID=t\n" + func
+        script = ("log() { :; }\nJOB_ID=t\nMODEL=test-model\n" + func
                   + f'\nrun_agent {role} "{self.tmp}/out.txt" "the prompt" Read "Bash(pnpm lint)" >/dev/null\n'
                   + 'echo "after=${HARNESS_CI_GATE-<unset>}"\n')
         env = {k: v for k, v in os.environ.items() if k not in ("HARNESS_CI_GATE", "SKIP_STOP_GATE")}
@@ -123,7 +123,7 @@ class RunAgentEnvTest(unittest.TestCase):
                 seen = self.call(role)
                 self.assertEqual(seen["HARNESS_CI_GATE"], "run.sh")
                 self.assertEqual(seen["after"], "<unset>")
-                self.assertTrue(seen["args"].startswith(f"-p --agent {role} the prompt --allowedTools Read"))
+                self.assertTrue(seen["args"].startswith(f"-p --model test-model --agent {role} the prompt --allowedTools Read"))
 
     def test_read_only_roles_skip_stop_gate_writers_do_not(self) -> None:
         # bug caught: test-critic arbitrating on a dirty tree got stop-gate's "tests are failing" block for code it
@@ -142,7 +142,7 @@ class RunAgentEnvTest(unittest.TestCase):
         calls = [line for line in run_sh().splitlines()
                  if re.search(r"\bclaude -p\b", line) and not line.lstrip().startswith("#")]
         self.assertEqual(len(calls), 1, calls)
-        self.assertIn('env "${agent_env[@]}" claude -p --agent "$agent"', calls[0])
+        self.assertIn('env "${agent_env[@]}" claude -p --model "$MODEL" --agent "$agent"', calls[0])
 
 
 class NoAgentRunsCiLocalTest(unittest.TestCase):

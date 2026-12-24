@@ -21,6 +21,8 @@ Rules (each one is the strictest of the rules the scripts had before; a look-ali
   scenario ID `<CODE>-<NNN>-S<n>` ([A-Z]{2,5}-\\d{3}-S\\d+) as a whole token: no letter, digit, '_' or '-' right before
               or after it. A token that holds '-S<digit>' but is not a scenario ID (XLIBRARY-007-S1, LIB-007-S1a) is an
               error where scenario IDs are read (task lines, the Violated scenario line).
+  tier        a task line ends with ` — tier: fast (<reason>)` or ` — tier: strong (<reason>)`, once (tier_problems). Kept
+              apart from the task-line rule: archived changes have no tier. Several tasks together take the highest one.
   bug report  exactly one visible '- **Violated scenario:**' line at column 0, no capital letter before its first
               ID; exactly one visible '## Reproduction test' heading (exactly that), with exactly one '- Path: `<path>`' and one
               '- Name: `<name>`' line in its section, both visible and at column 0.
@@ -28,6 +30,7 @@ Rules (each one is the strictest of the rules the scripts had before; a look-ali
 CLI (exit 0 ok, 1 the file breaks a rule: one line per problem on stderr, 2 usage):
     spec_parse.py task-lines <tasks.md> [--tasks T001,T002]   the selected task lines (default: all), one per line
     spec_parse.py scenarios  <tasks.md> [--tasks T001,T002]   their scenario IDs, sorted, unique, on one line
+    spec_parse.py tier       <tasks.md> [--tasks T001,T002]   strong when one of them is strong, else fast
     spec_parse.py bug-report <report.md> --field repro_path|repro_name|violated_scenario
 """
 
@@ -50,6 +53,9 @@ HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
 CHECKBOX_RE = re.compile(r"^\s*[-*+]\s*\[[ xX]?\]")
 TASK_LINE_RE = re.compile(r"^\s*- \[([ xX])\] (T\d+)(?![0-9])")
 TASK_ID_RE = re.compile(r"^T\d+$")
+TIERS = ("fast", "strong")
+TIER_RE = re.compile(r" — tier: (fast|strong) \(([^\s()\[\]][^\[\]]*)\)\s*$")
+TIER_WORD_RE = re.compile(r"\btier\s*:", re.I)
 STATUS_LINE_RE = re.compile(r"^status:")
 META_LINE_RE = re.compile(r"^([A-Za-z_][\w-]*):\s*(.*)$")
 VIOLATED_LABEL = "- **Violated scenario:**"
@@ -205,6 +211,24 @@ class Task:
     text: str  # the line as written
     scenarios: list[str]
 
+    @property
+    def tier(self) -> str | None:
+        """fast | strong; None when the line has no valid tier, or the word `tier:` more than once."""
+        m = TIER_RE.search(self.text)
+        return m.group(1) if m and len(TIER_WORD_RE.findall(self.text)) == 1 else None
+
+
+def tier_problems(tasks: list[Task]) -> list[str]:
+    return [f"line {t.line}: task {t.id} must end with ' — tier: fast (<reason>)' or ' — tier: strong (<reason>)'"
+            for t in tasks if t.tier is None]
+
+
+def highest_tier(tasks: list[Task]) -> str:
+    problems = tier_problems(tasks)
+    if problems:
+        raise ParseError(problems)
+    return "strong" if any(t.tier == "strong" for t in tasks) else "fast"
+
 
 def parse_tasks(text: str) -> tuple[list[Task], list[str]]:
     """(tasks, problems) of a tasks.md."""
@@ -317,7 +341,7 @@ def bug_report(text: str) -> tuple[dict[str, str], list[str]]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="the one parser of the spec harness files")
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("task-lines", "scenarios"):
+    for name in ("task-lines", "scenarios", "tier"):
         p = sub.add_parser(name)
         p.add_argument("file", type=Path)
         p.add_argument("--tasks", default="", help="comma-separated task IDs (default: every task)")
@@ -339,6 +363,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         wanted = [t.strip() for t in args.tasks.split(",")] if args.tasks.strip() else None
         chosen = select_tasks(text, wanted)
+        tier = highest_tier(chosen) if args.command == "tier" else ""
     except ParseError as e:
         for problem in e.args[0]:
             print(f"spec_parse: {args.file}: {problem}", file=sys.stderr)
@@ -346,6 +371,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "task-lines":
         for t in chosen:
             print(t.text)
+    elif args.command == "tier":
+        print(tier)
     else:
         print(" ".join(sorted({s for t in chosen for s in t.scenarios})))
     return 0

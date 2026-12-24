@@ -218,7 +218,7 @@ specs/
   changes/NNN-<name>/               a change in progress:
     spec.md                           delta spec (ADDED / MODIFIED / REMOVED / RENAMED / MOVED, scenarios, ADRs, Data Model)
     plan.md                           plan with Test Strategy and Quickstart
-    tasks.md                          tasks, each listing its scenario IDs
+    tasks.md                          tasks, each listing its scenario IDs and its tier (fast | strong: which model runs it)
     checklists/                       requirements.md (/speckit-specify), edge-cases.md (/spec-edge-cases); quality.md only if /speckit-checklist is run by hand
     approval.json                     sha256 per approved gate (written only by approval.py approve)
     .approved/<gate>/                 normalized copy of what was approved (verify prints a diff against it)
@@ -243,13 +243,15 @@ CLAUDE.md                     CODE / TEST rules, commands, base branch line
   settings.json               shared permissions and the hook wiring
 .specify/
   scripts/                    approval.py, spec_check.py, red_check.py, private_tests.py, next_change.py,
-                              harness_config.py, stack_adapter.py + unittests; bash/ (Spec Kit core scripts)
+                              harness_config.py, stack_adapter.py, tiers.py, runs_csv.py + unittests; bash/ (Spec Kit core scripts)
   templates/                  Spec Kit core templates; overrides/ = this harness's templates
   memory/constitution.md      project principles
   presets/                    speckit-level4/ = the one copy of our preset (replaces specify / clarify / plan); edit it
                               there, bump its version, run `python3 .specify/scripts/preset_lock.py update`, then `check`
                               (procedure and warnings: .claude/CLAUDE.md, "Editing the preset")
   presets.lock.json           hashes of the preset files and of the 3 skills rendered from it (preset_lock.py check)
+harness/tiers.yaml            which model each label (strong | fast | judge) is; read by .specify/scripts/tiers.py
+docs/harness/runs.csv         one row per pod run (tier, model, red gates, result), written by dispatch.sh
 k8s/agents/                   run.sh, dispatch.sh, collect.sh, watch-pr.sh, job-template.yaml, tasks/EXAMPLE.md
 ci/                           local-ci.sh (the pipeline of `pnpm ci:local`)
 .github/workflows/ci.yml      jobs ci, spec-check, red-check

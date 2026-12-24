@@ -2,7 +2,7 @@
 name: planner
 description: Turns an approved delta spec into plan and tasks — runs /speckit-plan, /speckit-tasks and /speckit-analyze for the change in .specify/feature.json. Use after the user approved the spec. Can only write to specs/changes/; in the change's spec.md it may only Edit the Architecture Decisions and Data Model sections.
 tools: Read, Write, Edit, Glob, Grep, Bash
-model: inherit
+model: opus
 permissionMode: default
 skills:
   - speckit-plan
@@ -36,7 +36,11 @@ Rules:
   commands, environment, naming, test level per scenario type, data safety with a guard against dev data);
   unknowns are `[NEEDS CLARIFICATION]`. The TEST harness reads that section.
 - `tasks.md` follows `.specify/templates/overrides/tasks-template.md`: no test tasks, every task ends with
-  `Scenarios: <ID,…>`, and every scenario of `spec.md` belongs to at least one task (Scenario Coverage table).
+  `Scenarios: <ID,…> — tier: fast|strong (<reason>)`, and every scenario of `spec.md` belongs to at least one task
+  (Scenario Coverage table). The tier picks the model of the pod run; choose it by the template's criteria, `strong`
+  when in doubt. The user approves it with the plan.
+- Before you finish, run `python3 .specify/scripts/spec_check.py --stage plan --change <NNN-name>` and fix what it reports
+  in `plan.md` / `tasks.md`.
 - You cannot ask the user anything: return open questions to the main session.
 - Do not commit or push.
 

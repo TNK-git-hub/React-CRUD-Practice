@@ -235,6 +235,8 @@ const cases = [
   ["main", "Write", { file_path: "claude.md" }, Q, "main Write claude.md"],
   ["main", "Write", { file_path: "Claude.MD" }, Q, "main Write Claude.MD"],
   ["main", "Write", { file_path: ".claude/settings.json" }, Q, "main Write .claude/settings.json"],
+  ["main", "Write", { file_path: "harness/tiers.yaml" }, Q, "main Write harness/tiers.yaml"],
+  ["planner", "Write", { file_path: "harness/tiers.yaml" }, B, "planner Write harness/tiers.yaml"],
   ["main", "Bash", { command: "echo x > CLAUDE.md" }, Q, "main Bash echo x > CLAUDE.md"],
   ["main", "Bash", { command: "echo x > claude.md" }, Q, "main Bash echo x > claude.md"],
   ["test-writer", "Write", { file_path: "CLAUDE.md" }, B, "test-writer Write CLAUDE.md"],

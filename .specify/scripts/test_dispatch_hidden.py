@@ -42,7 +42,8 @@ PUBLIC: list[str] = hc.get(CONFIG, "pod.testWritable")
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main",
        "-c", "commit.gpgsign=false"]
 SCRIPTS = (".claude/harness.json", ".specify/scripts/harness_config.py", ".specify/scripts/stack_adapter.py",
-           ".specify/scripts/spec_parse.py")
+           ".specify/scripts/spec_parse.py", ".specify/scripts/tiers.py", ".specify/scripts/runs_csv.py",
+           "harness/tiers.yaml")
 
 
 def block(name: str) -> str:
@@ -362,7 +363,7 @@ class DryRunCanaryTest(DispatchCopy):
         self.plant_hidden(self.canary, self.canary)
         cdir = self.root / "specs/changes" / self.CHANGE
         write(cdir / "spec.md", "---\nkind: delta\nstatus: approved\n---\n# Spec\n")
-        write(cdir / "tasks.md", "# Tasks\n\n- [ ] T001 do it — Scenarios: ABC-001-S1\n")
+        write(cdir / "tasks.md", "# Tasks\n\n- [ ] T001 do it — Scenarios: ABC-001-S1 — tier: fast (1 file)\n")
         self.repro = f"{PUBLIC[0]}/ABC-001-repro.test.ts"
         write(self.root / self.repro, "// public reproduction test\n")
         self.write_bug(self.repro)
