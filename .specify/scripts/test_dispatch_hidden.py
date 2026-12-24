@@ -236,7 +236,9 @@ class Sandbox(unittest.TestCase):
         self.env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
                     "TMPDIR": str(self.tmp / "mktemp"), "FAKE_CALLS": str(self.calls_log),
                     "HOME": str(self.tmp / "home"), "XDG_STATE_HOME": str(self.tmp / "state"),
-                    "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+                    "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+                    # no __pycache__ beside the harness scripts (git ignores it): tree() compares every path of the repo
+                    "PYTHONDONTWRITEBYTECODE": "1"}
         self.state = self.tmp.joinpath("state", *HIDDEN_LOG_PARTS)
         self.origin = self.tmp / "origin.git"
         subprocess.run([*GIT, "init", "-q", "--bare", str(self.origin)], check=True)
