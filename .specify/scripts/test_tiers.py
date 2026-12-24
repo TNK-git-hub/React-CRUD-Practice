@@ -7,6 +7,7 @@ dispatch.sh is the real script in a temporary repo with a fake kubectl (Dispatch
 from __future__ import annotations
 
 import csv
+import json
 import re
 import sys
 import tempfile
@@ -55,9 +56,17 @@ class TableTest(unittest.TestCase):
         # bug caught: tiers.yaml and the `model:` line of an interactive agent drift apart
         data = tiers.load(REPO)
         for step, label in data["steps"].items():
+            if step == "main-session":
+                continue  # not an agent file: next test
             with self.subTest(step):
                 front = (REPO / f".claude/agents/{step}.md").read_text(encoding="utf-8").split("\n---\n")[0]
                 self.assertEqual(re.findall(r"(?m)^model: (.*)$", front), [data["subscription"][label]])
+
+    def test_the_main_session_uses_the_model_of_its_step(self) -> None:
+        # bug caught: the default model of the project (/speckit-clarify runs in it) drifts from tiers.yaml
+        data = tiers.load(REPO)
+        settings = json.loads((REPO / ".claude/settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(settings.get("model"), data["subscription"][data["steps"]["main-session"]])
 
     def test_pod_agents_have_no_model_of_their_own(self) -> None:
         # bug caught: a `model:` line in the agent file would fight the --model run.sh passes

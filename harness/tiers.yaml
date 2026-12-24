@@ -14,6 +14,7 @@ gateway:                     # label -> alias of the gateway (k8s/gateway/config
   judge: judge
 
 steps:                       # fixed labels of the interactive steps; a code task has its own `tier:` in tasks.md
+  main-session: strong       # `model` of .claude/settings.json; the others: `model:` of .claude/agents/<name>.md
   spec-writer: strong
   planner: strong
   bug-investigator: strong

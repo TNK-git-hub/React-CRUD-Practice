@@ -240,7 +240,8 @@ CLAUDE.md                     CODE / TEST rules, commands, base branch line
   hooks/                      guard.mjs, stop-gate.sh, code-gate.sh, lint-changed.mjs, allow_paths.py + their tests
   stacks/                     stack profiles: ts-pnpm-vitest.json, python-pytest.json
   harness.json                the agent areas + the active stack profile (one source of truth)
-  settings.json               shared permissions and the hook wiring
+  settings.json               shared permissions, the hook wiring and the default model of a session (strong of
+                              harness/tiers.yaml; change it for one session with /model)
 .specify/
   scripts/                    approval.py, spec_check.py, red_check.py, private_tests.py, next_change.py,
                               harness_config.py, stack_adapter.py, tiers.py, runs_csv.py + unittests; bash/ (Spec Kit core scripts)
