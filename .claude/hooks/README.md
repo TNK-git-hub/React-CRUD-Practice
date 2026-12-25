@@ -109,6 +109,27 @@ The guard only recognises a program name written as a plain word. A test command
 command, so its flags and paths are not checked. This is pre-existing. The guard is an early warning, not the lock on
 hidden tests: the real fix is keeping `test/private` out of the agent's working directory (roadmap Phase 2).
 
+### Writes the guard does not see
+
+For a Bash command the guard works out which files it writes: `>`, the usual programs (`rm`, `cp`, `mv`, `ln`, `install`,
+`rsync`, `dd of=`, `curl -o` / `-O`, `wget`, `tar`, `unzip`, `patch`, `git apply` / `am` / `checkout` / `restore`, `sed -i`,
+`find -delete` / `-exec`, `xargs`, `pnpm add`, …: `WRITES` in `guard.mjs`), also inside `bash -c '…'`, `eval`, `"$(…)"`, a
+heredoc or a pipe into a shell. Each file gets the answer Edit / Write would get. When it only knows the folder (`find .
+-delete`, `tar -x` in the project root) and that folder holds code, tests or harness files, it asks.
+
+It is a safety net against mistakes, **not a sandbox**. Left out on purpose:
+
+- **Code it would have to run:** `python -c`, `node -e`, a script file, `make`, a package script (`pnpm lint --fix`).
+- **Names only known at run time:** `$(…)` or `read` as a file name, a wildcard in a folder name, `--files-from`, what a tar
+  or a patch holds (only the folder it goes into is judged), a decoded string piped into a shell, code a shell reads from
+  `<(…)` or a device (`source <(…)`, `. /dev/stdin`), a heredoc that reaches `bash -c` through `read` or a second variable.
+- **Git commands on the whole tree:** `git checkout .`, `restore .`, `reset --hard`, `stash`, `clean`, `merge`, `pull`: daily work,
+  and git keeps the committed version. A named file is judged.
+  A new folder made by `git clone <url> <folder>`, `git worktree add` or `git submodule add` is not.
+- **`trap '…' EXIT`:** its code is not read.
+- **`.env` written with Bash** (`cp .env.example .env` is a normal setup step); Edit / Write and Read stay blocked.
+- **Programs that are not in the list**, commands sent elsewhere (`ssh`, `docker exec`, `kubectl exec`), and files under `.git/`.
+
 ## Editing a hook
 
 A hook takes effect the moment its file is saved: a hook that breaks halfway through an edit can block every

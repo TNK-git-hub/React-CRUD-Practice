@@ -322,8 +322,9 @@ The scripts' `--root` / `--config` options are for tests and `collect.sh`; see e
 
 - `guard.mjs` matches command strings and tool paths, so it cannot be complete: a shell can build a command it does not
   recognise. Paths are resolved first (`./x`, `../<project>/x`, absolute, `~/x`, `$PWD/x`, `$(pwd)/x`, after `cd dir`);
-  not recognised: a name built at run time (a wildcard, another variable, the code of `python -c`), a script file that
-  writes, a write to a whole parent folder (`rm -rf .`). **In an interactive session the hidden tests are protected only by the guard** (and the `Read` deny rules of
+  commands inside `bash -c '…'`, `eval` or `"$(…)"` are read too. Not recognised: the code of `python -c` / `node -e`, a script
+  file that writes, a name built at run time, a program the guard does not know (full list: `.claude/hooks/README.md`,
+  "Writes the guard does not see"). It is a safety net against mistakes, not a sandbox. **In an interactive session the hidden tests are protected only by the guard** (and the `Read` deny rules of
   `settings.json`); the locks above apply to the pod and to CI.
 - In the local fallback, nothing like the `run.sh` gates checks each role's diff: only the guard and your review do.
 - In the pod, commands an agent runs through Bash inherit the Claude token, and outbound network is not filtered yet.
