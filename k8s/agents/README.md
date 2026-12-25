@@ -113,6 +113,15 @@ bash k8s/agents/watch-pr.sh <pr-number>
 bash k8s/agents/collect.sh example-task [--dry-run]
 ```
 
+### When the push or the PR failed
+The pod's work is not lost when `git push` or `gh` fails on this machine (e.g. a web proxy answers 403): `collect.sh` prints
+the command that finishes the job, `bash k8s/agents/collect.sh <job-id> --log <file> --base <branch>`. It needs `--log`
+because the Job is deleted 10 minutes after it ends; a log read with `kubectl` is saved to `k8s/agents/logs/` for that.
+- A second run repeats every check. A branch already on origin at **exactly** the artifact's commit is not pushed again; at
+  another commit it is FAILED. Nothing is ever force-pushed. An open PR for that branch, base and commit is returned as it is.
+- **The hidden tests do not run on a PR opened this way** (only `dispatch.sh` runs them): `RESULT: SUCCESS` of `collect.sh`
+  does not mean they passed. `collect.sh` says so in its output. The row of `runs.csv` is not changed either.
+
 ### Working from a spec (`--change`)
 Specs are written by the spec harness (`.claude/CLAUDE.md`), in `specs/changes/NNN-<feature>/` (layout: `specs/changes/.gitkeep`).
 ```bash
@@ -140,8 +149,12 @@ the user approves it with the plan (`tasks.md` is in the hash of gate `plan`, so
 - **Escalation, once:** `dispatch.sh` runs the same job again with `strong` when a `fast` run had `escalate_after` red CI gates,
   ended without approval with a mutation score below `MUTATION_MIN` (in both cases no PR is opened for the fast branch), or had failing
   hidden tests while its own run was a SUCCESS (its PR is already open: close it, the strong run opens another). The agents are never told that hidden tests failed.
-- Every run that `dispatch.sh` waited for adds a row to `docs/harness/runs.csv` (not `--no-wait`). Token counts and cost are
-  empty on the subscription backend.
+- Every run that `dispatch.sh` waited for adds a row to `docs/harness/runs.csv` (not `--no-wait`). Compare tiers with
+  `pod_result` (the pod's gates and review), not with `result`, which is also FAILED when only the PR could not be opened
+  (`pr_result` = `failed`; this never starts an escalation).
+- `run.sh` logs the model each session really used (`agent <role>: model used …`), and a `WARN` when it is not the one asked for. Model, tokens
+  and cost come from Claude Code's JSON report, never from an agent's answer; `cost_usd` is its estimate at API prices, also
+  on a subscription. A session without a readable report leaves the sums empty, and its answer (a `VERDICT` too) does not count.
 - `backend: gateway` stops `dispatch.sh` for now: the pod does not go through the gateway yet (G-13).
 
 ### Stale hidden tests

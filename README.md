@@ -9,7 +9,7 @@ only, **no app**: each project brings its own app skeleton (see [What your app m
 | --- | --- |
 | Spec harness (specify → clarify → edge cases → plan → tasks → approvals → archive) | Works; its scripts have unittests in CI |
 | Guard hook, stop / code gates, approvals locked by hash, red-check | Work; unittests + guard cases in CI |
-| Pod pipeline (`k8s/agents/`: PLAN → RED → GREEN → REVIEW → EXPORT, `collect.sh`, hidden tests) | **Tested by simulation only, never on a real cluster yet** |
+| Pod pipeline (`k8s/agents/`: PLAN → RED → GREEN → REVIEW → EXPORT, `collect.sh`, hidden tests) | **One `fast` run on a real kind cluster so far (2026-12-24, every gate passed; the PR was refused by a web proxy)**; `strong` runs, escalation and hidden tests after a pod run: simulation only |
 | Stack profile `ts-pnpm-vitest` (pnpm + Vitest) | The only profile meant to work end to end (host, pod, CI) |
 | Stack profile `python-pytest` | **Host-side only** (red-check, hidden-test runner, gates); the pod, the guard's command allow-list, `settings.json` and `ci/local-ci.sh` are pnpm-only |
 | CI jobs `ci` and `red-check` | Skipped while the repo has no `package.json` (no app yet) |
@@ -326,7 +326,7 @@ The scripts' `--root` / `--config` options are for tests and `collect.sh`; see e
   `settings.json`); the locks above apply to the pod and to CI.
 - In the local fallback, nothing like the `run.sh` gates checks each role's diff: only the guard and your review do.
 - In the pod, commands an agent runs through Bash inherit the Claude token, and outbound network is not filtered yet.
-- The pod pipeline has not run on a real cluster yet (simulation only).
+- The pod pipeline has run once on a real cluster (one `fast` task); the rest is tested by simulation only.
 
 **Stack profiles.** Everything stack-specific (test-file pattern, scenario test call, commands as argv arrays, report
 format) is the `stack` object of `.claude/harness.json`, a verbatim copy of a profile of `.claude/stacks/`:
@@ -352,6 +352,7 @@ as harness files.
 | `PRIVATE: SKIPPED (…)` | the reason is in brackets: no hidden tests on this machine, the PR branch cannot be read, the install failed, or `harness.json` is invalid. Not a pass |
 | `PRIVATE: FAIL (…)` | the log is `${XDG_STATE_HOME:-~/.local/state}/ai-native-harness/hidden-test-logs/<job-id>-private-<time>.log`, outside the repo and **for you only**: open it in your own terminal, never pass it to an agent, and do not ask a Claude session to read it (the guard blocks it); decide yourself. `files N of M expected, K NOT RUN`: the runner never saw K hidden test files, usually because the runner config excludes the folder (see [What your app must provide](#what-your-app-must-provide)). `…, NO TEST RAN`: every hidden test file was reported but no test passed or failed (all skipped, or the report gives no counts). Known limits: the check compares counts, not paths, so an extra file the runner collects (a `*.spec.ts`, a file reported twice) can hide a missing one; pytest keys a test by the file where the test function is defined, so tests inherited from a class in another file can give a false NOT RUN |
 | red-check FAIL | the branch history is not test commit (failing) → code: see the printed reason, rebuild the commits in that order |
+| `RESULT: FAILED reason=gh pr create failed …` (or `git push`, `gh pr list`) | the pod's work is kept: run the `collect.sh … --log …` command it printed, once GitHub is reachable. The hidden tests do **not** run on that PR |
 | Pod `RESULT: FAILED reason=…` | full log in `k8s/agents/logs/<job-id>-<time>.log`; the pod stays 10 minutes (`kubectl logs job/agent-<job-id>`); with `artifact=ready` a draft PR is opened |
 | `CHECKS: TIMEOUT` | look at the run in the Actions tab (queued or stuck) |
 | `SPEC_PROBLEM: <file> <section> <reason>` | an agent found the spec wrong; the lines are in the PR's "Spec" section. Run `/speckit-clarify` again and approve again; no agent edits `specs/` |

@@ -51,6 +51,8 @@ MODE="${MODE:-full}"
 MAX_FIX_ATTEMPTS="${MAX_FIX_ATTEMPTS:-2}"
 REVIEW_ROUNDS="${REVIEW_ROUNDS:-2}"
 GATE_RED=0   # red runs of ci:local in this job; dispatch.sh reads it from the METRICS line
+# What the Claude Code sessions of this job used, from their JSON output (take_answer); printed in the METRICS line
+USE_N=0; USE_UNKNOWN=0; USE_IN=0; USE_OUT=0; USE_COST=0; USE_MODELS=""; USE_MATCH=yes
 MUTATION_MIN="${MUTATION_MIN:-70}"
 RED_TIMEOUT="${RED_TIMEOUT:-600}"   # seconds per package for the RED run (stack_adapter.py red --timeout)
 
@@ -100,10 +102,18 @@ export_artifact() {
   fold -w 76 <<<"$b64"
   echo "==> ARTIFACT END ${JOB_ID}"
 }
+# usage_metrics: " tokens_in=… tokens_out=… cost_usd=… model_used=… model_match=…". One session without a readable report
+# makes the sums wrong, so then there are no sums at all; no session, nothing.
+usage_metrics() {
+  (( ${USE_N:-0} > 0 )) || return 0
+  if (( USE_UNKNOWN == 0 )); then printf ' tokens_in=%s tokens_out=%s cost_usd=%s' "$USE_IN" "$USE_OUT" "$USE_COST"; fi
+  if [[ -n "$USE_MODELS" ]]; then printf ' model_used=%s' "$USE_MODELS"; fi
+  if [[ "$USE_MATCH" == yes ]] && (( USE_UNKNOWN > 0 )); then printf ' model_match=unknown'; else printf ' model_match=%s' "$USE_MATCH"; fi
+}
 on_exit() {
   set +e
   local commits=0 draft=true reason exported=0
-  echo "==> METRICS tier=${TIER:-} gate_red=${GATE_RED:-0} mutation=${MUT_STATE:-none}"
+  echo "==> METRICS tier=${TIER:-} gate_red=${GATE_RED:-0} mutation=${MUT_STATE:-none}$(usage_metrics)"
   if [[ -n "${BASE_SHA:-}" ]] && git rev-parse --git-dir >/dev/null 2>&1; then
     commits="$(git rev-list --count "${BASE_SHA}..HEAD" 2>/dev/null || echo 0)"
   fi
@@ -187,6 +197,69 @@ Run only the tests you wrote or changed (\`pnpm --filter <package> test test/pub
 # ---------- helper ----------
 # Roles that never edit files: their tools have no Edit / Write (TOOLS_PLANNER, TOOLS_REVIEWER)
 READ_ONLY_ROLES=" code-planner test-planner code-reviewer test-critic security-reviewer "
+# take_answer <role> <stdout of claude (JSON)> <its stderr> <output file>: writes to <output file> what `claude -p` prints
+# without --output-format json (stderr, then the final answer), which is what the gates read, and adds the session to the
+# USE_ sums. Model names and numbers come from Claude Code's own report (modelUsage), never from the answer. No readable
+# report: the answer is dropped (a VERDICT in it does not count) and the raw text goes to the log only.
+take_answer() {
+  local agent="$1" json="$2" err="$3" out="$4" line="" tin tout cost models match m
+  cat "$err" > "$out"
+  line="$(noenv node -e '
+    const fs = require("fs");
+    const [file, out, asked] = process.argv.slice(1);
+    // the report is the last line; anything Claude Code prints before it stays in front of the answer, as without JSON
+    const lines = fs.readFileSync(file, "utf8").trimEnd().split("\n");
+    const r = JSON.parse(lines.pop());
+    if (!r || typeof r !== "object" || Array.isArray(r) || r.type !== "result") process.exit(1);
+    // no "result": the session ended without an answer (e.g. subtype error_max_turns)
+    if (typeof r.result !== "string" && !String(r.subtype).startsWith("error")) process.exit(1);
+    const text = typeof r.result === "string" ? r.result : `(no answer: ${r.subtype}) ${(Array.isArray(r.errors) ? r.errors : []).join("; ")}`;
+    const num = (v) => { if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new Error("bad number"); return v; };
+    let line = "unknown";
+    try {
+      if (!r.modelUsage || typeof r.modelUsage !== "object" || Array.isArray(r.modelUsage)) throw new Error("no modelUsage");
+      const used = Object.entries(r.modelUsage);
+      let tin = 0, tout = 0;
+      for (const [, u] of used) {
+        tin += num(u.inputTokens) + num(u.cacheReadInputTokens) + num(u.cacheCreationInputTokens);
+        tout += num(u.outputTokens);
+      }
+      // The model that wrote most of the output is the one that did the work (Claude Code may use a small one on the side).
+      // asked is an alias ("sonnet") or a full name
+      const is = (n) => n === asked || n.startsWith(`${asked}-`) || n.split(/[^a-z0-9]+/i).includes(asked);
+      const top = used.sort((a, b) => b[1].outputTokens - a[1].outputTokens)[0];
+      const names = used.map(([n]) => n.replace(/[^A-Za-z0-9._:-]/g, "_").slice(0, 80));
+      line = [tin, tout, num(r.total_cost_usd).toFixed(6), names.join("+") || "none", top && is(top[0]) ? "yes" : "no"].join(" ");
+    } catch { /* the answer is fine, only the numbers are missing */ }
+    fs.appendFileSync(out, [...lines, text, ""].join("\n"));
+    console.log(line);
+  ' "$json" "$out" "$MODEL" 2>/dev/null)" || line=""
+  USE_N=$((USE_N + 1))
+  if [[ -z "$line" ]]; then
+    USE_UNKNOWN=$((USE_UNKNOWN + 1))
+    echo "(the ${agent} session gave no readable answer: its output is not the JSON report of Claude Code)" >> "$out"
+    log "WARN: agent ${agent}: no readable report from Claude Code, its answer does not count; raw output (last 4000 bytes):"
+    { tail -c 4000 "$json"; echo; } | sed 's/^/    ! /'
+    return 0
+  fi
+  if [[ "$line" == unknown ]]; then
+    USE_UNKNOWN=$((USE_UNKNOWN + 1))
+    log "WARN: agent ${agent}: Claude Code reported no usable model or token numbers"
+    return 0
+  fi
+  read -r tin tout cost models match <<<"$line"
+  USE_IN=$((USE_IN + tin)); USE_OUT=$((USE_OUT + tout))
+  USE_COST="$(awk -v a="$USE_COST" -v b="$cost" 'BEGIN { printf "%.4f", a + b }')"
+  while IFS= read -r m; do
+    [[ -z "$m" || "+$USE_MODELS+" == *"+$m+"* ]] || USE_MODELS="${USE_MODELS:+$USE_MODELS+}$m"
+  done < <(tr '+' '\n' <<<"$models")
+  log "agent ${agent}: model used ${models} (asked for ${MODEL}), tokens in ${tin} out ${tout}, cost ${cost} USD"
+  if [[ "$match" != yes ]]; then
+    USE_MATCH=no
+    log "WARN: agent ${agent} did not run on the model asked for: ${MODEL} asked, ${models} used"
+  fi
+}
+
 # run_agent <role> <output file> <prompt> <tools...>: a new session, its output saved to a file and printed in the log.
 # Every session uses the model dispatch.sh chose for the task (MODEL, from its tier).
 # Environment of that one `claude` command only (never exported, so nothing else the script runs sees it):
@@ -195,13 +268,15 @@ READ_ONLY_ROLES=" code-planner test-planner code-reviewer test-critic security-r
 #   SKIP_STOP_GATE=1        read-only roles: they change nothing, so the tests of a tree another agent left dirty (e.g.
 #                           test-critic during arbitration) are not theirs to run or to "fix"
 run_agent() {
-  local agent="$1" out="$2" prompt="$3"; shift 3
+  local agent="$1" out="$2" prompt="$3" json="$2.json" err="$2.err"; shift 3
   local -a agent_env=(HARNESS_CI_GATE=run.sh)
   [[ "$READ_ONLY_ROLES" == *" ${agent} "* ]] && agent_env+=(SKIP_STOP_GATE=1)
   log "agent ${agent} starting"
-  if ! env "${agent_env[@]}" claude -p --model "$MODEL" --agent "$agent" "$prompt" --allowedTools "$@" > "$out" 2>&1; then
+  if ! env "${agent_env[@]}" claude -p --output-format json --model "$MODEL" --agent "$agent" "$prompt" \
+    --allowedTools "$@" > "$json" 2> "$err"; then
     log "agent ${agent} exited non-zero (gates below still decide)"
   fi
+  take_answer "$agent" "$json" "$err" "$out"
   sed 's/^/    | /' "$out"
 }
 
@@ -1084,7 +1159,7 @@ git --no-pager diff --stat "${BASE_SHA}" HEAD
 section() { echo "<details><summary>$1</summary>"; echo; echo '```'; head -c "${3:-6000}" "$2"; echo; echo '```'; echo "</details>"; echo; }
 {
   echo "## Task"; echo "${TASK}"; echo
-  echo "## Pipeline (mode: ${MODE}, tier: ${TIER}, model: ${MODEL})"
+  echo "## Pipeline (mode: ${MODE}, tier: ${TIER}, model: ${MODEL}, used: ${USE_MODELS:-unknown})"
   echo '```'; git --no-pager log --reverse --format='%h %s' "${BASE_SHA}..HEAD"; echo '```'
   echo "CI fix rounds: ${FIX_ROUNDS}"; echo
   if [[ "$MODE" == full ]]; then
