@@ -11,14 +11,16 @@
 #
 # The LAST marker of the job-id decides (markers of other jobs are ignored): a BEGIN..END block, or "ARTIFACT NONE" -> FAILED, no PR.
 # base64 -d; tar holds only branch.bundle, meta.json, pr-body.md; checks meta; fetches the bundle; every changed file must be in the
-# agent areas (AGENT_AREAS); git push origin <branch> (no force: already on origin -> FAILED); gh pr create (--draft).
+# agent areas (AGENT_AREAS); git push origin <branch> (never forced); gh pr create (--draft).
+# Can be run again when the push or gh failed: a branch already on origin at exactly the artifact's commit is not pushed
+# again (another commit there -> FAILED), and an open PR for that branch, base and commit is returned as it is.
 # The artifact content is made by the pod (an agent): used as data only. No eval, no file in it is run; branch, title,
 # base are checked with strict regexes before they go into a command (always as separate arguments, never through a shell).
 # Last line: "RESULT: SUCCESS pr=<url>" | "RESULT: FAILED reason=<reason>[ pr=<url>]" (the old format of dispatch.sh)
 #            | "RESULT: DRY-RUN ..." with --dry-run.
 set -euo pipefail
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 fail() { echo "RESULT: FAILED reason=$*"; exit 1; }
 
 [[ $# -ge 1 ]] || usage
@@ -115,41 +117,83 @@ cfg_at_base="$(git -C "$ROOT" show "${M_SHA}:.claude/harness.json" 2>/dev/null)"
 AGENT_AREAS="$(python3 "$ROOT/.specify/scripts/harness_config.py" get pod.agentAreas --regex --config - <<<"$cfg_at_base")" \
   || fail ".claude/harness.json at base_sha ${M_SHA:0:12} is invalid (see harness_config.py above)"
 git -C "$ROOT" bundle verify "$TMP/a/branch.bundle" >/dev/null 2>&1 || fail "branch.bundle does not verify against the local repo"
-git -C "$ROOT" ls-remote --exit-code --heads origin "$M_BRANCH" >/dev/null 2>&1 \
-  && fail "branch $M_BRANCH already exists on origin (not forcing; delete it or dispatch again)"
-LOCAL_REF="refs/heads/$M_BRANCH"
-[[ "$DRY" == 1 ]] && LOCAL_REF="refs/collect-dry-run/$M_BRANCH"   # dry run: a scratch ref, removed below
-git -C "$ROOT" rev-parse --verify -q "$LOCAL_REF" >/dev/null && fail "local ref $LOCAL_REF already exists"
-git -C "$ROOT" fetch -q "$TMP/a/branch.bundle" "HEAD:$LOCAL_REF" || fail "git fetch from branch.bundle failed"
-git -C "$ROOT" merge-base --is-ancestor "$M_SHA" "$LOCAL_REF" \
-  || { git -C "$ROOT" update-ref -d "$LOCAL_REF"; fail "the bundle's branch does not start from base_sha"; }
-commits="$(git -C "$ROOT" rev-list --count "${M_SHA}..${LOCAL_REF}")"
+# Every check below runs on a scratch ref of this process, removed on exit: a branch that fails one is never kept
+REF="refs/collect/$M_BRANCH.$$"
+trap 'git -C "$ROOT" update-ref -d "$REF" >/dev/null 2>&1 || true; rm -rf "$TMP"' EXIT
+git -C "$ROOT" fetch -q "$TMP/a/branch.bundle" "HEAD:$REF" || fail "git fetch from branch.bundle failed"
+HEAD_SHA="$(git -C "$ROOT" rev-parse "$REF")"
+git -C "$ROOT" merge-base --is-ancestor "$M_SHA" "$REF" || fail "the bundle's branch does not start from base_sha"
+commits="$(git -C "$ROOT" rev-list --count "${M_SHA}..${REF}")"
 
 # --- re-check on the host: every changed path (deleted and renamed ones too: --no-renames lists both sides) must be in
 # an area the pod lets its agents write: pod.agentAreas of .claude/harness.json AT base_sha (read above; the same areas
 # as the gates of run.sh in the pod)
 [[ -n "$M_BUG" ]] && AGENT_AREAS="${AGENT_AREAS%)/}|bugs/${M_BUG})/"   # bug mode: the record of THIS bug only
-outside="$(git -C "$ROOT" diff --no-renames --name-only "${M_SHA}...${LOCAL_REF}" | grep -Ev "$AGENT_AREAS" || true)"
-if [[ -n "$outside" ]]; then
-  git -C "$ROOT" update-ref -d "$LOCAL_REF"   # never keep a ref that will not be pushed
-  fail "branch touches files outside the agent areas: $(paste -sd' ' - <<<"$outside")"
-fi
+outside="$(git -C "$ROOT" diff --no-renames --name-only "${M_SHA}...${REF}" | grep -Ev "$AGENT_AREAS" || true)"
+[[ -z "$outside" ]] || fail "branch touches files outside the agent areas: $(paste -sd' ' - <<<"$outside")"
+
+# --- an earlier run may have stopped after the push (or before it): go on only when the branch is EXACTLY this commit ---
+remote="$(git -C "$ROOT" ls-remote origin "refs/heads/$M_BRANCH")" || fail "cannot read the branches of origin"
+REMOTE_SHA="$(awk -v ref="refs/heads/$M_BRANCH" '$2 == ref { print $1 }' <<<"$remote")"
+[[ -z "$REMOTE_SHA" || "$REMOTE_SHA" == "$HEAD_SHA" ]] \
+  || fail "branch $M_BRANCH already exists on origin at another commit (${REMOTE_SHA:0:12}, the artifact is ${HEAD_SHA:0:12}): not forcing; delete it or dispatch again"
+LOCAL_SHA="$(git -C "$ROOT" rev-parse --verify -q "refs/heads/$M_BRANCH" || true)"
+[[ -z "$LOCAL_SHA" || "$LOCAL_SHA" == "$HEAD_SHA" ]] \
+  || fail "local branch $M_BRANCH already exists at another commit (${LOCAL_SHA:0:12}, the artifact is ${HEAD_SHA:0:12})"
 echo "Branch $M_BRANCH: $commits commit(s) on $M_BASE @ ${M_SHA:0:8}, draft=$M_DRAFT"
-git -C "$ROOT" --no-pager log --oneline "${M_SHA}..${LOCAL_REF}"
+git -C "$ROOT" --no-pager log --oneline "${M_SHA}..${REF}"
 
 DRAFT=(); [[ "$M_DRAFT" == true ]] && DRAFT=(--draft)
 if [[ "$DRY" == 1 ]]; then
-  git -C "$ROOT" update-ref -d "$LOCAL_REF"
-  echo "DRY-RUN: git push origin refs/heads/$M_BRANCH:refs/heads/$M_BRANCH   (after fetching the bundle into refs/heads/$M_BRANCH)"
+  if [[ -n "$REMOTE_SHA" ]]; then
+    echo "DRY-RUN: no push: $M_BRANCH is already on origin at this commit; an open PR for it would be used as it is"
+  else
+    echo "DRY-RUN: git push origin refs/heads/$M_BRANCH:refs/heads/$M_BRANCH   (after fetching the bundle into refs/heads/$M_BRANCH)"
+  fi
   echo "DRY-RUN: gh pr create --base $M_BASE --head $M_BRANCH ${DRAFT[*]:-} --title \"$M_TITLE\" --body-file <pr-body.md>"
   echo "RESULT: DRY-RUN job=$JOB_ID branch=$M_BRANCH commits=$commits draft=$M_DRAFT"
   exit 0
 fi
 
-git -C "$ROOT" push origin "refs/heads/$M_BRANCH:refs/heads/$M_BRANCH" || fail "git push origin $M_BRANCH failed"
-PR_URL="$(cd "$ROOT" && gh pr create --base "$M_BASE" --head "$M_BRANCH" ${DRAFT[@]+"${DRAFT[@]}"} \
-  --title "$M_TITLE" --body-file "$TMP/a/pr-body.md")" || fail "gh pr create failed (branch $M_BRANCH is pushed)"
-PR_URL="$(tail -n 1 <<<"$PR_URL")"
+# how to finish the job later: from a saved log, because the Job and its log are deleted 10 minutes after it ends
+rerun_hint() {
+  local log="$LOG"
+  if [[ "$log" == "$TMP"/* ]]; then   # read with kubectl: this copy is deleted on exit
+    log="$ROOT/k8s/agents/logs/$JOB_ID-collect-$(date +%Y-%m-%dT%H-%M-%S).log"
+    mkdir -p "$ROOT/k8s/agents/logs" && cp "$LOG" "$log" || { echo "WARN: the log could not be saved to $log"; return 0; }
+  elif [[ "$log" != /* ]]; then
+    log="$PWD/$log"
+  fi
+  echo "To open the PR later, run this again; it repeats every check and does not push a second time:"
+  printf '  bash k8s/agents/collect.sh %s --log %q --base %s\n' "$JOB_ID" "$log" "$M_BASE"
+  echo "The hidden tests have NOT run on this branch, and collect.sh does not run them."
+}
+
+[[ -n "$LOCAL_SHA" ]] || git -C "$ROOT" update-ref "refs/heads/$M_BRANCH" "$HEAD_SHA" "" || fail "cannot create the local branch $M_BRANCH"
+PR_URL=""
+if [[ -n "$REMOTE_SHA" ]]; then
+  echo "Branch $M_BRANCH is already on origin at this commit: no push"
+  # open PRs of this repo (not of a fork) for this branch, this base and this commit
+  prs="$(cd "$ROOT" && gh pr list --head "$M_BRANCH" --base "$M_BASE" --state open --json url,headRefOid,isCrossRepository)" \
+    || { rerun_hint; fail "gh pr list failed (branch $M_BRANCH is pushed)"; }
+  PR_URL="$(python3 -c '
+import json, re, sys
+for pr in json.load(sys.stdin):
+    if pr["headRefOid"] == sys.argv[1] and pr["isCrossRepository"] is False and re.fullmatch(r"https://[^\s]+/pull/[0-9]+", pr["url"]):
+        print(pr["url"])
+        break
+' "$HEAD_SHA" <<<"$prs")" || { rerun_hint; fail "gh pr list gave an unexpected answer (branch $M_BRANCH is pushed)"; }
+  [[ -z "$PR_URL" ]] || echo "An open PR already exists for it: $PR_URL"
+else
+  git -C "$ROOT" push origin "refs/heads/$M_BRANCH:refs/heads/$M_BRANCH" || { rerun_hint; fail "git push origin $M_BRANCH failed"; }
+fi
+if [[ -z "$PR_URL" ]]; then
+  PR_URL="$(cd "$ROOT" && gh pr create --base "$M_BASE" --head "$M_BRANCH" ${DRAFT[@]+"${DRAFT[@]}"} \
+    --title "$M_TITLE" --body-file "$TMP/a/pr-body.md")" || { rerun_hint; fail "gh pr create failed (branch $M_BRANCH is pushed)"; }
+  PR_URL="$(tail -n 1 <<<"$PR_URL")"
+fi
+# dispatch.sh sets HIDDEN_RUN_FOLLOWS=1 when it runs the hidden tests on this PR next
+[[ "${HIDDEN_RUN_FOLLOWS:-0}" == 1 ]] || echo "NOTE: the hidden tests have NOT run on $PR_URL (only dispatch.sh runs them): do not read the result below as passing them"
 if [[ "$M_DRAFT" == true ]]; then
   echo "RESULT: FAILED reason=${M_REASON:-pipeline failed} pr=${PR_URL}"
   exit 1

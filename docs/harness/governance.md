@@ -12,7 +12,7 @@ Order of work: G-12, G-09, G-11, G-05, G-14, G-24, G-18, G-03, G-04.
 | ID | Group | Control | Enforced by | Checked by | Status | Missing |
 | --- | --- | --- | --- | --- | --- | --- |
 | G-01 | Cost | Budget per virtual key, per day (per change: not done) | Gateway | `k8s/gateway/check.sh`, budget step (needs the cluster) | partial | The agent pods do not use the gateway yet, so their spending is not capped |
-| G-02 | Cost | Model by difficulty | `harness/tiers.yaml`, `k8s/agents/dispatch.sh` | `.specify/scripts/test_tiers.py`; `docs/harness/runs.csv` | partial | Not run in a real pod yet |
+| G-02 | Cost | Model by difficulty | `harness/tiers.yaml`, `k8s/agents/dispatch.sh` | `.specify/scripts/test_tiers.py`, `.specify/scripts/test_run_agent.py` (model really used); `docs/harness/runs.csv` | partial | One `fast` run in a real pod so far (2026-12-24); no `strong` run and no escalation there yet |
 | G-03 | Cost | Small context: short `CLAUDE.md`, skills loaded on demand | harness-base | none | todo | A script that counts sizes and warns above a threshold |
 | G-04 | Cost | Stable start of the prompt, for the vendor's cache | harness-base | none | todo | Needs the cache ratio of the gateway log |
 | G-05 | Cost | Ceiling on output tokens and turns per session | Runtime + gateway | none | todo | Today only the time limit of the Job stops a session |
