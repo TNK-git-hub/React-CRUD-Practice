@@ -72,6 +72,18 @@ class RunAgentTest(unittest.TestCase):
         self.assertIn("V=APPROVE\n", log)
         self.assertIn("    | VERDICT: APPROVE\n", log)
 
+    def test_the_warning_about_a_new_model_name_changes_no_verdict(self) -> None:
+        # what Claude Code 2.1.352 prints on stderr for a full model name it does not know; the gates read it too
+        warning = '[claude-code:unrecognized_model] {"model":"claude-opus-5-6","query_source":"sdk"}\n'
+        for answer, want in (("ok\nVERDICT: APPROVE", "APPROVE"), ("bad\nVERDICT: CHANGES", "CHANGES"), ("no verdict", "")):
+            with self.subTest(want):
+                log = self.sessions(report(answer, {"claude-opus-5-6": usage()}), model="claude-opus-5-6", stderr=warning,
+                                    after=f'echo "V=$(verdict "{self.out}")"')
+                self.assertEqual(self.out.read_text(), warning + answer + "\n")
+                self.assertIn(f"V={want}\n", log)
+                self.assertIn("model_used=claude-opus-5-6 model_match=yes\n", log)
+                self.assertNotIn("WARN", log)
+
     def test_lines_before_the_report_stay_in_front_of_the_answer(self) -> None:
         self.sessions("a warning on stdout\n" + report("VERDICT: CHANGES"))
         self.assertEqual(self.out.read_text(), "a warning on stdout\nVERDICT: CHANGES\n")

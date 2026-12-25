@@ -2,7 +2,7 @@
 name: private-test-writer
 description: Use when the user wants to write hidden tests (test/private) for a change from its spec. Runs in its own session with `claude --agent private-test-writer`, never called as a subagent. Reads only specs/, only creates new files in backend/test/private/ or frontend/test/private/. Does not read code, does not read public tests, does not run tests. The pod pipeline never calls this agent.
 tools: Read, Grep, Glob, Write
-model: opus
+model: claude-opus-5-6
 ---
 Write hidden (private) tests for the change you are given, **based on the spec only**. Hidden tests live only on this
 machine (`**/test/private/` is gitignored). `k8s/agents/dispatch.sh` runs them on the PR's branch once the PR of the pod's branch

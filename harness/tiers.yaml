@@ -3,10 +3,10 @@
 backend: subscription        # subscription (Claude Code + Claude plan) | gateway (k8s/gateway, needs API keys)
 escalate_after: 2            # red CI gates of a `fast` task before it is run again with `strong`
 
-subscription:                # label -> model name of Claude Code (use a full model name to compare runs over time)
-  strong: opus
-  fast: sonnet
-  judge: opus                # same vendor as the coder for now: control G-21 is not met until backend is gateway
+subscription:                # label -> FULL model name: what `opus` / `sonnet` mean changes with the Claude Code version
+  strong: claude-opus-5-6
+  fast: claude-sonnet-5-6
+  judge: claude-opus-5-6     # same vendor as the coder for now: control G-21 is not met until backend is gateway
 
 gateway:                     # label -> alias of the gateway (k8s/gateway/config.yaml)
   strong: strong

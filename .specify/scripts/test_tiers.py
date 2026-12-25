@@ -31,8 +31,14 @@ RUN_SH = (REPO / "k8s/agents/run.sh").read_text(encoding="utf-8")
 class TableTest(unittest.TestCase):
     def test_the_repo_table(self) -> None:
         data = tiers.load(REPO)
-        self.assertEqual([tiers.model(data, x) for x in tiers.LABELS], ["opus", "sonnet", "opus"])
+        self.assertEqual([tiers.model(data, x) for x in tiers.LABELS], ["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-6"])
         self.assertEqual(data["escalate_after"], "2")
+
+    def test_the_models_are_full_names(self) -> None:
+        # bug caught: an alias, which is another model in the pod's Claude Code than in the one of this machine
+        for label, name in tiers.load(REPO)["subscription"].items():
+            with self.subTest(label):
+                self.assertRegex(name, r"^claude-[a-z]+-\d+-\d+$")
 
     def test_one_line_switches_the_backend(self) -> None:
         data = tiers.parse(re.sub(r"(?m)^backend: subscription", "backend: gateway", TABLE))
@@ -42,11 +48,11 @@ class TableTest(unittest.TestCase):
         # bug caught: a typo that silently falls back to some model
         for name, old, new in (
             ("unknown backend", "backend: subscription", "backend: openrouter"),
-            ("missing label", "  fast: sonnet\n", ""),
+            ("missing label", "  fast: claude-sonnet-5-6\n", ""),
             ("unknown label in steps", "  planner: strong", "  planner: medium"),
-            ("key twice", "  fast: sonnet\n", "  fast: sonnet\n  fast: opus\n"),
-            ("wrong indentation", "  fast: sonnet", "    fast: sonnet"),
-            ("no value", "  fast: sonnet", "  fast:"),
+            ("key twice", "  fast: claude-sonnet-5-6\n", "  fast: claude-sonnet-5-6\n  fast: claude-opus-5-6\n"),
+            ("wrong indentation", "  fast: claude-sonnet-5-6", "    fast: claude-sonnet-5-6"),
+            ("no value", "  fast: claude-sonnet-5-6", "  fast:"),
             ("zero", "escalate_after: 2", "escalate_after: 0"),
             ("list", "escalate_after: 2", "- escalate_after"),
         ):
@@ -214,8 +220,8 @@ class DispatchTierTest(tdh.DispatchCopy):
         return re.findall(rf"\{{ name: {name}, value: \"?([^\" }}]+)", self.applied.read_text())
 
     def test_the_tier_picks_the_model(self) -> None:
-        for selected, want in (("T001", "tier=fast model=sonnet"), ("T002", "tier=strong model=opus"),
-                               ("T001,T002", "tier=strong model=opus")):
+        for selected, want in (("T001", "tier=fast model=claude-sonnet-5-6"), ("T002", "tier=strong model=claude-opus-5-6"),
+                               ("T001,T002", "tier=strong model=claude-opus-5-6")):
             with self.subTest(selected):
                 code, lines = self.go("--tasks", selected, "--dry-run")
                 self.assertEqual(code, 0, self.err)
@@ -247,11 +253,11 @@ class DispatchTierTest(tdh.DispatchCopy):
         self.assertEqual([line for line in lines if line.startswith("ESCALATE:")],
                          ["ESCALATE: tier runs again with strong: CI gate red 2 times"])
         self.assertEqual(lines[-1], "RESULT: FAILED reason=local CI still failing after 2 fix attempts")
-        self.assertEqual(self.pod_env("MODEL"), ["sonnet", "opus"])
+        self.assertEqual(self.pod_env("MODEL"), ["claude-sonnet-5-6", "claude-opus-5-6"])
         self.assertEqual(self.pod_env("MAX_FIX_ATTEMPTS"), ["1", "2"])  # fast stops at its 2nd red gate
         self.assertEqual(self.calls("gh"), [])  # no PR for the fast branch
         self.assertEqual([(r["tier"], r["model"], r["gate_red"], r["escalated"], r["result"]) for r in self.rows()],
-                         [("fast", "sonnet", "2", "to strong", "FAILED"), ("strong", "opus", "3", "from fast", "FAILED")])
+                         [("fast", "claude-sonnet-5-6", "2", "to strong", "FAILED"), ("strong", "claude-opus-5-6", "3", "from fast", "FAILED")])
 
     def test_low_mutation_escalates_other_review_failures_do_not(self) -> None:
         for mutation, runs in (("low", 2), ("ok", 1)):
@@ -307,7 +313,7 @@ class DispatchTierTest(tdh.DispatchCopy):
         self.assertEqual([line for line in lines if line.startswith("ESCALATE:")],
                          ["ESCALATE: tier runs again with strong: hidden tests failed while the public tests passed"])
         self.assertIn(f"Close {self.PR}: the strong run opens its own PR", lines)
-        self.assertEqual(self.pod_env("MODEL"), ["sonnet", "opus"])  # once: the strong run also fails them and stops
+        self.assertEqual(self.pod_env("MODEL"), ["claude-sonnet-5-6", "claude-opus-5-6"])  # once: the strong run also fails them and stops
         self.assertEqual([(r["hidden"], r["escalated"]) for r in self.rows()],
                          [("FAIL", "to strong"), ("FAIL", "from fast")])
         refs = {c["args"][-1].split(":")[-1] for c in self.calls("git")
@@ -366,7 +372,7 @@ if args[:1] == ["install"]:
                 self.assertEqual(code, want, out + self.err)
                 self.assertIn("\nRunning hidden tests on ", out)
                 self.assertNotRegex(out, r"(?m)^(PRIVATE|RESULT|ESCALATE):")
-                self.assertEqual(self.pod_env("MODEL"), ["sonnet"])
+                self.assertEqual(self.pod_env("MODEL"), ["claude-sonnet-5-6"])
                 self.assertFalse((self.root / runs_csv.REL).exists())
                 self.assert_hidden_run_clean(logs=n)
 
@@ -378,9 +384,9 @@ if args[:1] == ["install"]:
                     f"model_match={match}\n==> RESULT: SUCCESS pr={self.PR}",))
                 row = self.rows()[-1]
                 self.assertEqual([row[k] for k in ("model", "model_used", "tokens_in", "tokens_out", "cost_usd")],
-                                 ["opus", used, "6921", "205", "0.0246"])
+                                 ["claude-opus-5-6", used, "6921", "205", "0.0246"])
                 self.assertEqual([line for line in lines if line.startswith("WARN: a session did not run on")],
-                                 [] if match == "yes" else [f"WARN: a session did not run on the model asked for: opus asked, {used} used (see the WARN lines of the log)"])
+                                 [] if match == "yes" else [f"WARN: a session did not run on the model asked for: claude-opus-5-6 asked, {used} used (see the WARN lines of the log)"])
 
     def test_forged_numbers_are_dropped(self) -> None:
         self.go("--tasks", "T002", pods=(
