@@ -50,7 +50,7 @@ class CollectSandbox(tdh.DispatchCopy):
         self.log = self.tmp / "pod run.log"  # a space: the printed command must quote it
         self.sha = self.artifact()
 
-    def artifact(self, files: dict[str, str] | None = None, draft: bool = False) -> str:
+    def artifact(self, files: dict[str, str] | None = None, draft: bool = False, bug: str = "") -> str:
         """Writes the log of a pod whose branch changes `files`; returns the commit of the branch."""
         pod = self.tmp / f"pod{len(list(self.tmp.glob('pod*')))}"
         subprocess.run([*tdh.GIT, "clone", "-q", "-b", self.BASE, str(self.origin), str(pod)], check=True)
@@ -61,7 +61,7 @@ class CollectSandbox(tdh.DispatchCopy):
         tdh.git(pod, "commit", "-q", "-m", f"work of {pod.name}")
         tdh.git(pod, "bundle", "create", "-q", str(pod / "branch.bundle"), f"{base}..HEAD")
         meta = {"job_id": self.JOB, "branch": self.BRANCH, "base_branch": self.BASE, "base_sha": base, "title": "Add a",
-                "draft": draft, "result_reason": "review not approved" if draft else "", "bug": ""}
+                "draft": draft, "result_reason": "review not approved" if draft else "", "bug": bug}
         tar = io.BytesIO()
         with tarfile.open(fileobj=tar, mode="w:gz") as t:
             for name, data in (("branch.bundle", (pod / "branch.bundle").read_bytes()),
@@ -102,7 +102,15 @@ class CollectTest(CollectSandbox):
         self.assertEqual(self.on_origin(), self.sha)
         self.assertEqual(len(self.gh("create")), 1)
         self.assertIn("the hidden tests have NOT run", self.text)
+        self.assertIn(f"  bash k8s/agents/dispatch.sh --hidden-only {PR}", lines)
         self.assert_no_scratch_ref()
+
+    def test_the_hidden_tests_command_names_the_bug_and_another_base(self) -> None:
+        self.artifact({"bugs/20260102-x/fix.md": "x\n"}, bug="20260102-x")
+        tdh.write(self.root / "CLAUDE.md", "- Base branch: `main`.\n")
+        code, lines = self.collect("--base", self.BASE)
+        self.assertEqual(code, 0, self.text)
+        self.assertIn(f"  bash k8s/agents/dispatch.sh --hidden-only {PR} --base {self.BASE} --bug 20260102-x", lines)
 
     def test_run_again_after_gh_failed(self) -> None:
         code, lines = self.collect(FAKE_CREATE_FAILS="1")

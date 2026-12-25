@@ -261,7 +261,7 @@ CLAUDE.md                     CODE / TEST rules, commands, base branch line
   presets.lock.json           hashes of the preset files and of the 3 skills rendered from it (preset_lock.py check)
 harness/tiers.yaml            which model each label (strong | fast | judge) is; read by .specify/scripts/tiers.py
 docs/harness/governance.md    the controls G-01 … G-24: where each is enforced, how it is checked, what is missing
-docs/harness/runs.csv         one row per pod run (tier, model, red gates, result), written by dispatch.sh
+docs/harness/runs.csv         one row per pod run (tier, model, red gates, result) and per --hidden-only run, written by dispatch.sh
 k8s/agents/                   run.sh, dispatch.sh, collect.sh, watch-pr.sh, job-template.yaml, tasks/EXAMPLE.md
 ci/                           local-ci.sh (the pipeline of `pnpm ci:local`)
 .github/workflows/ci.yml      jobs ci, spec-check, red-check
@@ -295,6 +295,7 @@ ci/                           local-ci.sh (the pipeline of `pnpm ci:local`)
 | `python3 .specify/scripts/stack_adapter.py summary --report <file> [--expect-files N]` | counts of a test report; fewer files than N: `NOT RUN`, exit 1 |
 | `python3 .claude/skills/spec-archive/scripts/change.py status\|sync\|archive --change <c> [--dry-run]` | main session only, through `/spec-archive` |
 | `bash k8s/agents/dispatch.sh <job-id> <task-file\|-> --title "<t>" [--mode full\|code-only] [--base <b>] [--change NNN-x [--tasks T001,T002] \| --bug <id>] [--no-wait] [--no-private] [--dry-run]` | last line `RESULT: …` |
+| `bash k8s/agents/dispatch.sh --hidden-only <PR number\|url> [--base <b>] [--bug <id>]` | only the hidden tests, on an open `agent/*` PR of this repo; no pod. Last line `RESULT: HIDDEN-PASS …`, or `RESULT: FAILED …` when they failed or did not run |
 | `bash k8s/agents/collect.sh <job-id> [--log <file>] [--base <b>] [--dry-run]` | normally called by `dispatch.sh` |
 | `bash k8s/agents/watch-pr.sh <pr-number\|pr-url> [max-wait-seconds]` | last line `CHECKS: PASS\|FAIL\|TIMEOUT` |
 
@@ -349,10 +350,10 @@ as harness files.
 | `approval.py verify` exits 1 | the gate is missing or a file changed since the approval (it prints a diff against `.approved/`): review, then approve again in your own terminal |
 | `approval.py verify` exits 2 | a file or heading the gate hashes is missing, or `approval.json` is broken |
 | `[stop-gate] approval.py verify --bug <id> crashed` | `verify` neither answered (0 / 2) nor printed this bug's pending line first with exit 1, e.g. a syntax error or failed import in `approval.py` (Python exits 1 before `main()`). The hook blocks once and shows the first line and the end of stderr; run `python3 .specify/scripts/approval.py verify --bug <id>` yourself and fix `approval.py` or the Python install. Never edit tests for it |
-| `PRIVATE: SKIPPED (…)` | the reason is in brackets: no hidden tests on this machine, the PR branch cannot be read, the install failed, or `harness.json` is invalid. Not a pass |
+| `PRIVATE: SKIPPED (…)` | the reason is in brackets: no hidden tests on this machine, the PR branch cannot be read, the install failed, or `harness.json` is invalid. Not a pass. Once the reason is gone: `bash k8s/agents/dispatch.sh --hidden-only <PR>` |
 | `PRIVATE: FAIL (…)` | the log is `${XDG_STATE_HOME:-~/.local/state}/ai-native-harness/hidden-test-logs/<job-id>-private-<time>.log`, outside the repo and **for you only**: open it in your own terminal, never pass it to an agent, and do not ask a Claude session to read it (the guard blocks it); decide yourself. `files N of M expected, K NOT RUN`: the runner never saw K hidden test files, usually because the runner config excludes the folder (see [What your app must provide](#what-your-app-must-provide)). `…, NO TEST RAN`: every hidden test file was reported but no test passed or failed (all skipped, or the report gives no counts). Known limits: the check compares counts, not paths, so an extra file the runner collects (a `*.spec.ts`, a file reported twice) can hide a missing one; pytest keys a test by the file where the test function is defined, so tests inherited from a class in another file can give a false NOT RUN |
 | red-check FAIL | the branch history is not test commit (failing) → code: see the printed reason, rebuild the commits in that order |
-| `RESULT: FAILED reason=gh pr create failed …` (or `git push`, `gh pr list`) | the pod's work is kept: run the `collect.sh … --log …` command it printed, once GitHub is reachable. The hidden tests do **not** run on that PR |
+| `RESULT: FAILED reason=gh pr create failed …` (or `git push`, `gh pr list`) | the pod's work is kept: run the `collect.sh … --log …` command it printed, once GitHub is reachable. The hidden tests do **not** run on that PR by themselves: run the `dispatch.sh --hidden-only …` command `collect.sh` prints then |
 | Pod `RESULT: FAILED reason=…` | full log in `k8s/agents/logs/<job-id>-<time>.log`; the pod stays 10 minutes (`kubectl logs job/agent-<job-id>`); with `artifact=ready` a draft PR is opened |
 | `CHECKS: TIMEOUT` | look at the run in the Actions tab (queued or stuck) |
 | `SPEC_PROBLEM: <file> <section> <reason>` | an agent found the spec wrong; the lines are in the PR's "Spec" section. Run `/speckit-clarify` again and approve again; no agent edits `specs/` |

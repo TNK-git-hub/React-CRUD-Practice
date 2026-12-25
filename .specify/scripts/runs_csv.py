@@ -3,7 +3,9 @@
 
     runs_csv.py append --root <repo> job=<id> tier=fast model=sonnet gate_red=2 result=FAILED reason="..."
 
-k8s/agents/dispatch.sh calls it once per pod run it waited for. A field that is not given stays empty, and an empty cell
+k8s/agents/dispatch.sh calls it once per pod run it waited for, and once per `dispatch.sh --hidden-only` (runtime
+`hidden-only`: the hidden tests of an open PR, no pod; tier, model, result and pod_result stay empty: leave it out when
+counting runs; the row of the pod run itself is not changed). A field that is not given stays empty, and an empty cell
 never reads as 0. `date` is filled in here. What the columns mean:
   result      the last RESULT line of dispatch.sh: SUCCESS needs an approved run AND an open PR
   pod_result  the pod alone (every gate and the review); compare tiers with this one, not with result
