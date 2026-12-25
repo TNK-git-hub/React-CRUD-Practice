@@ -12,6 +12,7 @@ import csv
 import io
 import json
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -148,6 +149,29 @@ class CollectTest(CollectSandbox):
                 self.assertIn("already exists on origin at another commit", lines[-1])
                 self.assertEqual(self.on_origin(), first)
                 self.assertEqual(len(self.gh("create")), creates)
+
+    def test_a_branch_that_appears_just_before_the_push_is_kept(self) -> None:
+        # bug caught: a forced push. The ls-remote check cannot see this branch: only a push that is not forced keeps it
+        other = self.artifact()
+        pod = max(self.tmp.glob("pod[0-9]*"))
+        tdh.git(pod, "push", "-q", "origin", "HEAD:refs/heads/elsewhere")  # the commit is on origin, the branch is not yet
+        self.sha = self.artifact()
+        self.assertEqual(self.on_origin(), "")
+        real, raced = shlex.quote(shutil.which("git") or "git"), self.tmp / "raced"
+        # git, except that someone else creates the branch right before `git push` runs
+        self.fake("git", f'''#!/bin/sh
+for a in "$@"; do
+  if [ "$a" = push ]; then
+    {real} --git-dir={shlex.quote(str(self.origin))} update-ref refs/heads/{self.BRANCH} {other} && : > {shlex.quote(str(raced))}
+  fi
+done
+exec {real} "$@"
+''')
+        code, lines = self.collect()
+        self.assertTrue(raced.exists(), self.text)
+        self.assertEqual((code, lines[-1]), (1, f"RESULT: FAILED reason=git push origin {self.BRANCH} failed"), self.text)
+        self.assertEqual(self.on_origin(), other)
+        self.assertEqual(self.gh("create"), [])
 
     def test_a_local_branch_at_another_commit_is_kept(self) -> None:
         tdh.git(self.root, "branch", self.BRANCH, self.BASE)
