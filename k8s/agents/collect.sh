@@ -166,7 +166,7 @@ rerun_hint() {
   fi
   echo "To open the PR later, run this again; it repeats every check and does not push a second time:"
   printf '  bash k8s/agents/collect.sh %s --log %q --base %s\n' "$JOB_ID" "$log" "$M_BASE"
-  echo "The hidden tests have NOT run on this branch, and collect.sh does not run them."
+  echo "The hidden tests have NOT run on this branch, and collect.sh does not run them: once the PR is open it prints the command that does."
 }
 
 [[ -n "$LOCAL_SHA" ]] || git -C "$ROOT" update-ref "refs/heads/$M_BRANCH" "$HEAD_SHA" "" || fail "cannot create the local branch $M_BRANCH"
@@ -193,7 +193,12 @@ if [[ -z "$PR_URL" ]]; then
   PR_URL="$(tail -n 1 <<<"$PR_URL")"
 fi
 # dispatch.sh sets HIDDEN_RUN_FOLLOWS=1 when it runs the hidden tests on this PR next
-[[ "${HIDDEN_RUN_FOLLOWS:-0}" == 1 ]] || echo "NOTE: the hidden tests have NOT run on $PR_URL (only dispatch.sh runs them): do not read the result below as passing them"
+if [[ "${HIDDEN_RUN_FOLLOWS:-0}" != 1 ]]; then
+  echo "NOTE: the hidden tests have NOT run on $PR_URL: do not read the result below as passing them. To run them:"
+  only="bash k8s/agents/dispatch.sh --hidden-only $PR_URL"
+  [[ "$M_BASE" == "$CLAUDE_BASE" ]] || only+=" --base $M_BASE"
+  echo "  $only${M_BUG:+ --bug $M_BUG}"
+fi
 if [[ "$M_DRAFT" == true ]]; then
   echo "RESULT: FAILED reason=${M_REASON:-pipeline failed} pr=${PR_URL}"
   exit 1
