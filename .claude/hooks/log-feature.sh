@@ -76,6 +76,9 @@ case "$tool" in
           add "$name" "$ver" open done
         elif [ -z "$(last_status "$name" "$ver" "")" ]; then
           add "$name" "$ver" change in-progress
+        elif [ "$(last_status "$name" "$ver" change)" = cancelled ] && [ "$(status_of "$project/$rel")" = Draft ]; then
+          # A cancelled change opened again with the same version
+          add "$name" "$ver" change in-progress
         fi
         case "$(status_of "$project/$rel")" in
           Draft)       add "$name" "$ver" spec in-progress ;;

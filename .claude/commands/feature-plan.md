@@ -8,7 +8,7 @@ Write the plan of one feature in its folder in `.claude/context/features/`, from
 templates `.claude/template/context/features/YYYYMMDD_HHMMPGGMM_featureName/plan.md` and
 `tasks.md`. The feature is:
 
-ARGUMENTS
+$ARGUMENTS
 
 ## 1. Check the inputs
 
@@ -27,7 +27,8 @@ ARGUMENTS
 3. If the folder's `spec.md` **Status** is `Implemented`, tell the user the feature is
    already implemented, with the path of its `verify.md`, that `/feature-change` changes
    it, and stop. If it is any other
-   status but `Approved`, tell the user to finish it with `/feature` first, and stop.
+   status but `Approved`, tell the user to finish it first, with `/feature`, or with
+   `/feature-change` if a change to it was interrupted, and stop.
 4. If the folder already holds `plan.md` or `tasks.md`, keep the current content of both
    files in mind, to restore it on Cancel (step 7). Then:
    - if the spec was changed by `/feature-change` since the plan was written (its
@@ -75,7 +76,7 @@ Ask with AskUserQuestion (several calls if there are more than 4 questions):
    `test-writer` task that writes its tests (except a setup task, Refs = `setup`, as the hint
    says), and every task's Status is `Todo` (in a delta update: every new or changed task).
 4. Every AC has a row in **Test strategy**; every US, FR, and NFR has a row in
-   **Traceability**.
+   **Traceability**, except the IDs marked "Removed in <version>".
 5. **Version** in `plan.md` is the spec's **Version**; the **Version** column of each new
    or changed task is that version too. For a delta update, change only what the changed
    IDs need (the last row of the spec's **Version history**, or for a change that kept the

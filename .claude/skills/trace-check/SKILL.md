@@ -43,7 +43,8 @@ Both modes:
    right as it is.
 5. **Test file → test-writer task.** Every test file named in **Test strategy** or
    **Traceability** is in the Files of a `test-writer` task, and every test file in the
-   Files of a `test-writer` task is named in **Test strategy** or **Traceability**.
+   Files of a `test-writer` task is named in **Test strategy** or **Traceability**, except
+   for a task whose Refs are all IDs marked "Removed in <version>".
 
 `after-code` mode, also:
 

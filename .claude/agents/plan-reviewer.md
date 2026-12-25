@@ -16,7 +16,7 @@ Check:
    stack, or the roadmap, unless the plan names it as a deviation.
 2. **Traceability.** Follow the `trace-check` skill in mode `before-code` on the feature
    folder. Every line under its **GAPS** is a finding.
-3. **NFR measurement.** Every NFR of the spec has a way to be measured or checked in
+3. **NFR measurement.** Every NFR of the spec not marked "Removed in <version>" has a way to be measured or checked in
    **Test strategy** (tool, target, where).
 4. **Strict TDD.** Every `coder` task depends on a `test-writer` task that comes before it
    and writes the tests it must make pass, except a setup task (Refs = `setup`), whose Done

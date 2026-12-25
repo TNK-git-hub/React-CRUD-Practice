@@ -9,6 +9,8 @@ You review one feature spec. You are given the path of a `spec.md` in
 `.claude/context/constitution/` (`mission.md`, `techstack.md`, `roadmap.md`). Do not read
 other files, and do not edit any file.
 
+Checks 2 and 3 skip the IDs marked "Removed in <version>".
+
 Check:
 
 1. **Constitution.** Anything in the spec that contradicts the mission, the tech stack, or

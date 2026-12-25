@@ -33,8 +33,9 @@ Folder names: see `.claude/rules/naming.md`.
    user the feature is already implemented, with the path of its `verify.md`, that
    `/feature-change` changes it, and stop.
 4. If the folder has no `plan.md` or `tasks.md`, or the **Status** of `spec.md` or
-   `plan.md` is not `Approved`, tell the user to finish them with `/feature` or
-   `/feature-plan` first, and stop.
+   `plan.md` is not `Approved`, tell the user to finish them first, with `/feature`
+   (or `/feature-change` if a change to the spec was interrupted) or `/feature-plan`, and
+   stop.
 
 ## 3. Baseline
 
@@ -62,8 +63,8 @@ Repeat until no task in `tasks.md` is `Todo`:
 4. Record `git status --porcelain` again. Every file that changed between the two, is not
    in the task's **Files**, and is not under `.claude/` is a file changed outside Files.
 5. The task is done when the subagent returns `READY` (`test-writer`) or `DONE` (`coder`),
-   its `run-checks` block agrees (FAIL for a `test-writer`, PASS for a `coder`, or the
-   setup task's **Done when**), and no file changed outside Files. Then set its **Status**
+   its `run-checks` block agrees (FAIL for a `test-writer`, or, when its task only removes
+   tests, PASS or no test file left; PASS for a `coder`, or the setup task's **Done when**), and no file changed outside Files. Then set its **Status**
    to `Done` in `tasks.md`. The subagents never change a Status: only this command does.
 6. Otherwise (`PASSED-EARLY`, `STUCK`, a disagreeing result, or a file changed outside
    Files), show the user what the subagent returned and the files involved, and ask with

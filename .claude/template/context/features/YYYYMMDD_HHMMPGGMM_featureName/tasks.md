@@ -5,8 +5,9 @@
 ## Tasks
 <!-- One row per task, IDs T-1, T-2, ... in the order they must run.
      Strict TDD: every coder task comes after the test-writer task that writes its tests;
-     the test-writer task is done when its tests run and FAIL for the expected reason, the
-     coder task when those tests PASS. The coder never changes a test. Each test's name starts
+     the test-writer task is done when its new or changed tests run and FAIL for the expected
+     reason (a task that only removes tests: when the tests left PASS), the coder task when
+     those tests PASS. The coder never changes a test. Each test's name starts
      with the ID of the AC it proves (e.g. "AC-3: ...").
      Setup task: a coder task with Refs = setup builds the project skeleton or tooling (e.g.
      the first feature of a greenfield project); it needs no test-writer task before it, and

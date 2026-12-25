@@ -68,6 +68,7 @@ One line each time a feature reaches a new phase or status:
 | --- | --- | --- |
 | `spec.md` written or edited for a feature with no line yet | `open` | `done` |
 | `spec.md` written or edited with a `ver` the feature has no line for yet (`/feature-change`) | `change` | `in-progress` |
+| `spec.md` written or edited with **Status** `Draft` while that `ver`'s last `change` is `cancelled` | `change` | `in-progress` |
 | `spec.md` **Status** set to `Approved` while that `ver`'s `change` is `in-progress` | `change` | `done` |
 | `spec.md` written or edited with **Status** `Draft` | `spec` | `in-progress` |
 | `spec.md` **Status** set to `Approved` | `spec` | `done` |

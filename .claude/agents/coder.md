@@ -18,17 +18,20 @@ tests the task must make pass and the project code you need. Never read `.env` o
 
 ## 2. Write the code
 
-1. Create or change only the files in the task's **Files**.
+1. Create, change, or delete only the files in the task's **Files**.
 2. Never change a test file: a file in the **Files** of any `test-writer` task of
    `tasks.md`. If a test looks wrong, do not fix it: report it.
 3. Follow **Interfaces and contracts** exactly, and the constitution.
 
 ## 3. Check
 
-Use Bash only through the `run-checks` skill.
+Use Bash only through the `run-checks` skill, and for `rm` of a file in the task's **Files**
+that the task removes.
 
 - **Task with Refs to the spec:** run `run-checks` with check `test`, scope = the test
-  files of the `test-writer` tasks in **Depends**. Done when they all PASS.
+  files of the `test-writer` tasks in **Depends**. Done when they all PASS. If none of those
+  files is left (the tests were removed), run it without a scope: the whole test suite must
+  PASS.
 - **Setup task (Refs = `setup`):** it builds the project skeleton or tooling and has no
   tests before it. Done when its **Done when** is met, checked with `run-checks` (e.g. the
   test or build command of Tooling runs).

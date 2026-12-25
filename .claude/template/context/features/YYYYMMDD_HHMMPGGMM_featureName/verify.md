@@ -6,8 +6,8 @@
 **Result:** <!-- PASS | FAIL -->
 
 ## 1. Baseline
-<!-- The output of `git status --porcelain` when the implementation of this feature started,
-     recorded once and kept when the implementation is resumed. "Clean" if it was empty. -->
+<!-- The output of `git status --porcelain` when the implementation of this Version
+     started, recorded once per Version and kept when the implementation is resumed. "Clean" if it was empty. -->
 
 ## 2. Checks
 <!-- One row each for test, lint, and build, from the run-checks skill on the whole project.

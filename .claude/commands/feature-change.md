@@ -13,7 +13,8 @@ Folder names, versions and snapshot folders: see `.claude/rules/naming.md`.
 
 ## 1. Find the feature
 
-1. If the argument above is empty, or holds only one word, do nothing else. Tell the user
+1. If the argument above is empty, or holds only one word (unless that feature's change can
+   be resumed, see step 2.2), do nothing else. Tell the user
    that `/feature-change` needs a feature and a change, for example
    `/feature-change product-review reviews can be edited for 24 hours`, and stop.
 2. If a folder in `.claude/context/features/` matches the first word exactly (its
@@ -31,6 +32,11 @@ Folder names, versions and snapshot folders: see `.claude/rules/naming.md`.
      of the current version are kept in a snapshot;
    - `Approved` — an **unversioned change**: the version stays; keep the current content of
      `spec.md` and `plan.md` (if any) in mind, to restore it on Cancel;
+   - `Draft` or `In review`, and the folder has a `plan.md` or a folder in `versions/` — an
+     **interrupted change**, which is resumed: read (step 3); if the argument gives a change,
+     ask only what it needs (second point of step 4) and apply it as steps 6.2 and 6.3 say,
+     adding its IDs to the last **Version history** row if that row is for the interrupted
+     change; then go on from step 7. Do not ask for a version and write no snapshot;
    - any other status — tell the user to finish the spec with `/feature` first, and stop.
 
 ## 3. Read
@@ -88,8 +94,11 @@ changed IDs, the open OQs, and the findings you fixed. Then ask with AskUserQues
 - **Revise** — ask what to change, edit `spec.md`, run step 7 again, and ask for approval
   again;
 - **Cancel** — for a versioned change, copy the files of `versions/v<earlier version>/`
-  back into the feature folder and delete that snapshot folder; for an unversioned change,
-  write back the content kept in step 2. Stop.
+  back into the feature folder, then delete that snapshot folder with `rm -r` as a Bash
+  command of its own (`hooks/log-feature.sh` only sees a command that starts with `rm`); for
+  an unversioned change, write back the content kept in step 2; for a resumed change, restore
+  and delete nothing: tell the user the spec keeps its current status, which snapshot folders
+  exist, and that git may hold the earlier spec. Stop.
 
 ## 9. Report
 

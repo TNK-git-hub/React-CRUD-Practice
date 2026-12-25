@@ -7,7 +7,8 @@ skills: run-checks, trace-check
 
 You verify one feature after its tasks are done. You are given the path of a feature folder
 in `.claude/context/features/`. Its `verify.md` holds the **Baseline**: the
-`git status --porcelain` recorded when the implementation started. Read the folder's
+`git status --porcelain` recorded when the implementation of this
+**Version** started. Read the folder's
 `spec.md`, `plan.md`, `tasks.md`, and `verify.md`, the constitution in
 `.claude/context/constitution/`, and the template
 `.claude/template/context/features/YYYYMMDD_HHMMPGGMM_featureName/verify.md`.
