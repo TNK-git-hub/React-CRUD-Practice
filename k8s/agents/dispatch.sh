@@ -280,16 +280,28 @@ fi
 # --- numbers of the run and the escalation fast -> strong ---
 # The last METRICS line is the one run.sh prints on exit; every value is matched whole, anything else reads as unknown
 metrics="$(grep -E '^==> METRICS ' "$LOG" | tail -n 1 || true)"
-GATE_RED=""; MUTATION=""
+GATE_RED=""; MUTATION=""; TOKENS_IN=""; TOKENS_OUT=""; COST=""; MODEL_USED=""; MODEL_MATCH=""
 [[ "$metrics" =~ \ gate_red=([0-9]{1,3})(\ |$) ]] && GATE_RED="${BASH_REMATCH[1]}"
 [[ "$metrics" =~ \ mutation=(ok|low|none)(\ |$) ]] && MUTATION="${BASH_REMATCH[1]}"
+[[ "$metrics" =~ \ tokens_in=([0-9]{1,12})(\ |$) ]] && TOKENS_IN="${BASH_REMATCH[1]}"
+[[ "$metrics" =~ \ tokens_out=([0-9]{1,12})(\ |$) ]] && TOKENS_OUT="${BASH_REMATCH[1]}"
+[[ "$metrics" =~ \ cost_usd=([0-9]{1,6}\.[0-9]{4})(\ |$) ]] && COST="${BASH_REMATCH[1]}"
+[[ "$metrics" =~ \ model_used=([A-Za-z0-9._:+-]{1,200})(\ |$) ]] && MODEL_USED="${BASH_REMATCH[1]}"
+[[ "$metrics" =~ \ model_match=(yes|no|unknown)(\ |$) ]] && MODEL_MATCH="${BASH_REMATCH[1]}"
+[[ "$MODEL_MATCH" != no ]] || echo "WARN: a session did not run on the model asked for: $MODEL asked, ${MODEL_USED:-unknown} used (see the WARN lines of the log)"
+# The pod's own result, before collect.sh: a PR that could not be opened is not a failure of the pod (columns pod_result, pr_result)
+POD_RESULT=FAILED; [[ "$line" != "RESULT: SUCCESS"* ]] || POD_RESULT=SUCCESS
+PR_RESULT=none
 # record_run <hidden: PASS|FAIL|SKIPPED|""> <escalated> <reason>: one row of docs/harness/runs.csv; a failure only warns
 record_run() {
   local result="${line#RESULT: }"
+  [[ "$line" != *" pr="* ]] || PR_RESULT=opened
   python3 "$ROOT/.specify/scripts/runs_csv.py" append --root "$ROOT" job="$JOB_ID" change="${CHANGE:-$BUG}" \
     task="${SPEC_TASKS:-${CHANGE:+all}}" runtime=claude tier="$TIER" model="$MODEL" gate_red="$GATE_RED" \
     mutation="$MUTATION" hidden="$1" seconds="$SECONDS" result="${result%% *}" escalated="$2" reason="$3" \
-    pr="$(sed -nE 's/.*[[:space:]]pr=([^[:space:]]+).*/\1/p' <<<"$line")" >&2 \
+    pr="$(sed -nE 's/.*[[:space:]]pr=([^[:space:]]+).*/\1/p' <<<"$line")" \
+    tokens_in="$TOKENS_IN" tokens_out="$TOKENS_OUT" cost_usd="$COST" pod_result="$POD_RESULT" pr_result="$PR_RESULT" \
+    model_used="$MODEL_USED" >&2 \
     || echo "WARN: this run is not in docs/harness/runs.csv (see above)"
 }
 # escalate <hidden> <reason>: records the fast run, then runs the same dispatch once more with strong; its RESULT is the last line
@@ -312,7 +324,8 @@ fi
 if [[ "$line" == *" artifact=ready"* ]]; then
   echo "Pod: $line"
   echo "Collecting the artifact: bash k8s/agents/collect.sh $JOB_ID --log ${LOG#$ROOT/} --base $BASE"
-  cout="$(bash "$DIR/collect.sh" "$JOB_ID" --log "$LOG" --base "$BASE" 2>&1)" || true
+  PR_RESULT=failed   # until a line with pr= says otherwise (record_run)
+  cout="$(HIDDEN_RUN_FOLLOWS="$PRIVATE" bash "$DIR/collect.sh" "$JOB_ID" --log "$LOG" --base "$BASE" 2>&1)" || true
   echo "$cout" | grep -vE '^RESULT: ' || true
   cline="$(grep -E '^RESULT: ' <<<"$cout" | tail -n 1)"
   line="${cline:-RESULT: FAILED reason=collect.sh printed no result (pod: ${line#RESULT: })}"

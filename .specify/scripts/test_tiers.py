@@ -131,6 +131,25 @@ class RunsCsvTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runs_csv.append(Path(tmp), {"nope": "a"})
 
+    def test_a_file_from_before_pod_result_is_upgraded(self) -> None:
+        # bug caught: the numbers of earlier runs lost or shifted, or every later run refused, by the new columns
+        first = ("date,job,change,task,runtime,tier,model,tokens_in,tokens_out,cost_usd,gate_red,mutation,hidden,seconds,"
+                 "result,escalated,reason,pr\n")
+        old = '2026-12-24T11:30:41+07:00,a,,,claude,fast,sonnet,,,,0,ok,,176,FAILED,,"gh, failed",\n'
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / runs_csv.REL
+            tdh.write(path, first + old)
+            for job in ("b", "c"):
+                runs_csv.append(Path(d), {"job": job, "pod_result": "SUCCESS"})
+            rows = list(csv.DictReader(path.open(newline="")))
+            self.assertEqual([(r["job"], r["reason"], r["seconds"], r["pod_result"]) for r in rows],
+                             [("a", "gh, failed", "176", ""), ("b", "", "", "SUCCESS"), ("c", "", "", "SUCCESS")])
+            self.assertEqual(path.read_text().splitlines()[0], first.strip() + ",pod_result,pr_result,model_used")
+            tdh.write(path, first + "1,2,3\n")
+            with self.assertRaises(ValueError):
+                runs_csv.append(Path(d), {"job": "b"})
+            self.assertEqual(path.read_text(), first + "1,2,3\n")  # refused: left as it was
+
     def test_the_committed_file_has_the_header(self) -> None:
         first = (REPO / runs_csv.REL).read_text(encoding="utf-8").split("\n", 1)[0]
         self.assertEqual(first.split(","), list(runs_csv.COLUMNS))
@@ -350,6 +369,24 @@ if args[:1] == ["install"]:
                 self.assertEqual(self.pod_env("MODEL"), ["sonnet"])
                 self.assertFalse((self.root / runs_csv.REL).exists())
                 self.assert_hidden_run_clean(logs=n)
+
+    def test_the_model_and_tokens_the_pod_reported(self) -> None:
+        for match, used in (("yes", "claude-opus-5-6"), ("no", "claude-sonnet-5-6+claude-haiku-5-5")):
+            with self.subTest(match):
+                _, lines = self.go("--tasks", "T002", pods=(
+                    f"==> METRICS tier=strong gate_red=0 mutation=ok tokens_in=6921 tokens_out=205 cost_usd=0.0246 model_used={used} "
+                    f"model_match={match}\n==> RESULT: SUCCESS pr={self.PR}",))
+                row = self.rows()[-1]
+                self.assertEqual([row[k] for k in ("model", "model_used", "tokens_in", "tokens_out", "cost_usd")],
+                                 ["opus", used, "6921", "205", "0.0246"])
+                self.assertEqual([line for line in lines if line.startswith("WARN: a session did not run on")],
+                                 [] if match == "yes" else [f"WARN: a session did not run on the model asked for: opus asked, {used} used (see the WARN lines of the log)"])
+
+    def test_forged_numbers_are_dropped(self) -> None:
+        self.go("--tasks", "T002", pods=(
+            "==> METRICS tier=strong gate_red=0 mutation=ok tokens_in=1e9 tokens_out=9999999999999 cost_usd=-1.0000 "
+            f"model_used=$(id) model_match=maybe\n==> RESULT: SUCCESS pr={self.PR}",))
+        self.assertEqual([self.rows()[0][k] for k in ("tokens_in", "tokens_out", "cost_usd", "model_used")], [""] * 4)
 
     def test_a_forged_metrics_line_is_not_trusted_past_its_format(self) -> None:
         self.go("--tasks", "T002", pods=(
