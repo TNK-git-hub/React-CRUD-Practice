@@ -2,7 +2,7 @@
 name: planner
 description: Turns an approved delta spec into plan and tasks — runs /speckit-plan, /speckit-tasks and /speckit-analyze for the change in .specify/feature.json. Use after the user approved the spec. Can only write to specs/changes/; in the change's spec.md it may only Edit the Architecture Decisions and Data Model sections.
 tools: Read, Write, Edit, Glob, Grep, Bash
-model: opus
+model: claude-opus-5-6
 permissionMode: default
 skills:
   - speckit-plan

@@ -65,7 +65,7 @@ Changing the folder layout = edit that file + the prose in `CLAUDE.md` and the a
 | `../../harness/tiers.yaml` | Which model each label (`strong`, `fast`, `judge`) is; read by `dispatch.sh` through `.specify/scripts/tiers.py` |
 | `run.sh` | The script that runs in the pod (ConfigMap `agent-script`, updated by `dispatch.sh`) |
 | `job-template.yaml` | Template of one Job; `dispatch.sh` fills in `JOB_ID`, `BASE_BRANCH`, `MODE`, the deadline. Set `REVIEW_ROUNDS`, `MUTATION_MIN` here |
-| `dispatch.sh` | Creates the task ConfigMap + Job, follows the log into `logs/`, calls `collect.sh`, runs the hidden tests (log and temporary worktree in `${XDG_STATE_HOME:-~/.local/state}/ai-native-harness/hidden-test-logs/`, outside the repo, mode 0700; for the user only, a Claude session must not read it and the guard blocks it), prints `PRIVATE` and `RESULT` |
+| `dispatch.sh` | Creates the task ConfigMap + Job, follows the log into `logs/`, calls `collect.sh`, runs the hidden tests (with `--hidden-only`: only these, on an open PR; log and temporary worktree in `${XDG_STATE_HOME:-~/.local/state}/ai-native-harness/hidden-test-logs/`, outside the repo, mode 0700; for the user only, a Claude session must not read it and the guard blocks it), prints `PRIVATE` and `RESULT` |
 | `collect.sh` | On this machine: takes the job's artifact from the log, checks it (as data only), pushes the branch (no force), opens the PR with `gh` |
 | `watch-pr.sh` | Waits for the PR's checks, prints the logs of the failed steps on failure |
 | `tasks/EXAMPLE.md` | Sample task file |
@@ -119,8 +119,23 @@ the command that finishes the job, `bash k8s/agents/collect.sh <job-id> --log <f
 because the Job is deleted 10 minutes after it ends; a log read with `kubectl` is saved to `k8s/agents/logs/` for that.
 - A second run repeats every check. A branch already on origin at **exactly** the artifact's commit is not pushed again; at
   another commit it is FAILED. Nothing is ever force-pushed. An open PR for that branch, base and commit is returned as it is.
-- **The hidden tests do not run on a PR opened this way** (only `dispatch.sh` runs them): `RESULT: SUCCESS` of `collect.sh`
-  does not mean they passed. `collect.sh` says so in its output. The row of `runs.csv` is not changed either.
+- **The hidden tests do not run on a PR opened this way**: `RESULT: SUCCESS` of `collect.sh` does not mean they passed.
+  `collect.sh` says so and prints the command that runs them (next section). The row of `runs.csv` is not changed either.
+
+### Only the hidden tests (`--hidden-only`)
+```bash
+bash k8s/agents/dispatch.sh --hidden-only <PR number|url> [--base <branch>] [--bug <id>]
+```
+For an open PR whose hidden tests have not run: opened by a second run of `collect.sh`, dispatched with `--no-private` or
+`--no-wait`, or `PRIVATE: SKIPPED` the first time. It starts no Job and no agent, and never escalates.
+- **It runs the PR's code on this machine**, as the hidden run after a pod does. So it takes only an open PR of this repo (not
+  a fork) on an `agent/<job-id>-<number>` branch into the base branch, and before anything is installed or run it checks
+  again that every changed file is in `pod.agentAreas` of the config at the commit where the branch left the base (`--bug <id>`
+  also allows `bugs/<id>/`). A person who pushed another file to that branch makes it a refusal: run the tests by hand.
+- The commit it checks is the commit it runs, and it is printed. A branch that moved since `gh` was asked is refused: run it again.
+- Last line `RESULT: HIDDEN-PASS pr=<url> commit=<sha>` (exit 0): the hidden tests passed on that commit, nothing more; it is
+  not the result of the pod, the review or CI. Failed, refused or not run at all: `RESULT: FAILED reason=…`, exit 1.
+- `runs.csv` gets a row of its own with `runtime` = `hidden-only` and no tier, model or result: leave it out when counting runs.
 
 ### Working from a spec (`--change`)
 Specs are written by the spec harness (`.claude/CLAUDE.md`), in `specs/changes/NNN-<feature>/` (layout: `specs/changes/.gitkeep`).
@@ -142,7 +157,7 @@ bash k8s/agents/dispatch.sh example-be k8s/agents/tasks/example-be.md --title ".
 ### Model by difficulty (`tier`)
 Every task line of `tasks.md` ends with ` — tier: fast (<reason>)` or ` — tier: strong (<reason>)`. The planner writes it,
 the user approves it with the plan (`tasks.md` is in the hash of gate `plan`, so changing a tier reopens the gate), and
-`dispatch.sh` turns it into a model name with `harness/tiers.yaml` and fills in `TIER`, `MODEL` and `MAX_FIX_ATTEMPTS` of the Job. All agents of the pod run use that model.
+`dispatch.sh` turns it into a model name with `harness/tiers.yaml` (full model names: `opus` / `sonnet` are another model in each Claude Code version) and fills in `TIER`, `MODEL` and `MAX_FIX_ATTEMPTS` of the Job. All agents of the pod run use that model.
 - Several tasks in one dispatch take the highest tier among them. A task without a valid tier stops `dispatch.sh`.
 - Without `--change` there is no approved tier: the run uses `strong`, or what `--tier fast|strong` says.
 - `fast` runs have no `code-planner` / `test-planner` session: each writer plans first and prints a `## Plan` section, which goes into the PR body.
