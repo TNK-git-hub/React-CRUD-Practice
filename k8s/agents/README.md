@@ -90,6 +90,7 @@ kubectl create secret generic agent-secrets \
 # with ONLY the permission "Contents: Read-only", nothing else.
 security find-certificate -c MWG -p /Library/Keychains/System.keychain > mwg-ca.pem
 kubectl create configmap mwg-ca --from-file=mwg-ca.crt=mwg-ca.pem
+bash k8s/egress/egress.sh apply          # the pods reach only the hosts of k8s/egress/allowlist.txt; dispatch.sh refuses to run without it
 ```
 The PR's CI runs on GitHub's cloud runner (`.github/workflows/ci.yml`); no runner needs to be installed in kind.
 
@@ -212,4 +213,7 @@ bash k8s/agents/dispatch.sh example-bug - --title "<PR title>" --bug 20261125-ex
 - Do not set `ANTHROPIC_API_KEY` in the pod: if it is there, Claude Code uses it instead of the subscription token.
 - The company proxy (MWG) re-signs HTTPS, so the ConfigMap `mwg-ca` and `NODE_EXTRA_CA_CERTS` are needed.
 - The pod is kept 10 minutes after it ends (`ttlSecondsAfterFinished: 600`); the full pod logs are in `k8s/agents/logs/` (gitignored); the hidden-test logs are not there (see `dispatch.sh` above).
+- The pod reaches only the hosts of `k8s/egress/allowlist.txt`, through a proxy (G-12, `k8s/egress/README.md`). After each job
+  `dispatch.sh` prints what was refused. `RESULT: FAILED reason=network: ...` is about the network, not about the agent's
+  work: no PR is opened and the task does not run again with `strong`. With `--no-wait`, compare `egress.sh state` yourself.
 - Two tasks must never change the same file, or their PRs will conflict.

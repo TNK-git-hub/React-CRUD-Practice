@@ -1,0 +1,5 @@
+# The only hosts an agent pod can reach (port 443, through k8s/egress/proxy.mjs). One line: <host>  # <who needs it, why>
+# Exact names only, no wildcard. A line without a reason stops the proxy. After an edit: bash k8s/egress/egress.sh apply
+registry.npmjs.org   # run.sh: npm install of Claude Code, pnpm for corepack, pnpm install (again in every pnpm ci:local)
+github.com           # run.sh: git clone of this repo; setup only
+api.anthropic.com    # claude -p: the model; every agent step

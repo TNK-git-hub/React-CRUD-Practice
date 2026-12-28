@@ -81,7 +81,7 @@ jobs:
   # spec_check.py --stage spec: every open change in specs/changes/ follows the rich delta template,
   # IDs are unique, no "(unassigned)" left, every scenario / NFR row is in Traceability, no delta
   # keywords in specs/capabilities/ or nfr.md. Empty specs/changes/ passes. Scripts use the stdlib only.
-  # Also runs .claude/hooks/guard-cases.mjs (allow / block cases of the guard.mjs hook).
+  # Also runs .claude/hooks/guard-cases.mjs (allow / block cases of the guard.mjs hook) and the tests of k8s/egress/.
   spec-check:
     name: spec-check
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
@@ -119,6 +119,10 @@ jobs:
 
       - name: Guard hook cases
         run: node .claude/hooks/guard-cases.mjs
+
+      # The egress proxy of the agent pods, its preflight and egress.sh (local sockets, a stand-in for kubectl)
+      - name: Egress tests (k8s/egress)
+        run: node --test k8s/egress/proxy.test.mjs k8s/egress/scripts.test.mjs
 
       - name: spec_check.py --stage spec
         env:
