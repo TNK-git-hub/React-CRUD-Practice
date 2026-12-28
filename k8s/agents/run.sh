@@ -67,6 +67,25 @@ noenv() { env -u CLAUDE_CODE_OAUTH_TOKEN "$@"; }
 RESULT="FAILED reason=script exited early (see the last ==> step)"
 fail() { RESULT="FAILED reason=$*"; exit 1; }
 
+# >>> network (G-12, k8s/egress/README.md)
+# network [--again]: preflight.mjs proves that the pod reaches the egress proxy and nothing else. It runs before anything is
+# downloaded, before every agent session and on exit, because kindnet opens the network when its filter stops. The reason
+# starts with "network:": dispatch.sh then opens no PR and does not run the task again with strong. An agent is root here
+# and could fake a later check: dispatch.sh also compares the kindnet pods before and after the job, out of its reach.
+NET_ON=0; NET_WHY=""
+network() {
+  local out
+  if out="$(noenv node /scripts/preflight.mjs "$@" 2>&1)"; then
+    log "network: ${out##*egress: }"
+    return 0
+  fi
+  sed 's/^/    /' <<<"$out"
+  NET_WHY="$({ grep '^egress: ' <<<"$out" || true; } | sed 's/^egress: //' | paste -sd';' - | cut -c1-400)"
+  NET_WHY="network: ${NET_WHY:-preflight.mjs failed without a message}"
+  return 1
+}
+# <<< network
+
 # >>> export (self-contained: the harness simulation extracts this block and sources it)
 # EXPORT: the pod has no GitHub write token. When the branch has commits, the pod prints them as a git bundle +
 # meta.json + pr-body.md (tar.gz, base64, 76 columns) between the lines "==> ARTIFACT BEGIN <job>" and
@@ -113,6 +132,9 @@ usage_metrics() {
 on_exit() {
   set +e
   local commits=0 draft=true reason exported=0
+  if [[ "${NET_ON:-0}" == 1 && "$RESULT" != "FAILED reason=network:"* ]] && ! network --again; then
+    RESULT="FAILED reason=${NET_WHY}"
+  fi
   echo "==> METRICS tier=${TIER:-} gate_red=${GATE_RED:-0} mutation=${MUT_STATE:-none}$(usage_metrics)"
   if [[ -n "${BASE_SHA:-}" ]] && git rev-parse --git-dir >/dev/null 2>&1; then
     commits="$(git rev-list --count "${BASE_SHA}..HEAD" 2>/dev/null || echo 0)"
@@ -271,6 +293,7 @@ run_agent() {
   local agent="$1" out="$2" prompt="$3" json="$2.json" err="$2.err"; shift 3
   local -a agent_env=(HARNESS_CI_GATE=run.sh)
   [[ "$READ_ONLY_ROLES" == *" ${agent} "* ]] && agent_env+=(SKIP_STOP_GATE=1)
+  network --again || fail "$NET_WHY"
   log "agent ${agent} starting"
   if ! env "${agent_env[@]}" claude -p --output-format json --model "$MODEL" --agent "$agent" "$prompt" \
     --allowedTools "$@" > "$json" 2> "$err"; then
@@ -641,6 +664,12 @@ take_plan() {
 # python3: harness_config.py (the agent areas, every run) and approval.py (--change / --bug) need it
 command -v python3 >/dev/null 2>&1 || fail "python3 not found in the pod image (needed by harness_config.py and approval.py)"
 log "Trusting corporate CA (MWG TLS inspection)"
+# Nothing is downloaded and no code of the repo runs before this passes: a new pod has an open network for a moment (about
+# half a second, measured) until the NetworkPolicy is in force; preflight.mjs waits for that
+stage "NETWORK: only the egress proxy may answer"
+network || fail "$NET_WHY"
+NET_ON=1
+
 update-ca-certificates >/dev/null
 
 # No GitHub CLI in the pod: it neither pushes nor opens PRs (collect.sh on the host does)
@@ -706,7 +735,8 @@ snapshot_red_tools || fail "cannot copy ${RED_TOOLS[*]} from ${BASE_SHA:0:8} for
 red_adapter red --help >/dev/null 2>&1 \
   || fail "stack_adapter.py on ${BASE_BRANCH} has no 'red' command (older than this run.sh): merge the harness change into ${BASE_BRANCH} first"
 log "RED gate tools: snapshot of ${BASE_SHA:0:8} in ${HARNESS_SNAP} (timeout ${RED_TIMEOUT} s per package)"
-noenv pnpm --version   # corepack picks the pnpm version of "packageManager" in package.json
+# NODE_USE_ENV_PROXY: this first call downloads pnpm, and corepack ignores HTTPS_PROXY without it
+NODE_USE_ENV_PROXY=1 noenv pnpm --version   # corepack picks the pnpm version of "packageManager" in package.json
 
 # ---------- spec (optional) ----------
 CHANGE="$(head -n 1 /task/change.txt 2>/dev/null || true)"

@@ -198,7 +198,7 @@ elif args[:1] == ["apply"]:
 elif args[:2] == ["get", "pods"]:
     print("agent-pod-1")
 elif args[:2] == ["get", "pod"]:
-    print("Succeeded")
+    print("10.244.0.9" if "podIP" in args[-1] else "Succeeded")
 elif args[:1] == ["logs"]:
     print(os.environ["FAKE_POD_LOG"])
 sys.exit(0)
@@ -546,6 +546,19 @@ class HiddenRunFailureTest(PrivateRunSandbox):
 
 
 # ------------------------------------------------------------------------------------------------------- 2 and 3
+# k8s/egress/egress.sh of a cluster whose network is closed (the real one: k8s/egress/scripts.test.mjs)
+FAKE_EGRESS = """#!/usr/bin/env bash
+echo "$*" >> "$FAKE_EGRESS_LOG"
+case "$1" in
+  check) printf '%b' "${FAKE_CHECK-EGRESS_STATE=a-1:0\\nEGRESS_PROXY=http://10.96.7.7:3128\\nEGRESS_CLOSED=1.1.1.1:443 10.96.0.1:443\\nEGRESS_LIST_SHA=$(printf '0%.0s' {1..64})\\n}"
+    exit "${FAKE_CHECK_RC:-0}" ;;
+  state) echo "${FAKE_STATE-a-1:0}"; exit "${FAKE_STATE_RC:-0}" ;;
+  denied) echo "2 gitlab.com:443 reason=not-in-allowlist" ;;
+  *) exit 9 ;;
+esac
+"""
+
+
 class DispatchCopy(Sandbox):
     """A copy of dispatch.sh (same bytes) in a temporary repo whose base branch is pushed to a fake origin."""
 
@@ -553,7 +566,9 @@ class DispatchCopy(Sandbox):
 
     def setUp(self) -> None:
         super().setUp()
-        copy_into(self.root, *SCRIPTS, "k8s/agents/dispatch.sh", "k8s/agents/run.sh", "k8s/agents/job-template.yaml")
+        copy_into(self.root, *SCRIPTS, "k8s/agents/dispatch.sh", "k8s/agents/run.sh", "k8s/agents/job-template.yaml",
+                  "k8s/egress/preflight.mjs")
+        write(self.root / "k8s/egress/egress.sh", FAKE_EGRESS)
         write(self.root / ".specify/scripts/approval.py", FAKE_APPROVAL)
         write(self.root / "CLAUDE.md", f"## Branches\n- Base branch: `{self.BASE}`. Change branches start from it.\n")
         write(self.root / "task.md", "## Goal\nDo the thing.\n")
@@ -562,7 +577,8 @@ class DispatchCopy(Sandbox):
         git(self.root, "push", "-q", "origin", self.BASE)
         self.configmaps = self.tmp / "configmaps.log"
         self.fake("kubectl", FAKE_KUBECTL)
-        self.env |= {"FAKE_CONFIGMAPS": str(self.configmaps)}
+        self.egress = self.tmp / "egress.log"
+        self.env |= {"FAKE_CONFIGMAPS": str(self.configmaps), "FAKE_EGRESS_LOG": str(self.egress)}
 
     def dispatch(self, *args: str, pod_log: str = "") -> subprocess.CompletedProcess:
         return subprocess.run([BASH, str(self.root / "k8s/agents/dispatch.sh"), *args], cwd=self.root,
@@ -721,10 +737,11 @@ class PodManifestTest(unittest.TestCase):
         for word in ("hostPath", "persistentVolumeClaim", "emptyDir", "nfs:", "csi:", "local:"):
             self.assertNotIn(word, self.TEMPLATE)
 
-    def test_agent_script_configmap_is_run_sh_only(self) -> None:
+    def test_agent_script_configmap_is_run_sh_and_preflight_only(self) -> None:
         lines = [line for line in DISPATCH.read_text(encoding="utf-8").splitlines() if "agent-script" in line]
         self.assertEqual([line.split(" --dry-run")[0] for line in lines],
-                         ['kubectl create configmap agent-script --from-file=run.sh="$DIR/run.sh"'])
+                         ['kubectl create configmap agent-script --from-file=run.sh="$DIR/run.sh" '
+                          '--from-file=preflight.mjs="$ROOT/k8s/egress/preflight.mjs"'])
 
     def test_pod_files_name_no_hidden_test_runner(self) -> None:
         for rel in ("k8s/agents/run.sh", "k8s/agents/job-template.yaml"):
