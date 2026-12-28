@@ -1,7 +1,9 @@
 // node --test k8s/egress/scripts.test.mjs   preflight.mjs against local sockets, egress.sh against a stand-in for kubectl
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import dgram from "node:dgram";
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -55,6 +57,45 @@ test("preflight: another allowlist, no proxy, missing values fail", async (t) =>
     assert.equal(r.code, 1, r.out);
     assert.match(r.out, want);
   }
+});
+
+test("preflight: a proxy that lets every host through fails, although its /healthz is right", async (t) => {
+  const { check } = await pod(t);
+  const sha = "a".repeat(64);
+  const lax = http.createServer((_, res) => res.end(`ok allowlist=${sha}\n`));
+  lax.on("connect", (_, socket) => { socket.on("error", () => {}); socket.end("HTTP/1.1 200 Connection established\r\n\r\n"); });
+  const port = await listen(lax);
+  t.after(() => { lax.close(); lax.closeAllConnections(); });
+  const r = await check({ HTTPS_PROXY: `http://127.0.0.1:${port}`, EGRESS_LIST_SHA: sha });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /did not refuse a host that is not in the list \(200\)/);
+});
+test("preflight: port 53 is asked over UDP too; any answer means open, silence means closed", async (t) => {
+  // A test cannot listen on port 53, so the resolver of the child process is sent to this server's port. Nothing may
+  // listen on TCP 127.0.0.1:53 of this machine: the silent case would fail then
+  const { check } = await pod(t);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "egress-dns-"));
+  let answer = true, asked = 0;
+  const dns = dgram.createSocket("udp4", (q, from) => {
+    asked++;
+    if (!answer) return;
+    q.writeUInt16BE(0x8183, 2); // NXDOMAIN: also an answer
+    dns.send(q, from.port, from.address);
+  });
+  await new Promise((r) => { dns.bind(0, "127.0.0.1", r); });
+  t.after(() => { dns.close(); fs.rmSync(dir, { recursive: true }); });
+  fs.writeFileSync(path.join(dir, "redirect.mjs"), `import { Resolver } from "node:dns/promises";
+const real = Resolver.prototype.setServers;
+Resolver.prototype.setServers = function (list) { return real.call(this, list.map((ip) => ip + ":${dns.address().port}")); };
+`);
+  const env = { EGRESS_CLOSED: "127.0.0.1:53", NODE_OPTIONS: `--import=${path.join(dir, "redirect.mjs")}` };
+  const open = await check(env, "--again");
+  assert.equal(open.code, 1, open.out);
+  assert.match(open.out, /127\.0\.0\.1:53 answers without the proxy/);
+  answer = false; asked = 0;
+  const silent = await check(env, "--again");
+  assert.equal(silent.code, 0, silent.out);
+  assert.ok(asked > 0, "the UDP server was asked");
 });
 
 const KUBECTL = `#!/bin/bash

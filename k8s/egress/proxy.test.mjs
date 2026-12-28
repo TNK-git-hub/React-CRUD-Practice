@@ -71,11 +71,31 @@ test("upper case and a final dot are the same host", async (t) => {
   }
 });
 test("another TLS name behind an allowed host is cut, and nothing reaches the site", async (t) => {
-  const { connect, got, log } = await setup(t);
-  const { socket } = await connect("ok.example:443");
-  assert.equal(await over(socket, "other.example"), "");
-  assert.deepEqual(got, []);
-  assert.match(log[0], /^DENY ok\.example:443 .*reason=tls-name-is-other\.example$/);
+  // private.example is in the list too: an allowed name is not enough, it must be the one that was asked for
+  for (const name of ["other.example", "private.example"]) {
+    const { connect, got, log } = await setup(t);
+    const { socket } = await connect("ok.example:443");
+    assert.equal(await over(socket, name), "");
+    assert.deepEqual(got, []);
+    assert.equal(log.length, 1);
+    assert.ok(log[0].startsWith("DENY ok.example:443 ") && log[0].endsWith(`reason=tls-name-is-${name}`), log[0]);
+  }
+});
+test("private addresses are refused unless the caller says otherwise", async (t) => {
+  // the other tests pass their own publicOnly to reach a local site; the real proxy runs with the default
+  const log = [];
+  let reached = 0;
+  const site = net.createServer((s) => { reached++; s.destroy(); });
+  const { server } = createProxy({ listText: LIST, log: (l) => log.push(l), lookup: async () => [{ family: 4, address: "127.0.0.1" }], port: await listen(site) });
+  const proxy = await listen(server);
+  t.after(() => { site.close(); server.close(); server.closeAllConnections(); });
+  const status = await new Promise((done, no) => {
+    http.request({ host: "127.0.0.1", port: proxy, method: "CONNECT", path: "ok.example:443" })
+      .on("connect", (res, socket) => { socket.destroy(); done(res.statusCode); }).on("error", no).end();
+  });
+  assert.equal(status, 403);
+  assert.match(log[0], /^DENY ok\.example:443 .*reason=resolves-to-a-private-address$/);
+  assert.equal(reached, 0);
 });
 test("no TLS at all is cut", async (t) => {
   const { connect, got, log } = await setup(t);

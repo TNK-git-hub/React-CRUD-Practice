@@ -213,6 +213,60 @@ class PodNetworkTest(unittest.TestCase):
         self.assertRegex(out[-1], "^FAILED reason=network: ")
 
 
+# egress.sh check only compares the cluster with the file, so a rule that is too wide in the file would pass it, and
+# preflight.mjs cannot see every one (another pod of namespace egress). Both policies are written out here a second time,
+# without their comments: whoever changes one has to change it here too.
+POLICIES = {
+    "agent-only-to-egress-proxy": """apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-only-to-egress-proxy
+  namespace: default
+spec:
+  podSelector:
+    matchLabels: { app: claude-agent-job }
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: egress } }
+          podSelector: { matchLabels: { app: egress-proxy } }
+      ports: [{ protocol: TCP, port: 3128 }]""",
+    "egress-proxy": """apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-proxy
+  namespace: egress
+spec:
+  podSelector:
+    matchLabels: { app: egress-proxy }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: default } }
+          podSelector: { matchLabels: { app: claude-agent-job } }
+      ports: [{ protocol: TCP, port: 3128 }]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+    - to:
+        - ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16] }
+      ports: [{ protocol: TCP, port: 443 }]""",
+}
+
+
+class PolicyTest(unittest.TestCase):
+    def test_the_manifest_holds_exactly_these_two_policies(self) -> None:
+        text = (REPO / "k8s/egress/egress.yaml").read_text(encoding="utf-8")
+        lines = [re.sub(r"(^|\s+)#.*$", "", line) for line in text.splitlines()]
+        docs = "\n".join(line for line in lines if line.strip()).split("\n---\n")
+        # no other object either: a third policy would add up with these
+        self.assertEqual([re.search(r"(?m)^kind: (\S+)$", d)[1] for d in docs],
+                         ["Namespace", "Deployment", "Service", "NetworkPolicy", "NetworkPolicy"])
+        self.assertEqual(docs[3:], list(POLICIES.values()))
+
+
 class WiringTest(unittest.TestCase):
     def test_ci_runs_the_node_tests(self) -> None:
         ci = (REPO / ".github/workflows/ci.yml").read_text()
