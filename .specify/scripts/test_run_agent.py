@@ -50,7 +50,7 @@ class RunAgentTest(unittest.TestCase):
         """One run_agent per stdout, then `after`, then the METRICS line; returns the log. The gates' file is self.out."""
         text = run_sh()
         (self.tmp / "err").write_text(stderr)
-        script = ["set -euo pipefail", f"JOB_ID=t; TIER=fast; GATE_RED=0; MODEL={model}",
+        script = ["set -euo pipefail", "network() { :; }", f"JOB_ID=t; TIER=fast; GATE_RED=0; MODEL={model}",
                   between(text, "USE_N=0", "MUTATION_MIN="), between(text, "log() ", "RESULT="),
                   between(text, "usage_metrics() ", "on_exit() "), between(text, "verdict() ", "# plan_of"),
                   between(text, "READ_ONLY_ROLES=", "# Files changed since a SHA")]

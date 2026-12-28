@@ -537,7 +537,7 @@ debugging, then off again.
 | G-15 | Log every call: key, alias, model, tokens, cost | `check.sh` alias step: one `LiteLLM_SpendLogs` row per call (key alias, model alias, model, tokens, spend) |
 | G-22 | Pinned versions | Digests in `litellm.yaml` / `postgres.yaml`; cosign verify (step 4); `ctr images ls` + `crictl inspecti` (step 7); `check.sh` preflight compares the running pods' imageID with the YAML |
 | G-24 | One command revokes the key | `check.sh` revocation step: `POST /key/block`, then calls are refused after a measured delay; `/key/delete`. Command above |
-| G-12 (partial) | Network isolation | `networkpolicy.yaml`: only litellm pods reach `postgres:5432`. Enforcement proof in step 10b. Nothing else is isolated yet |
+| G-12 (partial) | Network isolation | `networkpolicy.yaml`: only litellm pods reach `postgres:5432`. Enforcement proof in step 10b. The agent pods: `k8s/egress/README.md` |
 
 Enterprise licence: none of the above needs one in LiteLLM's tier table (`/docs/enterprise`). Virtual keys, per-key
 budgets and models, spend logs, fallbacks, `/key/block` and telemetry opt-out are open source. Audit logs (who

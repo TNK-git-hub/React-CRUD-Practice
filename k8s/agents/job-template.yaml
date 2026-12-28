@@ -1,12 +1,13 @@
 # Template for ONE agent Job. Not used directly: dispatch.sh replaces __JOB_ID__, __BASE_BRANCH__, __MODE__, __DEADLINE__,
-# __TIER__, __MODEL__, __MAX_FIX__
+# __TIER__, __MODEL__, __MAX_FIX__, __EGRESS_PROXY__, __EGRESS_CLOSED__, __EGRESS_LIST_SHA__ (from k8s/egress/egress.sh check)
 # (checked to hold only safe characters); the task and the PR title are in the ConfigMap "task-__JOB_ID__".
 #
 # Needed in the namespace beforehand (see README.md):
 #   Secret    agent-secrets  (CLAUDE_CODE_OAUTH_TOKEN; GH_READ_TOKEN only for a private repo; no GitHub write token:
 #                             the host pushes and opens the PR with collect.sh)
 #   ConfigMap mwg-ca         (CA of the company proxy)
-#   ConfigMap agent-script   (run.sh; dispatch.sh creates / updates it from k8s/agents/run.sh)
+#   ConfigMap agent-script   (run.sh + preflight.mjs; dispatch.sh creates / updates it from k8s/agents and k8s/egress)
+#   The egress proxy and its NetworkPolicies (k8s/egress/README.md): they select this pod by the label app: claude-agent-job
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -25,6 +26,10 @@ spec:
         agent-job-id: __JOB_ID__
     spec:
       restartPolicy: Never
+      automountServiceAccountToken: false   # nothing here talks to the API server
+      # G-12: no DNS in the pod, the egress proxy resolves the names. Nothing listens here, so a lookup fails at once
+      dnsPolicy: None
+      dnsConfig: { nameservers: ["127.0.0.1"] }
       volumes:
         - name: script
           configMap:
@@ -39,6 +44,7 @@ spec:
         - name: agent
           image: node:22-bookworm@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63   # G-22: multi-arch index, read 2026-12-24
           command: ["bash", "/scripts/run.sh"]
+          securityContext: { capabilities: { drop: ["NET_RAW"] } }
           volumeMounts:
             - { name: script, mountPath: /scripts }
             - { name: task, mountPath: /task }
@@ -57,6 +63,13 @@ spec:
             - { name: REVIEW_ROUNDS, value: "2" }           # rounds back to the writers after review
             - { name: MUTATION_MIN, value: "70" }           # minimum mutation score (%) on the changed src files
             - { name: RED_TIMEOUT, value: "600" }           # seconds per package for the RED run before it is killed
+            # G-12: the only way out (k8s/egress/allowlist.txt). EGRESS_*: what preflight.mjs checks
+            - { name: HTTPS_PROXY, value: "__EGRESS_PROXY__" }
+            - { name: https_proxy, value: "__EGRESS_PROXY__" }
+            - { name: NO_PROXY, value: "localhost,127.0.0.1,::1" }
+            - { name: EGRESS_CLOSED, value: "__EGRESS_CLOSED__" }
+            - { name: EGRESS_LIST_SHA, value: "__EGRESS_LIST_SHA__" }
+            - { name: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, value: "1" }   # telemetry: its hosts are not in the list
             - { name: NODE_EXTRA_CA_CERTS, value: /usr/local/share/ca-certificates/mwg/mwg-ca.crt }
           resources:
             requests: { cpu: 500m, memory: 512Mi }

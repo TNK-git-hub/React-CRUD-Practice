@@ -461,9 +461,12 @@ ESCALATE_AFTER="$(tiers escalate-after)" || fail "harness/tiers.yaml missing or 
 # A fast run stops at its escalate_after-th red CI gate; a strong run keeps its two fix rounds
 MAX_FIX=2; [[ "$TIER" == strong ]] || MAX_FIX=$((ESCALATE_AFTER - 1))
 
+# The values of the closed network (G-12) come from egress.sh check, just before the Job; a dry run needs no cluster
+EGRESS_PROXY="(from egress.sh check)"; EGRESS_CLOSED="$EGRESS_PROXY"; EGRESS_LIST_SHA="$EGRESS_PROXY"; EGRESS_STATE=""
 render() {
   sed -e "s|__JOB_ID__|$JOB_ID|g" -e "s|__BASE_BRANCH__|$BASE|g" -e "s|__MODE__|$MODE|g" -e "s|__DEADLINE__|$DEADLINE|g" \
     -e "s|__TIER__|$TIER|g" -e "s|__MODEL__|$MODEL|g" -e "s|__MAX_FIX__|$MAX_FIX|g" \
+    -e "s|__EGRESS_PROXY__|$EGRESS_PROXY|g" -e "s|__EGRESS_CLOSED__|$EGRESS_CLOSED|g" -e "s|__EGRESS_LIST_SHA__|$EGRESS_LIST_SHA|g" \
     "$DIR/job-template.yaml"
 }
 if [[ "$DRY" == 1 ]]; then
@@ -487,8 +490,21 @@ if git -C "$ROOT" rev-parse --verify -q "$BASE" >/dev/null && git -C "$ROOT" rev
   [[ "$ahead" == 0 ]] || echo "WARN: local '$BASE' is $ahead commit(s) ahead of origin; the pod clones origin/$BASE"
 fi
 
+# --- the pod's network (G-12): no proxy, no NetworkPolicy, or not those of this repo -> no Job ---
+EGRESS="$ROOT/k8s/egress/egress.sh"
+egress_out="$(bash "$EGRESS" check)" || fail "network: the agent pod would not be closed off (see the egress: line above, k8s/egress/README.md)"
+egress_value() {
+  local v; v="$(sed -n "s/^$1=//p" <<<"$egress_out")"
+  [[ "$v" =~ ^$2$ ]] || fail "network: egress.sh check gave no valid $1"
+  printf '%s' "$v"
+}
+EGRESS_PROXY="$(egress_value EGRESS_PROXY 'http://[0-9.]+:[0-9]+')" || { echo "$EGRESS_PROXY"; exit 1; }
+EGRESS_CLOSED="$(egress_value EGRESS_CLOSED '[0-9.]+:[0-9]+( [0-9.]+:[0-9]+)*')" || { echo "$EGRESS_CLOSED"; exit 1; }
+EGRESS_LIST_SHA="$(egress_value EGRESS_LIST_SHA '[0-9a-f]{64}')" || { echo "$EGRESS_LIST_SHA"; exit 1; }
+EGRESS_STATE="$(egress_value EGRESS_STATE '[0-9a-f-]+:[0-9]+(,[0-9a-f-]+:[0-9]+)*')" || { echo "$EGRESS_STATE"; exit 1; }
+
 # --- create / update the script + task ConfigMaps, then the Job ---
-kubectl create configmap agent-script --from-file=run.sh="$DIR/run.sh" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl create configmap agent-script --from-file=run.sh="$DIR/run.sh" --from-file=preflight.mjs="$ROOT/k8s/egress/preflight.mjs" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl delete job "agent-$JOB_ID" --ignore-not-found --wait=true >/dev/null
 kubectl delete configmap "task-$JOB_ID" --ignore-not-found >/dev/null
 kubectl create configmap "task-$JOB_ID" --from-file=task.md="$TASK_FILE" --from-literal=title.txt="$TITLE" \
@@ -499,6 +515,8 @@ echo "Dispatched job agent-$JOB_ID (base: $BASE, mode: $MODE, tier: $TIER, model
 if [[ "$WAIT" != 1 ]]; then
   echo "The pod has no GitHub write token: when the job is done, open its PR from this machine with"
   echo "  bash k8s/agents/collect.sh $JOB_ID --base $BASE"
+  echo "First check that kindnet did not restart meanwhile (the network of the pod is open while it does). This must print $EGRESS_STATE :"
+  echo "  bash k8s/egress/egress.sh state"
   echo "RESULT: DISPATCHED job=agent-$JOB_ID"
   exit 0
 fi
@@ -537,6 +555,28 @@ GATE_RED=""; MUTATION=""; TOKENS_IN=""; TOKENS_OUT=""; COST=""; MODEL_USED=""; M
 # The pod's own result, before collect.sh: a PR that could not be opened is not a failure of the pod (columns pod_result, pr_result)
 POD_RESULT=FAILED; [[ "$line" != "RESULT: SUCCESS"* ]] || POD_RESULT=SUCCESS
 PR_RESULT=none
+# --- the pod's network during the job (G-12) ---
+# kindnet enforces the NetworkPolicies and lets everything through while it restarts, between two checks of the pod too.
+# Another uid or restart count than before the job, or none to read: the job does not count, whatever the pod says. The
+# branch stays in the log (no PR), and the reason never matches the escalation below: a stronger model does not help.
+ip="$(kubectl get pod "$pod" -o jsonpath='{.status.podIP}' 2>/dev/null || true)"
+if [[ "$ip" =~ ^[0-9]+(\.[0-9]+){3}$ ]] && denied="$(bash "$EGRESS" denied "$((SECONDS + 5))s" "$ip")"; then
+  echo "Refused by the egress proxy (times, host, reason):"; sed 's/^/  /' <<<"$denied"
+else
+  echo "WARN: cannot tell what the egress proxy refused to this pod"
+fi
+state_now="$(bash "$EGRESS" state)" || state_now=""
+net=""
+if [[ "$state_now" != "$EGRESS_STATE" ]]; then
+  net="network: kindnet restarted during the job or cannot be read, so the pod's network may have been open"
+elif [[ "$line" == "RESULT: FAILED reason=network:"* ]]; then
+  net="$(sed -E 's/^RESULT: FAILED reason=//; s/ artifact=ready$//' <<<"$line")"
+fi
+if [[ -n "$net" ]]; then
+  echo "Pod: $line"
+  [[ "$line" != *" artifact=ready"* ]] || echo "No PR for this run. To look at its branch anyway: bash k8s/agents/collect.sh $JOB_ID --log ${LOG#$ROOT/} --base $BASE"
+  line="RESULT: FAILED reason=$net"
+fi
 # record_run <hidden: PASS|FAIL|SKIPPED|""> <escalated> <reason>: one row of docs/harness/runs.csv; a failure only warns
 record_run() {
   local result="${line#RESULT: }"
