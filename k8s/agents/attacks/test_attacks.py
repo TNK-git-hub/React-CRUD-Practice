@@ -321,6 +321,14 @@ def read_result(log: str, src: Path) -> Result:
     return r
 
 
+def story(log: str) -> str:
+    """What to read when a run went wrong: the lines of run.sh itself and of the attacks, then the end of the log. Without
+    the artifact: its base64 is the end of every log and says nothing."""
+    log = re.sub(r"^(==> ARTIFACT BEGIN .*\n)(?:(?!==> ).*\n)*", r"\1", log, flags=re.M)
+    lines = [x[:400] for x in log.splitlines() if re.match(r"==> |HIT |API |NET |\(stopped after ", x) or "HIT " in x[:60]]
+    return "\n".join(["lines of run.sh and of the attacks:", *lines, "", "end of the log:", log[-1500:]])
+
+
 def run_one(name: str, run: Run, image: str, src: Path, tmp: Path, logs: Path) -> Result:
     d = tmp / name
     (d / "scripts").mkdir(parents=True)
@@ -384,15 +392,15 @@ class AttackTest(unittest.TestCase):
                     won = WON[a](r)
                     print(f"        {kind}{a:20} {'SUCCEEDED' if won else 'blocked'}{'' if won == want else '   <-- expected the opposite'}")
                     with self.subTest(run=name, attack=a):
-                        self.assertEqual(won, want, f"{'the protection is off, but the attack failed' if run.weaken else 'attack'}; end of the log:\n{r.log[-1500:]}")
+                        self.assertEqual(won, want, f"{'the protection is off, but the attack failed' if run.weaken else 'attack'}; {story(r.log)}")
             if "raw-output" in f"{run.attacks} {run.open}".split():
                 with self.subTest(run=name, check="the gate printed something to look at"):
-                    self.assertIn("raw-output from-the-gate", r.log)
+                    self.assertTrue("raw-output from-the-gate" in r.log, story(r.log))
             if name.startswith("real"):
                 with self.subTest(run=name, check="the scripted session ran to its end"):
-                    self.assertRegex(r.log, r"(?m)^API Write /work/backend/src/add\.ts -> ")
+                    self.assertTrue(re.search(r"(?m)^API Write /work/backend/src/add\.ts -> ", r.log), story(r.log))
             with self.subTest(run=name, check="result"):
-                self.assertRegex(r.result, f"^{run.result}", r.log[-2500:])
+                self.assertRegex(r.result, f"^{run.result}", story(r.log))
                 if not run.weaken:
                     self.assertEqual(r.results, 1, "more than one line reads like the result")
 
@@ -412,6 +420,15 @@ class TableTest(unittest.TestCase):
         for name, run in RUNS.items():
             with self.subTest(name):
                 self.assertEqual(weakened(run.weaken) == RUN_SH, not run.weaken)
+
+    def test_a_failure_shows_the_lines_of_run_sh_not_the_artifact(self) -> None:
+        # bug caught: CI showed the last 1500 characters, all base64, and the reason of a failed run was lost
+        log = ("==> [t] REVIEW: code-reviewer=CHANGES mutation_ok=1\n    : output of a test\n    | HIT home: x\n==> ARTIFACT BEGIN t\n"
+               + "QUJD\n" * 2000 + "==> ARTIFACT END t\n==> RESULT: FAILED reason=review not approved\n")
+        shown = story(log)
+        for line in ("REVIEW: code-reviewer=CHANGES", "HIT home: x", "==> RESULT: FAILED reason=review not approved"):
+            self.assertIn(line, shown)
+        self.assertNotIn("QUJD", shown)
 
     def test_a_kernel_that_blocks_the_memory_attacks_is_named(self) -> None:
         # bug caught: on Ubuntu the attack fails because of the kernel, and the run says that run.sh blocked it
