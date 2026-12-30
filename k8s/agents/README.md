@@ -67,6 +67,7 @@ Changing the folder layout = edit that file + the prose in `CLAUDE.md` and the a
 | `run.sh` | The script that runs in the pod (ConfigMap `agent-script`, updated by `dispatch.sh`) |
 | `job-template.yaml` | Template of one Job; `dispatch.sh` fills in `JOB_ID`, `BASE_BRANCH`, `MODE`, the deadline. Set `REVIEW_ROUNDS`, `MUTATION_MIN` here |
 | `dispatch.sh` | Creates the task ConfigMap + Job, follows the log into `logs/`, calls `collect.sh`, runs the hidden tests (with `--hidden-only`: only these, on an open PR; log and temporary worktree in `${XDG_STATE_HOME:-~/.local/state}/ai-native-harness/hidden-test-logs/`, outside the repo, mode 0700; for the user only, a Claude session must not read it and the guard blocks it), prints `PRIVATE` and `RESULT` |
+| `clean-logs.py` | Called by every `dispatch.sh` that creates a Job (not by `--dry-run` or `--hidden-only`): deletes the logs of `logs/` and of the hidden-test log folder that are older than `LOG_KEEP_DAYS` (30, set in `dispatch.sh`). Only regular files with the exact name of such a log; never a symlink, a file in a subfolder or a file git tracks. To keep a log longer, rename it |
 | `collect.sh` | On this machine: takes the job's artifact from the log, checks it (as data only), pushes the branch (no force), opens the PR with `gh` |
 | `watch-pr.sh` | Waits for the PR's checks, prints the logs of the failed steps on failure |
 | `attacks/` | Attacks on `run.sh` in containers, with a small test app (see "Three users") |

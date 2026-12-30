@@ -177,6 +177,15 @@ copy_private_tests() {
   done
 }
 # <<< copy_private_tests
+# hidden_log_dir: prints the folder of the hidden-test logs; status 1 without an absolute one.
+# XDG Base Directory spec: a relative XDG_STATE_HOME is invalid and ignored; $HOME/.local/state only with an absolute
+# HOME. No absolute folder: none (a relative one would be made under the folder dispatch.sh runs from, the repo)
+hidden_log_dir() {
+  if [[ "${XDG_STATE_HOME:-}" == /* ]]; then printf '%s' "$XDG_STATE_HOME/ai-native-harness/hidden-test-logs"
+  elif [[ "${HOME:-}" == /* ]]; then printf '%s' "$HOME/.local/state/ai-native-harness/hidden-test-logs"
+  else return 1
+  fi
+}
 # run_private <PR url> [<commit>]: the hidden run; with <commit> (--hidden-only) only when pr_commit_ok accepts the fetched
 # branch, checked on the very ref the worktree is made from, before anything of it is checked out. Sets HIDDEN to PASS, FAIL or SKIPPED. Every failure prints one
 # "PRIVATE: SKIPPED (<reason>)" line and returns 0.
@@ -207,13 +216,7 @@ run_private() {
   [[ "$have" == 1 ]] || { private_line "SKIPPED (no hidden tests on this machine)"; return 0; }
   branch="$(gh pr view "$pr_url" --json headRefName -q .headRefName)" || { private_line "SKIPPED (cannot read PR branch)"; return 0; }
   # the log and the worktree: outside the repo, in a folder only the user can open
-  # XDG Base Directory spec: a relative XDG_STATE_HOME is invalid and ignored; $HOME/.local/state only with an absolute
-  # HOME. No absolute folder: skip (a relative one would be made under the folder dispatch.sh runs from, the repo)
-  if [[ "${XDG_STATE_HOME:-}" == /* ]]; then state="$XDG_STATE_HOME"
-  elif [[ "${HOME:-}" == /* ]]; then state="$HOME/.local/state"
-  else private_line "SKIPPED (no absolute state folder)"; return 0
-  fi
-  state+="/ai-native-harness/hidden-test-logs"
+  state="$(hidden_log_dir)" || { private_line "SKIPPED (no absolute state folder)"; return 0; }
   (umask 077 && mkdir -p "$state" && chmod 700 "$state") 2>/dev/null \
     || { private_line "SKIPPED (cannot create the hidden-test log folder $state)"; return 0; }
   plog="$state/$JOB_ID-private-$(date +%Y-%m-%dT%H-%M-%S).log"
@@ -515,6 +518,12 @@ kubectl create configmap "task-$JOB_ID" --from-file=task.md="$TASK_FILE" --from-
   ${SPEC_ARGS[@]+"${SPEC_ARGS[@]}"} ${BUG_ARGS[@]+"${BUG_ARGS[@]}"} >/dev/null
 render | kubectl apply -f - >/dev/null
 echo "Dispatched job agent-$JOB_ID (base: $BASE, mode: $MODE, tier: $TIER, model: $MODEL${CHANGE:+, change: $CHANGE, tasks: ${SPEC_TASKS:-all}}${BUG:+, bug: $BUG})"
+
+# --- old logs (G-16): job logs and hidden-test logs of this machine; what goes and what never does: clean-logs.py ---
+LOG_KEEP_DAYS=30
+old_logs=(job "$DIR/logs")
+hidden_dir="$(hidden_log_dir)" && old_logs+=(hidden "$hidden_dir")
+python3 "$DIR/clean-logs.py" "$LOG_KEEP_DAYS" "${old_logs[@]}" || echo "WARN: old logs not deleted (see above)"
 
 if [[ "$WAIT" != 1 ]]; then
   echo "The pod has no GitHub write token: when the job is done, open its PR from this machine with"
