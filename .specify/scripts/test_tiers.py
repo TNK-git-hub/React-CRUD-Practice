@@ -61,6 +61,19 @@ class TableTest(unittest.TestCase):
                 with self.assertRaises(tiers.TiersError):
                     tiers.parse(TABLE.replace(old, new))
 
+    def test_a_ceiling_that_is_no_ceiling_is_refused(self) -> None:
+        # bug caught: a session without a ceiling because of a typo in the table
+        for key, good in (("max_turns", "100"), ("max_usd", "3")):
+            block = re.search(rf"(?m)^{key}:\n(  .*\n)+", TABLE)[0]
+            self.assertIn(f"  fast: {good}\n", block)
+            for bad in ("0", "-5", "many", "", "1.5", "007", "1e3", "1001"):
+                with self.subTest(key=key, value=bad), self.assertRaises(tiers.TiersError):
+                    tiers.parse(TABLE.replace(block, block.replace(f"  fast: {good}", f"  fast: {bad}".rstrip())))
+            for name, new in (("no block", ""), ("one label", block.replace(f"  fast: {good}\n", "")),
+                              ("a label too many", block + "  judge: 5\n")):
+                with self.subTest(key=key, block=name), self.assertRaises(tiers.TiersError):
+                    tiers.parse(TABLE.replace(block, new))
+
     def test_agent_files_use_the_model_of_their_step(self) -> None:
         # bug caught: tiers.yaml and the `model:` line of an interactive agent drift apart
         data = tiers.load(REPO)
@@ -227,6 +240,36 @@ class DispatchTierTest(tdh.DispatchCopy):
                 self.assertEqual(code, 0, self.err)
                 self.assertIn(want, lines[-1])
                 self.assertNotIn("__", "\n".join(line for line in lines if "value:" in line))
+
+    def test_the_ceilings_reach_the_pod(self) -> None:
+        for task, want in (("T001", ("100", "3")), ("T002", ("200", "10"))):
+            with self.subTest(task):
+                self.applied.write_text("")
+                self.go("--tasks", task, pods=("==> RESULT: FAILED reason=x",))
+                self.assertEqual((self.pod_env("MAX_TURNS"), self.pod_env("MAX_USD")), ([want[0]], [want[1]]))
+
+    def test_no_job_without_ceilings(self) -> None:
+        path = self.root / tiers.REL
+        for old, new in (("  fast: 100\n", "  fast: 0\n"), ("max_usd:\n  strong: 10\n  fast: 3\n", "")):
+            with self.subTest(new):
+                path.write_text(TABLE.replace(old, new))
+                self.assertNotEqual(path.read_text(), TABLE)
+                code, lines = self.go("--tasks", "T001", pods=("==> RESULT: SUCCESS",))
+                self.assertEqual((code, lines[-1]), (1, "RESULT: FAILED reason=harness/tiers.yaml missing or invalid (see tiers.py above)"))
+                self.assertEqual(self.calls("kubectl"), [])
+
+    def test_a_ceiling_alone_does_not_escalate(self) -> None:
+        # decided: a session that runs in circles would do it again with strong, for more money. A person looks first
+        for metrics, runs in (("gate_red=0 mutation=ok limit_hits=2", 1), ("gate_red=0 mutation=low limit_hits=1", 2)):
+            with self.subTest(metrics):
+                self.applied.write_text("")
+                _, lines = self.go("--tasks", "T001", pods=(
+                    f"==> METRICS tier=fast {metrics}\n==> RESULT: FAILED reason=review not approved after 2 rounds",
+                    "==> METRICS tier=strong gate_red=0 mutation=ok limit_hits=0\n==> RESULT: FAILED reason=x"))
+                self.assertEqual(len(self.pod_env("MODEL")), runs)
+                hits = metrics[-1]
+                self.assertEqual([x for x in lines if "at a ceiling" in x], [
+                    f"WARN: {hits} agent session(s) stopped at a ceiling of harness/tiers.yaml (100 turns, 3 USD); see the WARN lines of the log"])
 
     def test_a_task_without_tier_stops_the_dispatch(self) -> None:
         self.tasks("- [ ] T001 a — Scenarios: ABC-001-S1")

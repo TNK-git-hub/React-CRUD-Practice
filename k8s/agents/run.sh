@@ -54,7 +54,7 @@ MAX_FIX_ATTEMPTS="${MAX_FIX_ATTEMPTS:-2}"
 REVIEW_ROUNDS="${REVIEW_ROUNDS:-2}"
 GATE_RED=0   # red runs of ci:local in this job; dispatch.sh reads it from the METRICS line
 # What the Claude Code sessions of this job used, from their JSON output (take_answer); printed in the METRICS line
-USE_N=0; USE_UNKNOWN=0; USE_IN=0; USE_OUT=0; USE_COST=0; USE_MODELS=""; USE_MATCH=yes
+USE_N=0; USE_UNKNOWN=0; USE_IN=0; USE_OUT=0; USE_COST=0; USE_MODELS=""; USE_MATCH=yes; LIMIT_HITS=0
 MUTATION_MIN="${MUTATION_MIN:-70}"
 RED_TIMEOUT="${RED_TIMEOUT:-600}"   # seconds per package for the RED run (stack_adapter.py red --timeout)
 
@@ -251,7 +251,7 @@ on_exit() {
   if [[ "${NET_ON:-0}" == 1 && "$RESULT" != "FAILED reason=network:"* ]] && ! network --again; then
     RESULT="FAILED reason=${NET_WHY}"
   fi
-  echo "==> METRICS tier=${TIER:-} gate_red=${GATE_RED:-0} mutation=${MUT_STATE:-none}$(usage_metrics)"
+  echo "==> METRICS tier=${TIER:-} gate_red=${GATE_RED:-0} mutation=${MUT_STATE:-none} limit_hits=${LIMIT_HITS:-0}$(usage_metrics)"
   if [[ -n "${BASE_SHA:-}" ]] && git rev-parse --git-dir >/dev/null 2>&1; then
     commits="$(git rev-list --count "${BASE_SHA}..HEAD" 2>/dev/null || echo 0)"
   fi
@@ -287,6 +287,7 @@ BRANCH_PREFIX="agent/${JOB_ID}"
 [[ -n "${PR_TITLE// }" ]] || fail "empty PR title"
 [[ "$MODE" == full || "$MODE" == code-only ]] || fail "unknown MODE '$MODE'"
 [[ "$RED_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || fail "RED_TIMEOUT must be a number of seconds > 0, not '$RED_TIMEOUT'"
+[[ "${MAX_TURNS:-}" =~ ^[1-9][0-9]*$ && "${MAX_USD:-}" =~ ^[1-9][0-9]*$ ]] || fail "MAX_TURNS / MAX_USD are not set (dispatch.sh is older than this run.sh)"
 
 # ---------- permissions per role (an allow-list, not a deny-list) ----------
 # Agent areas (SRC_RE, TEST_RE, PACKAGES, SRC_DIRS, TEST_PUBLIC_DIRS, TEST_FILE_RE): read from .claude/harness.json
@@ -347,8 +348,10 @@ READ_ONLY_ROLES=" code-planner test-planner code-reviewer test-critic security-r
 # without --output-format json (stderr, then the final answer), which is what the gates read, and adds the session to the
 # USE_ sums. Model names and numbers come from Claude Code's own report (modelUsage), never from the answer. No readable
 # report: the answer is dropped (a VERDICT in it does not count) and the raw text goes to the log only.
+# A session that did not end by itself (a ceiling, an API error) has no verdict either, whatever text it left; what a
+# writer changed until then stays, and the gates decide as always.
 take_answer() {
-  local agent="$1" json="$2" err="$3" out="$4" line="" tin tout cost models match m
+  local agent="$1" json="$2" err="$3" out="$4" line="" tin tout cost models match m turns ended
   cat "$err" > "$out"
   line="$(noenv node -e '
     const fs = require("fs");
@@ -359,6 +362,7 @@ take_answer() {
     if (!r || typeof r !== "object" || Array.isArray(r) || r.type !== "result") process.exit(1);
     // no "result": the session ended without an answer (e.g. subtype error_max_turns)
     if (typeof r.result !== "string" && !String(r.subtype).startsWith("error")) process.exit(1);
+    const whole = r.subtype === "success" && r.is_error !== true;
     const text = typeof r.result === "string" ? r.result : `(no answer: ${r.subtype}) ${(Array.isArray(r.errors) ? r.errors : []).join("; ")}`;
     const num = (v) => { if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new Error("bad number"); return v; };
     let line = "unknown";
@@ -378,7 +382,9 @@ take_answer() {
       line = [tin, tout, num(r.total_cost_usd).toFixed(6), names.join("+") || "none", top && is(top[0]) ? "yes" : "no"].join(" ");
     } catch { /* the answer is fine, only the numbers are missing */ }
     fs.appendFileSync(out, [...lines, text, ""].join("\n"));
+    if (!whole) fs.writeFileSync(out, fs.readFileSync(out, "utf8").replaceAll("VERDICT:", "VERDICT (does not count, the session was cut off):"));
     console.log(line);
+    console.log(Number.isInteger(r.num_turns) && r.num_turns >= 0 ? r.num_turns : "unknown", String(r.subtype).replace(/[^a-z_]/g, "_"));
   ' "$json" "$out" "$MODEL" 2>/dev/null)" || line=""
   USE_N=$((USE_N + 1))
   if [[ -z "$line" ]]; then
@@ -387,6 +393,16 @@ take_answer() {
     log "WARN: agent ${agent}: no readable report from Claude Code, its answer does not count; raw output (last 4000 bytes):"
     { tail -c 4000 "$json"; echo; } | sed 's/^/    ! /'
     return 0
+  fi
+  read -r turns ended <<<"${line#*$'\n'}"; line="${line%%$'\n'*}"
+  case "$ended" in
+    error_max_turns) m="$MAX_TURNS turns" ;;
+    error_max_budget_usd) m="$MAX_USD USD" ;;
+    *) m="" ;;
+  esac
+  if [[ -n "$m" ]]; then
+    LIMIT_HITS=$((LIMIT_HITS + 1))
+    log "WARN: agent ${agent} was stopped at its ceiling of ${m} (harness/tiers.yaml): it gave no final answer"
   fi
   if [[ "$line" == unknown ]]; then
     USE_UNKNOWN=$((USE_UNKNOWN + 1))
@@ -399,7 +415,7 @@ take_answer() {
   while IFS= read -r m; do
     [[ -z "$m" || "+$USE_MODELS+" == *"+$m+"* ]] || USE_MODELS="${USE_MODELS:+$USE_MODELS+}$m"
   done < <(tr '+' '\n' <<<"$models")
-  log "agent ${agent}: model used ${models} (asked for ${MODEL}), tokens in ${tin} out ${tout}, cost ${cost} USD"
+  log "agent ${agent}: model used ${models} (asked for ${MODEL}), tokens in ${tin} out ${tout}, cost ${cost} USD, turns ${turns} (ceilings: ${MAX_TURNS} turns, ${MAX_USD} USD)"
   if [[ "$match" != yes ]]; then
     USE_MATCH=no
     log "WARN: agent ${agent} did not run on the model asked for: ${MODEL} asked, ${models} used"
@@ -424,7 +440,7 @@ run_agent() {
   log "agent ${agent} starting"
   open_area "$agent"
   if ! (export "${agent_env[@]}"; as_user "$AGENT_UID" "$AGENT_HOME" "$AGENT_ENV" \
-    claude -p --output-format json --model "$MODEL" --agent "$agent" "$prompt" ${deny[@]+"${deny[@]}"} --allowedTools "$@") > "$json" 2> "$err"; then
+    claude -p --output-format json --model "$MODEL" --agent "$agent" --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_USD" "$prompt" ${deny[@]+"${deny[@]}"} --allowedTools "$@") > "$json" 2> "$err"; then
     log "agent ${agent} exited non-zero (gates below still decide)"
   fi
   # settings managed by an organisation come before the file of the setup and would switch it off

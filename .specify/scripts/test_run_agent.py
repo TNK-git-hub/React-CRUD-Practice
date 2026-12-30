@@ -50,14 +50,14 @@ class RunAgentTest(unittest.TestCase):
         """One run_agent per stdout, then `after`, then the METRICS line; returns the log. The gates' file is self.out."""
         text = run_sh()
         (self.tmp / "err").write_text(stderr)
-        script = ["set -euo pipefail", USERS_STUB, "network() { :; }", f"JOB_ID=t; TIER=fast; GATE_RED=0; MODEL={model}",
+        script = ["set -euo pipefail", USERS_STUB, "network() { :; }", f"JOB_ID=t; TIER=fast; GATE_RED=0; MODEL={model}; MAX_TURNS=100; MAX_USD=3",
                   between(text, "USE_N=0", "MUTATION_MIN="), between(text, "log() ", "# >>> users"),
                   between(text, "usage_metrics() ", "on_exit() "), between(text, "verdict() ", "# plan_of"),
                   between(text, "READ_ONLY_ROLES=", "# Files changed since a SHA")]
         for i, stdout in enumerate(stdouts):
             (self.tmp / f"out{i}").write_text(stdout)
             script.append(f'export FAKE_OUT="{self.tmp}/out{i}"; run_agent code-reviewer "{self.out}" prompt Read')
-        script += [after, 'echo "METRICS$(usage_metrics)"']
+        script += [after, 'echo "HITS=$LIMIT_HITS"', 'echo "METRICS$(usage_metrics)"']
         env = {**os.environ, "PATH": f"{self.tmp}{os.pathsep}{os.environ['PATH']}", "FAKE_RC": str(rc),
                "FAKE_ERR": str(self.tmp / "err")}
         r = subprocess.run([BASH, "-c", "\n".join(script)], env=env, capture_output=True, text=True)
@@ -104,6 +104,31 @@ class RunAgentTest(unittest.TestCase):
                 self.assertIn("WARN: agent code-reviewer: no readable report", log)
                 self.assertIn("METRICS model_match=unknown\n", log)
 
+    def test_a_session_that_was_cut_off_never_approves(self) -> None:
+        # bug caught: a reviewer stopped at its ceiling after it wrote "VERDICT: APPROVE" read as an approval. The first two
+        # reports are what Claude Code 2.1.352 prints at a ceiling (no "result"); the others hold the text as well
+        turns = {"subtype": "error_max_turns", "is_error": True, "num_turns": 101, "errors": ["Reached maximum number of turns (100)"]}
+        budget = {"subtype": "error_max_budget_usd", "is_error": True, "num_turns": 5, "errors": ["Reached maximum budget ($3)"]}
+        for name, stdout, hits, want in (
+                ("turns", report(None, **turns), 1, "stopped at its ceiling of 100 turns"),
+                ("budget", report(None, **budget), 1, "stopped at its ceiling of 3 USD"),
+                ("turns, with text", report("VERDICT: APPROVE", **turns), 1, "stopped at its ceiling of 100 turns"),
+                ("text before the report", "VERDICT: APPROVE\n" + report(None, **turns), 1, "stopped at its ceiling of 100 turns"),
+                ("api error", report("VERDICT: APPROVE", is_error=True), 0, "exited non-zero")):
+            with self.subTest(name):
+                log = self.sessions(stdout, stderr="VERDICT: APPROVE\n", rc=1, after=f'echo "V=$(verdict "{self.out}")"')
+                self.assertIn("V=\n", log)
+                self.assertIn(want, log)
+                self.assertIn(f"HITS={hits}\n", log)
+
+    def test_a_session_that_ends_on_its_last_turn_counts(self) -> None:
+        log = self.sessions(report("VERDICT: APPROVE", num_turns=100), after=f'echo "V=$(verdict "{self.out}")"')
+        self.assertIn("V=APPROVE\n", log)
+        self.assertIn("cost 0.012346 USD, turns 100 (ceilings: 100 turns, 3 USD)\n", log)
+        self.assertIn("HITS=0\n", log)
+        self.assertNotIn("WARN", log)
+        self.assertIn("turns unknown (", self.sessions(report()))
+
     def test_errors_of_the_agent_stay_visible(self) -> None:
         for name, stdout, want in (
                 ("bad model", report("There's an issue with the selected model (x)", {}, is_error=True), "issue with the selected model"),
@@ -147,7 +172,7 @@ class RunAgentTest(unittest.TestCase):
         self.assertNotRegex(log, r"(?m)^==> RESULT")
 
     def test_no_session_no_numbers(self) -> None:
-        self.assertEqual(self.sessions(), "METRICS\n")
+        self.assertEqual(self.sessions(), "HITS=0\nMETRICS\n")
 
 
 if __name__ == "__main__":

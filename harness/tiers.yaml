@@ -8,6 +8,15 @@ subscription:                # label -> FULL model name: what `opus` / `sonnet` 
   fast: claude-sonnet-5-6
   judge: claude-opus-5-6     # same vendor as the coder for now: control G-21 is not met until backend is gateway
 
+# Ceilings of ONE agent session in the pod, whole numbers. Provisional: no numbers of real runs yet (run.sh logs the turns and
+# the cost of every session). A session that reaches one is stopped; the cost is Claude Code's estimate at API prices
+max_turns:
+  strong: 200
+  fast: 100
+max_usd:
+  strong: 10
+  fast: 3
+
 gateway:                     # label -> alias of the gateway (k8s/gateway/config.yaml)
   strong: strong
   fast: fast

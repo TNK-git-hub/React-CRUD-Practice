@@ -215,6 +215,14 @@ the user approves it with the plan (`tasks.md` is in the hash of gate `plan`, so
 - Every run that `dispatch.sh` waited for adds a row to `docs/harness/runs.csv` (not `--no-wait`). Compare tiers with
   `pod_result` (the pod's gates and review), not with `result`, which is also FAILED when only the PR could not be opened
   (`pr_result` = `failed`; this never starts an escalation).
+- **Ceilings of one session** (`max_turns`, `max_usd` of `harness/tiers.yaml`, per label): Claude Code stops the session there.
+  The values are provisional: no real run has given numbers yet; the `agent <role>: ... turns N` lines and the `limit_hits` of the
+  `METRICS` line are what to set them from. A wrong or missing value stops `dispatch.sh` before the Job. The cost is checked after
+  each answer, so a session can go over it by one answer. What a stopped session leaves:
+  - a reviewer: no verdict, so the review is not approved, also when it wrote `VERDICT: APPROVE` before;
+  - a writer: the files it wrote stay, and the gates decide as always;
+  - it is no reason by itself to run a `fast` task again with `strong` (a session that runs in circles would do it again, for more
+    money): `dispatch.sh` prints a `WARN`. The three reasons above still count.
 - `run.sh` logs the model each session really used (`agent <role>: model used …`), and a `WARN` when it is not the one asked for. Model, tokens
   and cost come from Claude Code's JSON report, never from an agent's answer; `cost_usd` is its estimate at API prices, also
   on a subscription. A session without a readable report leaves the sums empty, and its answer (a `VERDICT` too) does not count.

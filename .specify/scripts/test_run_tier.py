@@ -120,7 +120,7 @@ class RunShTierTest(unittest.TestCase):
                     between(text, "GATE_RED=", "\n"), f"TIER=fast; MAX_FIX_ATTEMPTS={max_fix}; RESULT=x; unset BASE_SHA",
                     'pnpm() { local n; n="$(cat "$T/left")"; (( n > 0 )) || return 0; echo $((n - 1)) > "$T/left"; return 1; }',
                     export, "trap on_exit EXIT", between(text, "ci_gate() {", "# >>> red_gate"), "ci_gate sha")
-                self.assertIn(f"==> METRICS tier=fast gate_red={want} mutation=none\n", out)
+                self.assertIn(f"==> METRICS tier=fast gate_red={want} mutation=none limit_hits=0\n", out)
                 self.assertEqual("FAIL: local CI still failing" in out, failures > max_fix)
 
 

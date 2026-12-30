@@ -66,6 +66,8 @@ spec:
             - { name: MODE, value: __MODE__ }               # full | code-only
             - { name: TIER, value: __TIER__ }               # fast | strong (tasks.md, approved with the plan)
             - { name: MODEL, value: "__MODEL__" }           # model of every agent session (harness/tiers.yaml)
+            - { name: MAX_TURNS, value: "__MAX_TURNS__" }   # ceilings of ONE agent session (harness/tiers.yaml)
+            - { name: MAX_USD, value: "__MAX_USD__" }
             - { name: MAX_FIX_ATTEMPTS, value: "__MAX_FIX__" }   # rounds of code-writer fixes when ci:local fails (strong: 2; fast: escalate_after - 1)
             - { name: REVIEW_ROUNDS, value: "2" }           # rounds back to the writers after review
             - { name: MUTATION_MIN, value: "70" }           # minimum mutation score (%) on the changed src files

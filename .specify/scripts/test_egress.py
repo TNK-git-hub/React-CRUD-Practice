@@ -166,7 +166,7 @@ class PodNetworkTest(unittest.TestCase):
         keep = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "MODE")}
         r = subprocess.run([BASH, "-c", script], capture_output=True, text=True, cwd=self.tmp, env={
             **keep, "PATH": f"{self.tmp}/bin{os.pathsep}{os.environ['PATH']}", "CALLS": str(self.calls), "REAL_NODE": real,
-            "PREFLIGHT": preflight, "JOB_ID": "t", "TIER": "strong", "MODEL": "m", "CLAUDE_CODE_OAUTH_TOKEN": "fake", **env})
+            "PREFLIGHT": preflight, "JOB_ID": "t", "TIER": "strong", "MODEL": "m", "MAX_TURNS": "5", "MAX_USD": "1", "CLAUDE_CODE_OAUTH_TOKEN": "fake", **env})
         self.rc, self.err = r.returncode, r.stderr
         return self.calls.read_text().splitlines(), r.stdout.splitlines()
 

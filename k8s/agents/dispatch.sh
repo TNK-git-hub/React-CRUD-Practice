@@ -458,6 +458,9 @@ BACKEND="$(tiers backend)" || fail "harness/tiers.yaml missing or invalid (see t
   || fail "backend '$BACKEND' of harness/tiers.yaml: the agent pod is not connected to the gateway yet (control G-13)"
 MODEL="$(tiers model "$TIER")" || fail "harness/tiers.yaml missing or invalid (see tiers.py above)"
 ESCALATE_AFTER="$(tiers escalate-after)" || fail "harness/tiers.yaml missing or invalid (see tiers.py above)"
+# The ceilings of one agent session; no Job without them
+MAX_TURNS="$(tiers max-turns "$TIER")" || fail "harness/tiers.yaml missing or invalid (see tiers.py above)"
+MAX_USD="$(tiers max-usd "$TIER")" || fail "harness/tiers.yaml missing or invalid (see tiers.py above)"
 # A fast run stops at its escalate_after-th red CI gate; a strong run keeps its two fix rounds
 MAX_FIX=2; [[ "$TIER" == strong ]] || MAX_FIX=$((ESCALATE_AFTER - 1))
 
@@ -466,6 +469,7 @@ EGRESS_PROXY="(from egress.sh check)"; EGRESS_CLOSED="$EGRESS_PROXY"; EGRESS_LIS
 render() {
   sed -e "s|__JOB_ID__|$JOB_ID|g" -e "s|__BASE_BRANCH__|$BASE|g" -e "s|__MODE__|$MODE|g" -e "s|__DEADLINE__|$DEADLINE|g" \
     -e "s|__TIER__|$TIER|g" -e "s|__MODEL__|$MODEL|g" -e "s|__MAX_FIX__|$MAX_FIX|g" \
+    -e "s|__MAX_TURNS__|$MAX_TURNS|g" -e "s|__MAX_USD__|$MAX_USD|g" \
     -e "s|__EGRESS_PROXY__|$EGRESS_PROXY|g" -e "s|__EGRESS_CLOSED__|$EGRESS_CLOSED|g" -e "s|__EGRESS_LIST_SHA__|$EGRESS_LIST_SHA|g" \
     "$DIR/job-template.yaml"
 }
@@ -543,15 +547,18 @@ fi
 # --- numbers of the run and the escalation fast -> strong ---
 # The last METRICS line is the one run.sh prints on exit; every value is matched whole, anything else reads as unknown
 metrics="$(grep -E '^==> METRICS ' "$LOG" | tail -n 1 || true)"
-GATE_RED=""; MUTATION=""; TOKENS_IN=""; TOKENS_OUT=""; COST=""; MODEL_USED=""; MODEL_MATCH=""
+GATE_RED=""; MUTATION=""; LIMIT_HITS=""; TOKENS_IN=""; TOKENS_OUT=""; COST=""; MODEL_USED=""; MODEL_MATCH=""
 [[ "$metrics" =~ \ gate_red=([0-9]{1,3})(\ |$) ]] && GATE_RED="${BASH_REMATCH[1]}"
 [[ "$metrics" =~ \ mutation=(ok|low|none)(\ |$) ]] && MUTATION="${BASH_REMATCH[1]}"
+[[ "$metrics" =~ \ limit_hits=([0-9]{1,3})(\ |$) ]] && LIMIT_HITS="${BASH_REMATCH[1]}"
 [[ "$metrics" =~ \ tokens_in=([0-9]{1,12})(\ |$) ]] && TOKENS_IN="${BASH_REMATCH[1]}"
 [[ "$metrics" =~ \ tokens_out=([0-9]{1,12})(\ |$) ]] && TOKENS_OUT="${BASH_REMATCH[1]}"
 [[ "$metrics" =~ \ cost_usd=([0-9]{1,6}\.[0-9]{4})(\ |$) ]] && COST="${BASH_REMATCH[1]}"
 [[ "$metrics" =~ \ model_used=([A-Za-z0-9._:+-]{1,200})(\ |$) ]] && MODEL_USED="${BASH_REMATCH[1]}"
 [[ "$metrics" =~ \ model_match=(yes|no|unknown)(\ |$) ]] && MODEL_MATCH="${BASH_REMATCH[1]}"
 [[ "$MODEL_MATCH" != no ]] || echo "WARN: a session did not run on the model asked for: $MODEL asked, ${MODEL_USED:-unknown} used (see the WARN lines of the log)"
+# Never a reason to run again with strong by itself: a session that runs in circles would do it again, with higher ceilings
+[[ "${LIMIT_HITS:-0}" == 0 ]] || echo "WARN: $LIMIT_HITS agent session(s) stopped at a ceiling of harness/tiers.yaml ($MAX_TURNS turns, $MAX_USD USD); see the WARN lines of the log"
 # The pod's own result, before collect.sh: a PR that could not be opened is not a failure of the pod (columns pod_result, pr_result)
 POD_RESULT=FAILED; [[ "$line" != "RESULT: SUCCESS"* ]] || POD_RESULT=SUCCESS
 PR_RESULT=none
