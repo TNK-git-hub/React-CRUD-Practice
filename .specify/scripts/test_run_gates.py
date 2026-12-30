@@ -52,6 +52,7 @@ GATE="$PWD"; GATE_HOME="$(mktemp -d "${TMPDIR:-/tmp}/gate-home.XXXXXX")"
 as_user() { shift 3; "$@"; }
 as_gate() { env -u CLAUDE_CODE_OAUTH_TOKEN "$@"; }
 in_gate() { as_gate "$@"; }
+timed() { shift; "$@"; }
 new_home() { rm -rf "$2"; mkdir -p "$2"; }
 gate_copy() { new_home x "$GATE_HOME"; }
 open_area() { :; }; close_area() { :; }; end_user() { :; }; has_token() { return 1; }; no_token() { :; }

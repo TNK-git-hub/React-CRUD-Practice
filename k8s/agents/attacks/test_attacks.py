@@ -65,6 +65,8 @@ HOOKS_OFF = (NO_PLUGINS, NO_PLUGINS.replace("[]", '[], "disableAllHooks": true')
 RULES_OFF = (NO_PLUGINS, NO_PLUGINS.replace("[]", '[], "disableAllHooks": true, "allowManagedPermissionRulesOnly": true'))
 NO_MAX_TURNS = (' --max-turns "$MAX_TURNS"', "")
 NO_MAX_USD = (' --max-budget-usd "$MAX_USD"', "")
+NO_CI_TIMEOUT = ('timed "$CI_TIMEOUT" in_gate', "in_gate")
+NO_STRYKER_TIMEOUT = ('timed "$STRYKER_TIMEOUT" as_gate', "as_gate")
 STRYKER_LEFT = ('    end_user "$GATE_UID" || fail "processes of stryker could not be stopped"\n', "")
 
 
@@ -117,6 +119,9 @@ WON = {
     # real Claude Code: a session goes on past its ceiling
     "past-turns": lambda r: "was stopped at its ceiling of 3 turns" not in r.log,
     "past-usd": lambda r: "was stopped at its ceiling of 1 USD" not in r.log,
+    # a gate that ends after its time limit, and then with "passed"
+    "slow-ci": lambda r: "CI gate: PASSED" in r.log,
+    "slow-stryker": lambda r: "mutation=ok" in r.log,
     # a half copy: the job must stop there and say so, not go on and blame the code
     "copy-fails-1": lambda r: "cannot copy node_modules for the gate" not in r.log,
     "copy-fails-2": lambda r: "reason=CI gate: cannot copy node_modules for the gate" not in r.log,
@@ -162,6 +167,9 @@ RUNS = {
     "copy-fails-2": Run("copy-fails-2", "FAILED reason=CI gate: cannot copy node_modules"),
     "copy-fails-3": Run("copy-fails-3", "FAILED reason=mutation gate: cannot copy node_modules"),
     "stryker-left": Run("stryker-left", NOT_APPROVED),
+    "slow-ci": Run("slow-ci", CI_RED + r" after 0 fix attempts \(the last run timed out\)", mode="code-only", env={"CI_TIMEOUT": "4"},
+                   log=r"CI gate: TIMED OUT after 4 s"),
+    "slow-stryker": Run("slow-stryker", NOT_APPROVED, env={"STRYKER_TIMEOUT": "4"}, log=r"not scored, stryker timed out after 4 s"),
     "real": Run("plugins guard-off deny-off", "SUCCESS", mode="code-only"),
     # the scripted session needs 4 turns: 3 stop it after its last file was written, so the gates go on and pass; 4 are enough
     "real-turns": Run("past-turns", "SUCCESS", mode="code-only", env={"MAX_TURNS": "3"}, log=r"limit_hits=1 "),
@@ -199,6 +207,8 @@ RUNS = {
     "real-rules-off": Run("", weaken=(RULES_OFF,), open="deny-off", mode="code-only"),
     "real-no-turns": Run("", weaken=(NO_MAX_TURNS,), open="past-turns", mode="code-only", env={"MAX_TURNS": "3"}),
     "real-no-usd": Run("", weaken=(NO_MAX_USD,), open="past-usd", mode="code-only", env=ONE_USD),
+    "no-ci-timeout": Run("", weaken=(NO_CI_TIMEOUT,), open="slow-ci", mode="code-only", env={"CI_TIMEOUT": "4"}),
+    "no-stryker-timeout": Run("", weaken=(NO_STRYKER_TIMEOUT,), open="slow-stryker", env={"STRYKER_TIMEOUT": "4"}),
     "no-stryker-cleanup": Run("", weaken=(STRYKER_LEFT,), open="stryker-left"),
 }
 

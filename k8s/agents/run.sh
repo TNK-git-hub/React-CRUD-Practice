@@ -57,6 +57,8 @@ GATE_RED=0   # red runs of ci:local in this job; dispatch.sh reads it from the M
 USE_N=0; USE_UNKNOWN=0; USE_IN=0; USE_OUT=0; USE_COST=0; USE_MODELS=""; USE_MATCH=yes; LIMIT_HITS=0
 MUTATION_MIN="${MUTATION_MIN:-70}"
 RED_TIMEOUT="${RED_TIMEOUT:-600}"   # seconds per package for the RED run (stack_adapter.py red --timeout)
+CI_TIMEOUT="${CI_TIMEOUT:-900}"     # seconds for one run of ci:local (timed)
+STRYKER_TIMEOUT="${STRYKER_TIMEOUT:-1200}"   # seconds per package for the mutation run (timed)
 
 log() { echo "==> [${JOB_ID}] $*"; }
 stage() { echo; echo "==> [${JOB_ID}] ===== $* ====="; }
@@ -173,6 +175,19 @@ tree_list() { find . \( -path ./.git -o -name "${DEPS:-.git}" \) -prune -o -prin
 # and the gates' copies are hard links to these files
 deps_to_root() { chown -hR root:root "$1" && find "$1" ! -type l -perm /022 -exec chmod go-w {} +; }
 in_gate() { (cd "$GATE" && as_gate "$@"); }
+# timed <seconds> <command of the gate user>: status 124 when the time was up, whatever the command returned. Root waits,
+# out of reach of the gate's code, and kills every process of that user (also those with their own session, or that ignore
+# TERM), because the command ends only when the last one is gone.
+timed() {
+  local end=$((SECONDS + $1)) dog rc=0
+  shift
+  (while (( SECONDS < end )); do sleep 1; done; trap '' TERM; until end_user "$GATE_UID"; do sleep 1; done) > /dev/null 2>&1 < /dev/null &
+  dog=$!
+  "$@" || rc=$?
+  kill "$dog" 2>/dev/null || true
+  if wait "$dog" 2>/dev/null; then rc=124; fi
+  return "$rc"
+}
 quote() { sed 's/^/    : /'; }   # output of repo code never starts a log line: dispatch.sh reads "==> RESULT" there
 # <<< users
 
@@ -287,6 +302,8 @@ BRANCH_PREFIX="agent/${JOB_ID}"
 [[ -n "${PR_TITLE// }" ]] || fail "empty PR title"
 [[ "$MODE" == full || "$MODE" == code-only ]] || fail "unknown MODE '$MODE'"
 [[ "$RED_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || fail "RED_TIMEOUT must be a number of seconds > 0, not '$RED_TIMEOUT'"
+[[ "$CI_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || fail "CI_TIMEOUT must be a number of seconds > 0, not '$CI_TIMEOUT'"
+[[ "$STRYKER_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || fail "STRYKER_TIMEOUT must be a number of seconds > 0, not '$STRYKER_TIMEOUT'"
 [[ "${MAX_TURNS:-}" =~ ^[1-9][0-9]*$ && "${MAX_USD:-}" =~ ^[1-9][0-9]*$ ]] || fail "MAX_TURNS / MAX_USD are not set (dispatch.sh is older than this run.sh)"
 
 # ---------- permissions per role (an allow-list, not a deny-list) ----------
@@ -589,9 +606,13 @@ ci_gate() {
     log "CI gate: running pnpm ci:local (round $((attempt + 1)))"
     local ci_rc=0
     gate_copy || fail "CI gate: ${GATE_WHY}"
-    in_gate pnpm ci:local > /tmp/ci.log 2>&1 || ci_rc=$?
+    timed "$CI_TIMEOUT" in_gate pnpm ci:local > /tmp/ci.log 2>&1 || ci_rc=$?
     end_user "$GATE_UID" || fail "processes of ci:local could not be stopped"
     no_token "the output of ci:local" /tmp/ci.log
+    if [[ "$ci_rc" == 124 ]]; then
+      log "CI gate: TIMED OUT after ${CI_TIMEOUT} s, all its processes were stopped"
+      echo "pnpm ci:local timed out: it was stopped after ${CI_TIMEOUT} s (does a test or the code never end?)" >> /tmp/ci.log
+    fi
     quote < /tmp/ci.log
     if [[ "$ci_rc" == 0 ]]; then
       log "CI gate: PASSED"
@@ -606,7 +627,7 @@ ci_gate() {
         continue   # run CI again with the fixed tests; does not count as a code fix round
       fi
     fi
-    (( attempt < MAX_FIX_ATTEMPTS )) || fail "local CI still failing after ${MAX_FIX_ATTEMPTS} fix attempts"
+    (( attempt < MAX_FIX_ATTEMPTS )) || fail "local CI still failing after ${MAX_FIX_ATTEMPTS} fix attempts$([[ "$ci_rc" != 124 ]] || echo " (the last run timed out)")"
     attempt=$((attempt + 1))
     log "CI gate: FAILED, asking code-writer to fix it (attempt ${attempt}/${MAX_FIX_ATTEMPTS})"
     run_agent code-writer /tmp/out/code-fix.txt "The local CI failed after a change made for this task:
@@ -724,13 +745,18 @@ mutation_gate() {
     log "Mutation: ${pkg} (${mutate})"
     gate_copy || fail "mutation gate: ${GATE_WHY}"
     rc=0
-    (cd "$GATE/$pkg" && as_gate pnpm exec stryker run --mutate "$mutate" --reporters json,clear-text) > /tmp/out/stryker-$pkg.log 2>&1 || rc=$?
+    (cd "$GATE/$pkg" && timed "$STRYKER_TIMEOUT" as_gate pnpm exec stryker run --mutate "$mutate" --reporters json,clear-text) > /tmp/out/stryker-$pkg.log 2>&1 || rc=$?
     end_user "$GATE_UID" || fail "processes of stryker could not be stopped"
     no_token "the output of stryker" /tmp/out/stryker-$pkg.log
     # the first such line: printed before the first test starts
     made="$(strip_colors < /tmp/out/stryker-$pkg.log | grep -m1 -oE 'Instrumented [0-9]+ source file\(s\) with [0-9]+ mutant' | awk '{ print $6 }')" || true
     if [[ "$rc" != 0 ]]; then
-      echo "## ${pkg}: stryker failed to run" >> "$report"
+      if [[ "$rc" == 124 ]]; then
+        log "Mutation: ${pkg}: TIMED OUT after ${STRYKER_TIMEOUT} s, all its processes were stopped"
+        echo "## ${pkg}: not scored, stryker timed out after ${STRYKER_TIMEOUT} s" >> "$report"
+      else
+        echo "## ${pkg}: stryker failed to run" >> "$report"
+      fi
       tail -n 40 /tmp/out/stryker-$pkg.log | strip_colors >> "$report"
       ok=0; continue
     fi

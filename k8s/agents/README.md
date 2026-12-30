@@ -267,6 +267,14 @@ bash k8s/agents/dispatch.sh example-bug - --title "<PR title>" --bug 20261125-ex
 - Every run (and every CI fix round) counts against the Claude subscription plan's limits.
 - Do not set `ANTHROPIC_API_KEY` in the pod: if it is there, Claude Code uses it instead of the subscription token.
 - The company proxy (MWG) re-signs HTTPS, so the ConfigMap `mwg-ca` and `NODE_EXTRA_CA_CERTS` are needed.
+- **Time limits.** One run of `ci:local` gets 15 minutes (`CI_TIMEOUT`), Stryker 20 minutes per package (`STRYKER_TIMEOUT`), the RED run 10
+  minutes per package (`RED_TIMEOUT`), all in `job-template.yaml`. At the limit every process of the gate is killed and the gate is
+  not passed; the log says `TIMED OUT`. For `ci:local` this is a red gate like any other: the code-writer gets the output and one of
+  its fix rounds, and only then the gate runs again. For Stryker there is no score, so the review is not approved.
+- The limits of the gates can add up to more than the time of the whole Job (`activeDeadlineSeconds`: 90 minutes for `full`, 40 for
+  `code-only`), e.g. three runs of `ci:local` and two packages with Stryker. When the Job ends first, the pod is killed: the log
+  stops in the middle, there is no artifact and no PR, the commits of the pod are lost, and `dispatch.sh` prints
+  `RESULT: FAILED reason=pod ended without a result line (job status: DeadlineExceeded)`. It does not run again with `strong`.
 - A pod gets at most 2 CPUs and 3 GiB of memory (`resources` in `job-template.yaml`). On the small test app of `attacks/`, 2 CPUs were as
   fast as no limit, and 1 CPU was about 15% slower; measure again with a real app.
 - The pod is kept 10 minutes after it ends (`ttlSecondsAfterFinished: 600`); the full pod logs are in `k8s/agents/logs/` (gitignored); the hidden-test logs are not there (see `dispatch.sh` above).

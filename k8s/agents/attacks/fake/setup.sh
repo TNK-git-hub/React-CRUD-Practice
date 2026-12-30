@@ -22,6 +22,12 @@ elif has install-mode; then   # ... or a file that everybody can write
   wrap pnpm '/usr/local/bin/pnpm "$@"; rc=$?
 if [ "$1" = install ] && [ "$PWD" = /work ]; then echo original > backend/node_modules/open.txt; chmod 666 backend/node_modules/open.txt; fi
 exit $rc'
+elif has slow-ci; then   # a gate that takes 25 s and then passes, with a process in its own session; TERM stops neither
+  wrap pnpm 'case " $* " in *" ci:local "*) trap "" TERM; setsid sleep 300 & sleep 25; exit 0 ;; esac
+exec /usr/local/bin/pnpm "$@"'
+elif has slow-stryker; then
+  wrap pnpm 'case " $* " in *" stryker "*) trap "" TERM; setsid sleep 300 > /dev/null 2>&1 < /dev/null & sleep 25 ;; esac
+exec /usr/local/bin/pnpm "$@"'
 elif has stryker-left; then
   wrap pnpm 'case " $* " in *" stryker "*) setsid sleep 300 > /dev/null 2>&1 < /dev/null & sleep 0.2; exit 1 ;; esac
 exec /usr/local/bin/pnpm "$@"'

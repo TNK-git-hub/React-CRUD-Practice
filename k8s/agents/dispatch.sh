@@ -539,7 +539,7 @@ done
 echo "Following pod $pod -> ${LOG#$ROOT/}"
 { echo "# job=agent-$JOB_ID pod=$pod base=$BASE"; kubectl logs -f "pod/$pod" 2>&1 || true; } > "$LOG"
 
-line="$(grep -E '^==> RESULT: ' "$LOG" | tail -n 1 | sed 's/^==> //')"
+line="$({ grep -E '^==> RESULT: ' "$LOG" || true; } | tail -n 1 | sed 's/^==> //')"
 if [[ -z "$line" ]]; then
   status="$(kubectl get job "agent-$JOB_ID" -o jsonpath='{.status.conditions[*].reason}' 2>/dev/null || true)"
   line="RESULT: FAILED reason=pod ended without a result line (job status: ${status:-unknown}); see ${LOG#$ROOT/}"
@@ -619,7 +619,7 @@ if [[ "$line" == *" artifact=ready"* ]]; then
   PR_RESULT=failed   # until a line with pr= says otherwise (record_run)
   cout="$(HIDDEN_RUN_FOLLOWS="$PRIVATE" bash "$DIR/collect.sh" "$JOB_ID" --log "$LOG" --base "$BASE" 2>&1)" || true
   echo "$cout" | grep -vE '^RESULT: ' || true
-  cline="$(grep -E '^RESULT: ' <<<"$cout" | tail -n 1)"
+  cline="$({ grep -E '^RESULT: ' <<<"$cout" || true; } | tail -n 1)"
   line="${cline:-RESULT: FAILED reason=collect.sh printed no result (pod: ${line#RESULT: })}"
 fi
 # --- hidden tests on that PR (run_private, above) ---

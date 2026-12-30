@@ -271,6 +271,24 @@ class DispatchTierTest(tdh.DispatchCopy):
                 self.assertEqual([x for x in lines if "at a ceiling" in x], [
                     f"WARN: {hits} agent session(s) stopped at a ceiling of harness/tiers.yaml (100 turns, 3 USD); see the WARN lines of the log"])
 
+    def test_a_job_that_reaches_its_deadline_is_named(self) -> None:
+        # the pod is killed without a RESULT line. Bug caught: dispatch.sh ended there too, without a word (grep found
+        # nothing, and pipefail with set -e stopped the script)
+        path = self.bin / "kubectl"
+        text = path.read_text()
+        self.assertEqual(text.count("sys.exit(0)"), 1)
+        path.write_text(text.replace("sys.exit(0)", 'if args[:2] == ["get", "job"]:\n    print("DeadlineExceeded")\nsys.exit(0)'))
+        code, lines = self.go("--tasks", "T001", pods=("==> [t] CI gate: running pnpm ci:local (round 3)",))
+        self.assertEqual(code, 1)
+        self.assertRegex(lines[-1], r"^RESULT: FAILED reason=pod ended without a result line \(job status: DeadlineExceeded\); see k8s/agents/logs/")
+        self.assertEqual(self.pod_env("MODEL"), ["claude-sonnet-5-6"])  # and no second run
+
+    def test_a_collect_without_a_result_is_named(self) -> None:
+        # bug caught: the same silent end, when collect.sh dies before its RESULT line
+        tdh.write(self.root / "k8s/agents/collect.sh", "echo oops; exit 1\n")
+        code, lines = self.go("--tasks", "T002", pods=("==> RESULT: SUCCESS artifact=ready",))
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAILED reason=collect.sh printed no result (pod: SUCCESS artifact=ready)"))
+
     def test_a_task_without_tier_stops_the_dispatch(self) -> None:
         self.tasks("- [ ] T001 a — Scenarios: ABC-001-S1")
         code, lines = self.go("--dry-run")

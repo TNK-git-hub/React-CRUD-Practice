@@ -71,6 +71,8 @@ spec:
             - { name: MAX_FIX_ATTEMPTS, value: "__MAX_FIX__" }   # rounds of code-writer fixes when ci:local fails (strong: 2; fast: escalate_after - 1)
             - { name: REVIEW_ROUNDS, value: "2" }           # rounds back to the writers after review
             - { name: MUTATION_MIN, value: "70" }           # minimum mutation score (%) on the changed src files
+            - { name: CI_TIMEOUT, value: "900" }            # seconds for one run of ci:local (CI gate) before it is killed
+            - { name: STRYKER_TIMEOUT, value: "1200" }      # seconds per package for the mutation gate before it is killed
             - { name: RED_TIMEOUT, value: "600" }           # seconds per package for the RED run before it is killed
             # G-12: the only way out (k8s/egress/allowlist.txt). EGRESS_*: what preflight.mjs checks
             - { name: HTTPS_PROXY, value: "__EGRESS_PROXY__" }
