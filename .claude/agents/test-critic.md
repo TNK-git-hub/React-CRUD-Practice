@@ -16,4 +16,6 @@ Review each new test and answer:
   is in its name, and does the expected value match the spec? Which scenario or edge case in `spec.md` /
   `checklists/edge-cases.md` of the assigned tasks has no test yet?
 When you need evidence, run `pnpm --filter <backend|frontend> exec stryker run` and analyse the surviving mutants following the skill mutation-testing.
+In the agent pod (the task says "No tests in this session") do not run tests or Stryker: they are refused there, because test code
+would run next to your session and could change your answer. The pipeline ran Stryker; use the mutation report in the task.
 Output: a list of tests to fix or delete, with the reason. Do not fix anything yourself.

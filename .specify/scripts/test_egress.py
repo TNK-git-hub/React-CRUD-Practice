@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_dispatch_hidden as tdh  # noqa: E402
-from test_run_gates import BASH, between, run_sh  # noqa: E402
+from test_run_gates import BASH, USERS_STUB, between, run_sh  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 PR = "https://example.invalid/pull/9"
@@ -78,8 +78,10 @@ class DispatchNetworkTest(tdh.DispatchCopy):
         policy = (REPO / "k8s/egress/egress.yaml").read_text().split("name: agent-only-to-egress-proxy")[1]
         label = re.search(r"podSelector:\n\s+matchLabels: \{ app: ([\w-]+) \}", policy)[1]
         self.assertIn(f"        app: {label}\n", template.split("  template:\n")[1])
-        for line in ("automountServiceAccountToken: false", "dnsPolicy: None", 'drop: ["NET_RAW"]'):
+        for line in ("automountServiceAccountToken: false", "dnsPolicy: None", 'drop: ["ALL"]'):
             self.assertRegex(template, rf"(?m)^\s+[^#\n]*{re.escape(line)}")
+        # NET_RAW would let the pod get around the filter: dropped with ALL, and never added back
+        self.assertNotIn("NET_RAW", template)
 
     def test_kindnet_restarted_or_unreadable_fails_a_green_job_without_a_pr(self) -> None:
         for env in ({"FAKE_STATE": "b-2:0"}, {"FAKE_STATE": "a-1:1"}, {"FAKE_STATE": ""}, {"FAKE_STATE_RC": "1"}):
@@ -200,7 +202,7 @@ class PodNetworkTest(unittest.TestCase):
 
     def test_every_agent_session_is_preceded_by_a_check(self) -> None:
         text = run_sh().replace("/scripts/", f"{self.tmp}/scripts/")
-        head = ["set -euo pipefail", "MODEL=m; USE_N=0; USE_UNKNOWN=0", between(text, "log() ", "# >>> export"), "trap 'echo \"$RESULT\"' EXIT",
+        head = ["set -euo pipefail", "MODEL=m; USE_N=0; USE_UNKNOWN=0", between(text, "log() ", "# >>> export"), USERS_STUB, "trap 'echo \"$RESULT\"' EXIT",
                 between(text, "READ_ONLY_ROLES=", "# Files changed since a SHA"), "take_answer() { :; }"]
         run = f"run_agent code-writer {self.tmp}/answer prompt Read"
         (self.tmp / "answer").write_text("")

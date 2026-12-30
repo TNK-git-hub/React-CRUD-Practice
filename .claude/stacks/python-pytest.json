@@ -19,5 +19,10 @@
     "private": ["python3", "-B", "-m", "pytest", "-p", "no:cacheprovider", "-o", "python_files=*_test.py",
                 "-o", "junit_family=xunit1", "--continue-on-collection-errors", "--junitxml={report}", "{dir}"],
     "privateTypecheck": null
+  },
+  "pod": {
+    "dependencies": null,
+    "scratch": [],
+    "reviewerDeny": ["python3 -B -m pytest", "python3 -m pytest", "pytest"]
   }
 }

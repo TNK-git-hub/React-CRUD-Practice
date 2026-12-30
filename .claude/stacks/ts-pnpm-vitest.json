@@ -23,5 +23,13 @@
     "private": ["pnpm", "exec", "vitest", "run", "{dir}", "--passWithNoTests", "--reporter=default",
                 "--reporter=json", "--outputFile.json={report}"],
     "privateTypecheck": {"argv": ["pnpm", "typecheck:private"], "errorPattern": "error TS[0-9]+"}
+  },
+  "pod": {
+    "dependencies": "node_modules",
+    "scratch": ["node_modules/.vite", "node_modules/.vite-temp", "node_modules/.vitest-cache",
+                "{package}/node_modules/.vite", "{package}/node_modules/.vite-temp", "{package}/node_modules/.vitest-cache",
+                "{package}/dist", "{package}/reports", "{package}/.stryker-tmp"],
+    "reviewerDeny": ["pnpm test", "pnpm -r", "pnpm exec", "pnpm ci:local", "pnpm --filter {package} test",
+                     "pnpm --filter {package} exec", ".venv/bin/python"]
   }
 }

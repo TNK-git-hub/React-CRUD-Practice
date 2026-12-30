@@ -132,7 +132,36 @@ const checkArgv = (where, argv, command) => {
 // top-level "|" in it cannot escape the pattern around it (\.test\.ts$|\.spec\.ts$ would otherwise match any command
 // ending in .spec.ts)
 const testFileGroup = (re) => `(?:${/(^|[^\\])(\\\\)*\$$/.test(re) ? re.slice(0, -1) : re})`;
-const checkStack = (s, packages) => {
+// stack.pod (run.sh, G-09): the rules of check_pod and check_scratch in harness_config.py. The one key that may be missing
+const checkPod = (p, packages, areas) => {
+  if (!sameKeys(p, ["dependencies", "scratch", "reviewerDeny"])) throw new Error("stack.pod must have exactly the keys dependencies, scratch, reviewerDeny");
+  if (p.dependencies !== null && (typeof p.dependencies !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(p.dependencies))) {
+    throw new Error("stack.pod.dependencies must be null or the name of a folder");
+  }
+  for (const k of ["scratch", "reviewerDeny"]) {
+    if (!Array.isArray(p[k]) || !p[k].every((v) => typeof v === "string")) throw new Error(`stack.pod.${k} must be a list of strings`);
+  }
+  for (const v of p.scratch) {
+    const rel = v.startsWith("{package}/") ? v.slice("{package}/".length) : v;
+    if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(rel) || rel.split("/").some((s) => [".", "..", ".git"].includes(s))) {
+      throw new Error(`stack.pod.scratch: '${v}' must be a relative path`);
+    }
+    for (const full of packages.map((n) => v.replace("{package}", n))) {
+      if (areas.some((a) => `${full}/`.startsWith(`${a}/`) || `${a}/`.startsWith(`${full}/`))) throw new Error(`stack.pod.scratch: '${v}' overlaps an agent area`);
+    }
+  }
+  if (!p.reviewerDeny.length) throw new Error("stack.pod.reviewerDeny must not be empty");
+  for (const v of p.reviewerDeny) {
+    if (!/^[A-Za-z0-9._/:{} -]+$/.test(v) || v !== v.trim() || /[{}]/.test(v.replaceAll("{package}", ""))) throw new Error(`stack.pod.reviewerDeny: '${v}' must be the beginning of a command`);
+  }
+};
+const checkStack = (stack, packages, areas) => {
+  let s = stack;
+  if (isObj(stack) && "pod" in stack) {
+    checkPod(stack.pod, packages, areas);
+    s = { ...stack };
+    delete s.pod;
+  }
   if (!sameKeys(s, STACK_KEYS)) throw new Error(`stack must have exactly the keys ${STACK_KEYS.join(", ")}`);
   if (typeof s.name !== "string" || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(s.name)) throw new Error("stack.name must be a kebab-case name");
   if (!["vitest", "pytest"].includes(s.runner)) throw new Error("stack.runner must be vitest or pytest");
@@ -193,7 +222,7 @@ const checkConfig = (c) => {
     }
   }
   if (!("stack" in c)) throw new Error("stack is missing (a copy of a profile of .claude/stacks/)");
-  checkStack(c.stack, c.packages);
+  checkStack(c.stack, c.packages, AREA_KEYS.flatMap((k) => a[k]));
 };
 let CFG = null;
 let CONFIG_ERR = "";

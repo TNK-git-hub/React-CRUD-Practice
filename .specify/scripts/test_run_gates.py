@@ -43,9 +43,25 @@ def between(text: str, start: str, end: str) -> str:
     return m.group(0)
 
 
+# The block "users" of run.sh needs root and Linux: it is tested in a container (k8s/agents/attacks/). The tests of the other
+# blocks run as one user, in the working tree, with these stand-ins; as_gate keeps its one promise that matters to them:
+# no Claude token.
+USERS_STUB = """
+AGENT_UID=2001; GATE_UID=2002; AGENT_ENV=" "; AGENT_HOME="${TMPDIR:-/tmp}"; GATE_WHY=""; DENY_REVIEWER=("Bash(pnpm test:*)"); REVIEW_NOTE=""
+GATE="$PWD"; GATE_HOME="$(mktemp -d "${TMPDIR:-/tmp}/gate-home.XXXXXX")"
+as_user() { shift 3; "$@"; }
+as_gate() { env -u CLAUDE_CODE_OAUTH_TOKEN "$@"; }
+in_gate() { as_gate "$@"; }
+new_home() { rm -rf "$2"; mkdir -p "$2"; }
+gate_copy() { new_home x "$GATE_HOME"; }
+open_area() { :; }; close_area() { :; }; end_user() { :; }; has_token() { return 1; }; no_token() { :; }
+quote() { sed 's/^/    : /'; }
+"""
+
+
 def tool_list(name: str) -> list[str]:
     """The array `name` of run.sh as bash builds it (the tool arrays are plain assignments, no command runs)."""
-    block = between(run_sh(), "TEST_CMDS=(", "RULES_CODE=")
+    block = between(run_sh(), "TASK_TEST_CMDS=(", "RULES_CODE=")
     out = subprocess.run([BASH, "-c", block + f'\nprintf "%s\\n" "${{{name}[@]}}"'],
                          capture_output=True, text=True, check=True).stdout
     return out.splitlines()
@@ -104,7 +120,7 @@ class RunAgentEnvTest(unittest.TestCase):
         calling shell sees afterwards (`after`: HARNESS_CI_GATE in the script's own environment)."""
         func = between(run_sh(), "READ_ONLY_ROLES=", "# Files changed since a SHA")
         log = self.tmp / "claude.log"
-        script = ("log() { :; }\nnoenv() { \"$@\"; }\nUSE_N=0; USE_UNKNOWN=0; USE_IN=0; USE_OUT=0; USE_COST=0; USE_MODELS=; USE_MATCH=yes\nJOB_ID=t\nMODEL=test-model\n" + func
+        script = (USERS_STUB + "log() { :; }\nnoenv() { \"$@\"; }\nUSE_N=0; USE_UNKNOWN=0; USE_IN=0; USE_OUT=0; USE_COST=0; USE_MODELS=; USE_MATCH=yes\nJOB_ID=t\nMODEL=test-model\n" + func
                   + f'\nrun_agent {role} "{self.tmp}/out.txt" "the prompt" Read "Bash(pnpm lint)" >/dev/null\n'
                   + 'echo "after=${HARNESS_CI_GATE-<unset>}"\n')
         env = {k: v for k, v in os.environ.items() if k not in ("HARNESS_CI_GATE", "SKIP_STOP_GATE")}
@@ -123,7 +139,9 @@ class RunAgentEnvTest(unittest.TestCase):
                 seen = self.call(role)
                 self.assertEqual(seen["HARNESS_CI_GATE"], "run.sh")
                 self.assertEqual(seen["after"], "<unset>")
-                self.assertTrue(seen["args"].startswith(f"-p --output-format json --model test-model --agent {role} the prompt --allowedTools Read"))
+                self.assertTrue(seen["args"].startswith(f"-p --output-format json --model test-model --agent {role} the prompt "
+                                                        + ("--disallowedTools Bash(pnpm test:*) " if role in READ_ONLY else "")
+                                                        + "--allowedTools Read"), seen["args"])
 
     def test_read_only_roles_skip_stop_gate_writers_do_not(self) -> None:
         # bug caught: test-critic arbitrating on a dirty tree got stop-gate's "tests are failing" block for code it
@@ -142,7 +160,52 @@ class RunAgentEnvTest(unittest.TestCase):
         calls = [line for line in run_sh().splitlines()
                  if re.search(r"\bclaude -p\b", line) and not line.lstrip().startswith("#")]
         self.assertEqual(len(calls), 1, calls)
-        self.assertIn('env "${agent_env[@]}" claude -p --output-format json --model "$MODEL" --agent "$agent"', calls[0])
+        self.assertIn('claude -p --output-format json --model "$MODEL" --agent "$agent"', calls[0])
+        # and only as the agents' user, with the signal set for that one command
+        self.assertIn('(export "${agent_env[@]}"; as_user "$AGENT_UID" "$AGENT_HOME" "$AGENT_ENV" \\\n    claude -p ', run_sh())
+
+
+class ReviewerRunsNoTestsTest(unittest.TestCase):
+    """A test started by a reviewer runs as the same user as the reviewer's own `claude` and could replace its answer."""
+
+    # settings.json rules (they hold in the pod too) that start no code of the repo's src or tests
+    HARMLESS = ("pnpm lint", "git status", "git diff", "bash k8s/agents/watch-pr.sh", "gh ", "kubectl ",
+                "python3 .specify/scripts/next_change.py", "python3 .specify/scripts/spec_check.py",
+                "python3 .specify/scripts/approval.py verify", "bash .specify/scripts/bash/", ".specify/scripts/bash/")
+
+    def denied(self) -> list[str]:
+        """DENY_REVIEWER as run.sh has it after the clone, without "Bash(" and ":*)"."""
+        text = run_sh()
+        script = "\n".join([between(text, "DENY_REVIEWER=(", "REVIEW_NOTE="), between(text, "per_package() ", "# Folders tools write"),
+                            f"PACKAGES='{' '.join(PACKAGES)}'",
+                            "cfg_deny=(" + " ".join(f"'{d}'" for d in hc.get(hc.load(REPO), "stack.pod.reviewerDeny")) + ")",
+                            next(ln for ln in text.splitlines() if "DENY_REVIEWER+=" in ln), 'printf "%s\\n" "${DENY_REVIEWER[@]}"'])
+        out = subprocess.run([BASH, "-c", script], capture_output=True, text=True, check=True).stdout.splitlines()
+        self.assertTrue(all(re.fullmatch(r"Bash\(.+:\*\)", d) for d in out), out)
+        return [d[5:-3] for d in out]
+
+    def test_every_test_command_the_settings_allow_is_denied(self) -> None:
+        # bug caught: red_check.py is allowed by settings.json and runs the tests; leaving it out of TOOLS_REVIEWER is not
+        # enough. A new rule in settings.json must be put in HARMLESS here or denied in run.sh / stack.pod.reviewerDeny
+        allow = json.loads((REPO / ".claude/settings.json").read_text(encoding="utf-8"))["permissions"]["allow"]
+        denied = self.denied()
+        for rule in (re.sub(r":\*$", "", r[5:-1]) for r in allow if r.startswith("Bash(")):
+            with self.subTest(rule):
+                self.assertNotEqual(rule.startswith(self.HARMLESS), rule.startswith(tuple(denied)), denied)
+
+    def test_the_writers_test_commands_are_denied_and_the_reviewers_tools_are_not(self) -> None:
+        denied = tuple(self.denied())
+        for t in tool_list("TASK_TEST_CMDS"):
+            self.assertTrue(t[5:].startswith(denied), t)
+        tools = [t[5:] for t in tool_list("TOOLS_REVIEWER") if t.startswith("Bash(")]
+        self.assertIn("pnpm lint)", tools)
+        self.assertEqual([t for t in tools if t.startswith(denied)], [])
+
+    def test_the_reviewers_are_told_and_the_agent_files_agree(self) -> None:
+        note = between(run_sh(), 'REVIEW_NOTE="', "TOOLS_REVIEWER=")
+        self.assertIn("You cannot run tests, Stryker or ci:local here", note)
+        for f in ("code-reviewer", "test-critic"):
+            self.assertIn("In the agent pod", (REPO / f".claude/agents/{f}.md").read_text(encoding="utf-8"), f)
 
 
 class NoAgentRunsCiLocalTest(unittest.TestCase):

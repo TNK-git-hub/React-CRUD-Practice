@@ -13,6 +13,7 @@ only, **no app**: each project brings its own app skeleton (see [What your app m
 | Stack profile `ts-pnpm-vitest` (pnpm + Vitest) | The only profile meant to work end to end (host, pod, CI) |
 | Stack profile `python-pytest` | **Host-side only** (red-check, hidden-test runner, gates); the pod, the guard's command allow-list, `settings.json` and `ci/local-ci.sh` are pnpm-only |
 | CI jobs `ci` and `red-check` | Skipped while the repo has no `package.json` (no app yet) |
+| CI job `pod-attacks` | Work: attacks on the real `run.sh` in Docker containers, with a fake `claude` |
 
 Details live next to the code: [`CLAUDE.md`](CLAUDE.md) (CODE / TEST rules), [`.claude/CLAUDE.md`](.claude/CLAUDE.md)
 (SPEC rules), [`k8s/agents/README.md`](k8s/agents/README.md) (pod), [`.claude/hooks/README.md`](.claude/hooks/README.md)
@@ -51,7 +52,7 @@ flowchart TD
 
     K5 --> C1["collect.sh (this machine)<br/>checks areas, pushes, opens the PR"]
     C1 --> C2["dispatch.sh runs the hidden tests here<br/>PRIVATE: PASS / FAIL / SKIPPED"]
-    C2 --> C3["GitHub Actions: ci + spec-check + red-check"]
+    C2 --> C3["GitHub Actions: ci + spec-check + red-check + pod-attacks"]
     C3 --> M1["🧑 /spec-archive NNN-name, review, merge"]
     C2 -- "FAIL / SKIPPED" --> X1["🧑 you decide"]
     K1 -. "SPEC_PROBLEM" .-> S2
@@ -157,7 +158,7 @@ Example: change `001-example`, tasks `T001,T002`. Who: **you** (you type it), **
 | 8 | Claude | `python3 .specify/scripts/approval.py verify --change 001-example` and `python3 .specify/scripts/spec_check.py --stage spec --change 001-example` | both exit 0; commit `specs/changes/001-example/` on branch `001-example` (no PR yet) |
 | 9 | Claude | `bash k8s/agents/dispatch.sh ex-001 - --title "001 example" --change 001-example --tasks T001,T002 --dry-run` | the manifests print, nothing is created |
 | 10 | Claude (you confirm) | the same command without `--dry-run` | `PRIVATE: PASS (...)`, then the last line `RESULT: SUCCESS pr=<url>` |
-| 11 | Claude | `bash k8s/agents/watch-pr.sh <pr-number>` | `CHECKS: PASS` (CI jobs `ci`, `spec-check`, `red-check`) |
+| 11 | Claude | `bash k8s/agents/watch-pr.sh <pr-number>` | `CHECKS: PASS` (CI jobs `ci`, `spec-check`, `red-check`, `pod-attacks`) |
 | 12 | you | review + merge the pod's PR | code and tests are on `harness-base` |
 | 13 | you | `git checkout 001-example && git merge harness-base`, then `/spec-archive 001-example` | the change branch has the merged code and tests; the delta is merged into `specs/capabilities/`, the change moves to `specs/archive/` |
 | 14 | Claude | `python3 .specify/scripts/spec_check.py --stage archive --change 001-example` | exit 0: change archived, every scenario ID has a test |
@@ -264,7 +265,7 @@ docs/harness/governance.md    the controls G-01 … G-24: where each is enforced
 docs/harness/runs.csv         one row per pod run (tier, model, red gates, result) and per --hidden-only run, written by dispatch.sh
 k8s/agents/                   run.sh, dispatch.sh, collect.sh, watch-pr.sh, job-template.yaml, tasks/EXAMPLE.md
 ci/                           local-ci.sh (the pipeline of `pnpm ci:local`)
-.github/workflows/ci.yml      jobs ci, spec-check, red-check
+.github/workflows/ci.yml      jobs ci, spec-check, red-check, pod-attacks
 ```
 
 ## Command reference

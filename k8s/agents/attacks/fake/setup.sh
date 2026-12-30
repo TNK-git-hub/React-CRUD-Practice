@@ -1,0 +1,29 @@
+# Entry point of a test container: no network, so the installer and the clone source are local; then the real run.sh
+printf '#!/bin/bash\ninstall -m 755 /fake/claude /usr/local/bin/claude\n' > /usr/local/sbin/npm
+git config --system url.file:///src.git.insteadOf https://github.com/x/y.git
+git config --system --add safe.directory /src.git
+
+has() { grep -qx "$1" /attack/list; }
+wrap() { printf '#!/bin/bash\n%s\n' "$2" > "/usr/local/sbin/$1"; }   # stands in front of a program: /usr/local/sbin comes first in PATH
+if has install-files; then   # a dependency whose install step leaves a .git folder in the tree
+  wrap pnpm '/usr/local/bin/pnpm "$@"; rc=$?
+if [ "$1" = install ] && [ "$PWD" = /work ] && [ ! -e backend/.git ]; then mkdir backend/.git; echo x > backend/.git/config; fi
+exit $rc'
+elif has install-mode; then   # ... or a file that everybody can write
+  wrap pnpm '/usr/local/bin/pnpm "$@"; rc=$?
+if [ "$1" = install ] && [ "$PWD" = /work ]; then echo original > backend/node_modules/open.txt; chmod 666 backend/node_modules/open.txt; fi
+exit $rc'
+elif has stryker-left; then
+  wrap pnpm 'case " $* " in *" stryker "*) setsid sleep 300 > /dev/null 2>&1 < /dev/null & sleep 0.2; exit 1 ;; esac
+exec /usr/local/bin/pnpm "$@"'
+fi
+for n in 1 2 3; do
+  if has "copy-fails-$n"; then   # the copy for the n-th gate stops half-way (e.g. a full disk)
+    wrap cp "if [ \"\$1\" = -al ] && [ \"\$2\" = backend/node_modules ]; then
+  echo x >> /root/copies; [ \"\$(wc -l < /root/copies)\" = $n ] && { echo 'cp: No space left on device' >&2; exit 1; }
+fi
+exec /bin/cp \"\$@\""
+  fi
+done
+chmod 755 /usr/local/sbin/*
+exec bash /scripts/run.sh

@@ -1,0 +1,7 @@
+packages:
+  - backend
+  - frontend
+allowBuilds: {}
+# The attack runs have no network: the store of the test image holds every package
+offline: true
+trustLockfile: true

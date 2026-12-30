@@ -49,7 +49,8 @@ Where this file and the root `CLAUDE.md` disagree on code, tests, CI or git, the
   scripts/                  next_change.py, spec_check.py, spec_parse.py (the one parser of spec / tasks / bug-report
                             files, used by spec_check.py, approval.py, change.py and dispatch.sh), preset_lock.py
                             + Spec Kit core scripts
-.github/                    workflows/ci.yml (jobs: ci = pnpm ci:local, spec-check, red-check = red_check.py on PRs)
+.github/                    workflows/ci.yml (jobs: ci = pnpm ci:local, spec-check, red-check = red_check.py on PRs,
+                            pod-attacks = attacks on k8s/agents/run.sh in containers)
 docs/requirements/          source requirement documents (BA, customer), in English
 docs/examples/              worked example of a delta spec (the target level of detail): _(none yet: fill in when bootstrapping a new system)_
 specs/
@@ -160,7 +161,7 @@ Do not use `specify workflow run speckit`: the core workflow still has an implem
 After the handoff (other harnesses, not this one): CODE + TEST harnesses (`k8s/agents/dispatch.sh --change <change>
 [--tasks ...]`, see `k8s/agents/README.md`) → `/spec-archive <change>` in the main session (merges into
 `capabilities/`, moves the change to `archive/`) → PR into the base branch →
-CI (`ci` + `spec-check --stage spec`) → review → merge. Gate run locally first:
+CI (`ci` + `spec-check --stage spec` + `red-check` + `pod-attacks`) → review → merge. Gate run locally first:
 `python3 .specify/scripts/spec_check.py --stage archive --change <change>` (adds the archived-change and test checks;
 a scenario counts as tested by the rule of `.specify/scripts/scenario_coverage.py`, the same as the pod's scenario gate:
 see "Test conventions" in the root `CLAUDE.md`; e2e tests do not count, a known limit).

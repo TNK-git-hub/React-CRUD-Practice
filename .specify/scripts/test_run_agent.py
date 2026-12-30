@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_run_gates import BASH, between, run_sh  # noqa: E402
+from test_run_gates import BASH, USERS_STUB, between, run_sh  # noqa: E402
 
 FAKE_CLAUDE = """#!/bin/sh
 cat "$FAKE_ERR" >&2
@@ -50,8 +50,8 @@ class RunAgentTest(unittest.TestCase):
         """One run_agent per stdout, then `after`, then the METRICS line; returns the log. The gates' file is self.out."""
         text = run_sh()
         (self.tmp / "err").write_text(stderr)
-        script = ["set -euo pipefail", "network() { :; }", f"JOB_ID=t; TIER=fast; GATE_RED=0; MODEL={model}",
-                  between(text, "USE_N=0", "MUTATION_MIN="), between(text, "log() ", "RESULT="),
+        script = ["set -euo pipefail", USERS_STUB, "network() { :; }", f"JOB_ID=t; TIER=fast; GATE_RED=0; MODEL={model}",
+                  between(text, "USE_N=0", "MUTATION_MIN="), between(text, "log() ", "# >>> users"),
                   between(text, "usage_metrics() ", "on_exit() "), between(text, "verdict() ", "# plan_of"),
                   between(text, "READ_ONLY_ROLES=", "# Files changed since a SHA")]
         for i, stdout in enumerate(stdouts):

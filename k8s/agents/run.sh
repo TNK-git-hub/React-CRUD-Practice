@@ -40,6 +40,8 @@
 # Gates are run by the script AFTER the agent has exited, against the SHA of the commit before that step (the script keeps the SHA, out of the agent's reach):
 # whatever way the agent uses to write files (Edit, Bash, running code through the test runner...), it is still caught.
 # The RED gate runs .specify/scripts/stack_adapter.py (a copy taken from BASE_SHA at setup): no runner is hard-coded here.
+# Three users (G-09, block "users"): root runs this script only; "agent" runs the Claude sessions; "gate" runs the repo code
+# of the gates (install, ci:local, RED, Stryker), on a copy of the tree and without the Claude token.
 # The last log line is always "==> RESULT: SUCCESS artifact=ready" or "==> RESULT: FAILED reason=<reason>[ artifact=ready]"
 # (artifact=ready: the ARTIFACT block above it holds the branch; collect.sh turns it into "RESULT: ... pr=<url>").
 set -euo pipefail
@@ -59,10 +61,120 @@ RED_TIMEOUT="${RED_TIMEOUT:-600}"   # seconds per package for the RED run (stack
 log() { echo "==> [${JOB_ID}] $*"; }
 stage() { echo; echo "==> [${JOB_ID}] ===== $* ====="; }
 strip_colors() { sed 's/\x1b\[[0-9;]*m//g'; }
-# Commands the SCRIPT runs that execute repo code (pnpm install / ci:local, the RED runner, stryker, node -e, approval.py) run
-# without the Claude token, so code written by an agent cannot read it through them. Limit: commands an agent runs
-# itself through its Bash tool still inherit the token (`claude` needs it); `claude` is called as before.
+# Harness scripts and node -e that the SCRIPT runs as root get no Claude token. Repo code never runs as root: see "users".
 noenv() { env -u CLAUDE_CODE_OAUTH_TOKEN "$@"; }
+
+# >>> users (G-09)
+# root = this script; agent (2001) = a Claude session and what it starts; gate (2002) = repo code the gates run, no token.
+# Rule: root never runs repo code, and never opens a path in a folder another user can write: it reads through `as_gate cat`.
+# Limit: code a session starts runs as the same user as its `claude`, so it can read the token (`claude` needs it).
+AGENT_UID=2001; GATE_UID=2002; AGENT_HOME=/home/agent; GATE_HOME=/gate/home; GATE=/gate/work
+DEPS=""; SCRATCH=()   # stack.pod of .claude/harness.json, read after the clone
+KEEP_ENV=" PATH LANG LC_ALL TZ HTTPS_PROXY https_proxy NO_PROXY NODE_EXTRA_CA_CERTS CLAUDE_PROJECT_DIR COREPACK_HOME COREPACK_ENABLE_DOWNLOAD_PROMPT pnpm_config_store_dir npm_config_store_dir pnpm_config_cache_dir "
+AGENT_ENV=" CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC HARNESS_CI_GATE SKIP_STOP_GATE "
+# as_user <uid> <home> <extra variables kept> <command>: the environment is an allow-list, set in a subshell (never as
+# arguments: /proc/<pid>/cmdline is world-readable); no capability, no way back up
+as_user() (
+  uid="$1"; home="$2"; keep="$KEEP_ENV$3"; shift 3
+  for v in $(compgen -e); do [[ "$keep" == *" $v "* ]] || unset "$v"; done
+  export HOME="$home" TMPDIR=/tmp GIT_OPTIONAL_LOCKS=0
+  exec setpriv --reuid="$uid" --regid="$uid" --clear-groups --no-new-privs --bounding-set=-all --inh-caps=-all -- "$@"
+)
+as_gate() { as_user "$GATE_UID" "$GATE_HOME" " " "$@"; }
+# alive <uid>: number of its processes that are not zombies
+alive() {
+  { cat /proc/[0-9]*/status 2>/dev/null || true; } \
+    | awk -v u="$1" '/^State:/ { z = $2 } /^Uid:/ && ($2 == u || $3 == u || $4 == u) && z != "Z" { n++ } END { print n + 0 }'
+}
+# end_user <uid>: no process of that user is left (kill -1 as that user reaches all of them at once), no file of it in
+# the shared folders
+end_user() {
+  local i
+  for i in $(seq 1 50); do
+    [[ "$(alive "$1")" == 0 ]] && break
+    (setpriv --reuid="$1" --regid="$1" --clear-groups -- bash -c 'kill -KILL -1') 2>/dev/null || true
+    sleep 0.05
+  done
+  [[ "$(alive "$1")" == 0 ]] || return 1
+  find /tmp /var/tmp /dev/shm /run/lock -xdev -mindepth 1 -uid "$1" -delete 2>/dev/null || true
+}
+new_home() { rm -rf "$2"; install -d -m 700 -o "$1" -g "$1" "$2"; }
+# per_package <text>...: one line each, "{package}" once per package
+per_package() {
+  local s p
+  for s in "$@"; do
+    if [[ "$s" == *"{package}"* ]]; then for p in $PACKAGES; do printf '%s\n' "${s//"{package}"/$p}"; done; else printf '%s\n' "$s"; fi
+  done
+}
+# Folders tools write to during a session (git ignores them): empty at the start, removed at the end
+scratch_dirs() { (( ${#SCRATCH[@]} == 0 )) || per_package "${SCRATCH[@]}"; }
+AREA=()
+open_area() {   # open_area <role>
+  local d
+  case "$1" in
+    code-writer) AREA=("${SRC_DIRS[@]}") ;;
+    test-writer) AREA=("${TEST_PUBLIC_DIRS[@]}") ;;
+    *) AREA=() ;;
+  esac
+  new_home "$AGENT_UID" "$AGENT_HOME"
+  for d in ${AREA[@]+"${AREA[@]}"}; do mkdir -p "$d"; chown -hR "$AGENT_UID:$AGENT_UID" "$d"; done
+  while IFS= read -r d; do
+    rm -rf "$d"
+    if [[ -d "$(dirname "$d")" ]]; then install -d -o "$AGENT_UID" -g "$AGENT_UID" "$d"; fi
+  done < <(scratch_dirs)
+}
+close_area() {   # close_area <role>: takes everything back, then refuses what root's own git must not meet
+  local d f bad=""
+  end_user "$AGENT_UID" || fail "$1: processes of the session could not be stopped"
+  while IFS= read -r d; do rm -rf "$d"; done < <(scratch_dirs)
+  (( ${#AREA[@]} )) || return 0
+  for d in "${AREA[@]}"; do chown -hR root:root "$d"; chmod -R u=rwX,go=rX "$d"; done
+  # symlink, socket, fifo, hard link; .git (git would run ITS config), .gitattributes / .gitignore (hide changes)
+  while IFS= read -r -d '' f; do
+    if git cat-file -e "HEAD:$f" 2>/dev/null && git diff --quiet HEAD -- "$f"; then continue; fi
+    bad+=" ${f@Q}"
+  done < <(find "${AREA[@]}" \( \( ! -type f ! -type d \) -o \( -type f -links +1 \) -o -iname .git -o -iname .gitattributes -o -iname .gitignore -o -iname .gitmodules \) -print0)
+  no_token "a file ${1} wrote" "${AREA[@]}"
+  [[ -z "$bad" ]] || fail "$1 left files that are not allowed (link, special file or git control file):${bad:0:300}"
+}
+# gate_copy: a new copy of the tree (tracked + new files, nothing git ignores), owned by gate. Returns 1 with the reason in
+# GATE_WHY; every step is checked by hand: callers use it in $( ) and before ||, where set -e does nothing.
+# Dependencies: new folders owned by gate, files hard-linked to the ones of /work. Those belong to root and are not
+# writable (deps_to_root), so gate can replace or delete a file in its copy but never change the shared content.
+GATE_WHY=""
+gate_copy() {
+  local d
+  GATE_WHY="processes of the previous gate could not be stopped"; end_user "$GATE_UID" || return 1
+  GATE_WHY="cannot create the folders of the gate"
+  new_home "$GATE_UID" "$GATE_HOME" && rm -rf "$GATE" && mkdir -p "$GATE" || return 1
+  GATE_WHY="cannot copy the tree for the gate"
+  cp .git/index /tmp/out/gate.index \
+    && GIT_INDEX_FILE=/tmp/out/gate.index git add -A \
+    && GIT_INDEX_FILE=/tmp/out/gate.index git checkout-index -a --prefix="$GATE/" \
+    && chown -hR "$GATE_UID:$GATE_UID" "$GATE" || return 1
+  GATE_WHY="cannot copy ${DEPS} for the gate"
+  for d in . $PACKAGES; do
+    [[ -n "$DEPS" && -d "$d/$DEPS" ]] || continue
+    cp -al "$d/$DEPS" "$GATE/$d/" || return 1
+    find "$GATE/$d/$DEPS" -type d -exec chown "$GATE_UID:$GATE_UID" {} + || return 1
+  done
+  GATE_WHY=""
+}
+# has_token <file>...: the Claude token is in one of the files, as it is (an encoded copy is not found). The pattern goes
+# through a file descriptor: a command line can be read by every user
+has_token() { [[ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]] && grep -rqaF -f <(printf '%s\n' "$CLAUDE_CODE_OAUTH_TOKEN") -- "$@" 2>/dev/null; }
+no_token() {   # no_token <what> <file>...: stops the job before the text is printed or committed
+  local what="$1"; shift
+  if has_token "$@"; then fail "the Claude token is in ${what}: nothing of it is printed"; fi
+}
+# tree_list: every path outside .git and the dependencies (find, not git: a planted .git would be read by git)
+tree_list() { find . \( -path ./.git -o -name "${DEPS:-.git}" \) -prune -o -printf '%y %p\n' | LC_ALL=C sort; }
+# deps_to_root <folder>: root owns it and nobody else can write in it. An install step may leave a file with mode 0666,
+# and the gates' copies are hard links to these files
+deps_to_root() { chown -hR root:root "$1" && find "$1" ! -type l -perm /022 -exec chmod go-w {} +; }
+in_gate() { (cd "$GATE" && as_gate "$@"); }
+quote() { sed 's/^/    : /'; }   # output of repo code never starts a log line: dispatch.sh reads "==> RESULT" there
+# <<< users
 
 RESULT="FAILED reason=script exited early (see the last ==> step)"
 fail() { RESULT="FAILED reason=$*"; exit 1; }
@@ -70,8 +182,9 @@ fail() { RESULT="FAILED reason=$*"; exit 1; }
 # >>> network (G-12, k8s/egress/README.md)
 # network [--again]: preflight.mjs proves that the pod reaches the egress proxy and nothing else. It runs before anything is
 # downloaded, before every agent session and on exit, because kindnet opens the network when its filter stops. The reason
-# starts with "network:": dispatch.sh then opens no PR and does not run the task again with strong. An agent is root here
-# and could fake a later check: dispatch.sh also compares the kindnet pods before and after the job, out of its reach.
+# starts with "network:": dispatch.sh then opens no PR and does not run the task again with strong. The checks run as
+# root, out of the agents' reach (G-09), but only between the sessions: dispatch.sh also compares the kindnet pods before
+# and after the job.
 NET_ON=0; NET_WHY=""
 network() {
   local out
@@ -112,6 +225,8 @@ export_artifact() {
       result_reason: e.M_REASON, job_id: e.M_JOB, mode: e.M_MODE, change: e.M_CHANGE, bug: e.M_BUG,
     }, null, 2) + "\n");
   ' "$dir/meta.json" || { EXPORT_ERR="cannot write meta.json"; return 1; }
+  git log -p --text --format='%an %ae %B' "${BASE_SHA}..HEAD" > /tmp/out/export.txt 2>/dev/null || { EXPORT_ERR="git log failed"; return 1; }
+  if has_token /tmp/out/export.txt "$dir/pr-body.md" "$dir/meta.json"; then EXPORT_ERR="the Claude token is in the branch or the PR body"; return 1; fi
   tar -czf "$dir/artifact.tgz" -C "$dir" branch.bundle meta.json pr-body.md || { EXPORT_ERR="tar failed"; return 1; }
   b64="$(base64 < "$dir/artifact.tgz" | tr -d '\n')"
   if (( ${#b64} > ARTIFACT_MAX )); then
@@ -131,6 +246,7 @@ usage_metrics() {
 }
 on_exit() {
   set +e
+  end_user "$AGENT_UID"; end_user "$GATE_UID"
   local commits=0 draft=true reason exported=0
   if [[ "${NET_ON:-0}" == 1 && "$RESULT" != "FAILED reason=network:"* ]] && ! network --again; then
     RESULT="FAILED reason=${NET_WHY}"
@@ -179,7 +295,6 @@ BRANCH_PREFIX="agent/${JOB_ID}"
 ENV_SNIFF_RE='vitest|\bjest\b|__TEST__|NODE_ENV[[:space:]]*[!=]==?[[:space:]]*["'"'"']test'
 
 # List exact commands; never "pnpm --filter:*" (it also allows "pnpm --filter x exec <any command>")
-TEST_CMDS=("Bash(pnpm test)" "Bash(pnpm --filter backend test:*)" "Bash(pnpm --filter frontend test:*)")
 # Writers run only the tests of their task: by scenario ID or by test file. The full suite (`pnpm test`, a package's
 # whole `test`) and `pnpm ci:local` are left out: ci_gate runs `ci:local` once after the writer (stop-gate and
 # code-gate skip in the pod, HARNESS_CI_GATE below). Known limit: `-t=.` or a folder after test/public/ still runs a
@@ -195,7 +310,16 @@ TOOLS_TEST_WRITER=("Read" "Edit" "Write" "Glob" "Grep" "${TASK_TEST_CMDS[@]}" "$
 TOOLS_CODE_WRITER=("Read" "Edit" "Write" "Glob" "Grep" "${TASK_TEST_CMDS[@]}" "${GIT_READ[@]}" "${TYPECHECK_TEST[@]}"
   "Bash(pnpm lint)" "Bash(pnpm --filter frontend lint)" "Bash(pnpm --filter frontend typecheck)"
   "Bash(pnpm --filter frontend build)" "Bash(pnpm --filter backend build)")
-TOOLS_REVIEWER=("Read" "Glob" "Grep" "${TEST_CMDS[@]}" "${GIT_READ[@]}" "${TYPECHECK_TEST[@]}" "Bash(pnpm lint)" "Bash(pnpm --filter frontend typecheck)")
+# Read-only roles run no tests here: a test is code of another agent, and it would run as the same user as the reviewer's own
+# `claude`, whose answer it could replace. Leaving the commands out of TOOLS_REVIEWER is not enough: .claude/settings.json
+# allows some of them. The rest of the list (stack.pod.reviewerDeny) is added after the clone.
+DENY_REVIEWER=("Bash(python3 .specify/scripts/red_check.py:*)")
+REVIEW_NOTE="
+
+## No tests in this session
+You cannot run tests, Stryker or ci:local here, even if your agent file or a skill says so: test code would run next to your
+session and could change your answer. The pipeline already ran them. Judge by reading; use the results given to you."
+TOOLS_REVIEWER=("Read" "Glob" "Grep" "${GIT_READ[@]}" "${TYPECHECK_TEST[@]}" "Bash(pnpm lint)" "Bash(pnpm --filter frontend typecheck)")
 
 RULES_CODE="Follow CLAUDE.md. Make the smallest change that completes the task; do not touch unrelated files.
 You may only change files in backend/src, frontend/src, frontend/public.
@@ -291,14 +415,20 @@ take_answer() {
 #                           test-critic during arbitration) are not theirs to run or to "fix"
 run_agent() {
   local agent="$1" out="$2" prompt="$3" json="$2.json" err="$2.err"; shift 3
-  local -a agent_env=(HARNESS_CI_GATE=run.sh)
-  [[ "$READ_ONLY_ROLES" == *" ${agent} "* ]] && agent_env+=(SKIP_STOP_GATE=1)
+  local -a agent_env=(HARNESS_CI_GATE=run.sh) deny=()
+  if [[ "$READ_ONLY_ROLES" == *" ${agent} "* ]]; then
+    agent_env+=(SKIP_STOP_GATE=1); deny=(--disallowedTools "${DENY_REVIEWER[@]}")
+  fi
+  case "$agent" in *-reviewer | test-critic) prompt+="$REVIEW_NOTE" ;; esac
   network --again || fail "$NET_WHY"
   log "agent ${agent} starting"
-  if ! env "${agent_env[@]}" claude -p --output-format json --model "$MODEL" --agent "$agent" "$prompt" \
-    --allowedTools "$@" > "$json" 2> "$err"; then
+  open_area "$agent"
+  if ! (export "${agent_env[@]}"; as_user "$AGENT_UID" "$AGENT_HOME" "$AGENT_ENV" \
+    claude -p --output-format json --model "$MODEL" --agent "$agent" "$prompt" ${deny[@]+"${deny[@]}"} --allowedTools "$@") > "$json" 2> "$err"; then
     log "agent ${agent} exited non-zero (gates below still decide)"
   fi
+  close_area "$agent"
+  no_token "the answer of ${agent}" "$json" "$err"
   take_answer "$agent" "$json" "$err" "$out"
   sed 's/^/    | /' "$out"
 }
@@ -439,7 +569,13 @@ ci_gate() {
     assert_only "$sha" "$SRC_RE" "code-writer"
     assert_no_env_sniff "$sha"
     log "CI gate: running pnpm ci:local (round $((attempt + 1)))"
-    if noenv pnpm ci:local 2>&1 | tee /tmp/ci.log; then
+    local ci_rc=0
+    gate_copy || fail "CI gate: ${GATE_WHY}"
+    in_gate pnpm ci:local > /tmp/ci.log 2>&1 || ci_rc=$?
+    end_user "$GATE_UID" || fail "processes of ci:local could not be stopped"
+    no_token "the output of ci:local" /tmp/ci.log
+    quote < /tmp/ci.log
+    if [[ "$ci_rc" == 0 ]]; then
       log "CI gate: PASSED"
       FIX_ROUNDS=$((FIX_ROUNDS + attempt))
       return 0
@@ -483,12 +619,10 @@ $(tail -n 150 /tmp/ci.log | strip_colors)" "${TOOLS_CODE_WRITER[@]}"
 # harness_config.py, scenario_coverage.py and harness.json, each a regular file (not a symlink), and nothing else (no
 # folder, no other or hidden file); and the checksum of those files is the one taken at setup. Anything else: the gate
 # is not run.
-# This guards the adapter only: the test runner it starts still runs in the working tree, and files git ignores there
-# (node_modules, runner caches) can still change the runner's behaviour.
-# Known limit: agents and the gate run as the same user (root) in the pod, so code an agent runs can still tamper with
-# the gate in ways no check here sees: replace python3 or other system files, or leave a process running that changes
-# the snapshot between the check and the run. The fix is separate users for agents and the gate (roadmap Phase 2).
-# Needs: BASE_SHA, RED_TIMEOUT, TEST_RE, TEST_FILE_RE; the functions noenv, fail, strip_colors.
+# The adapter and the test runner run as the user "gate" in a new copy of the tree without the files git ignores (gate_copy),
+# so nothing an agent left behind (system files, dependencies, caches, processes) reaches them.
+# Known limit: a test runs as the same user as its runner, so it can change what the runner reports.
+# Needs: BASE_SHA, RED_TIMEOUT, TEST_RE, TEST_FILE_RE; the block "users"; the functions fail, strip_colors.
 # The snapshot also holds scenario_coverage.py, the scenario gate's rule (scenario_gate block below): the same snapshot,
 # the same checks, the same python flags.
 RED_TOOLS=(.specify/scripts/stack_adapter.py .specify/scripts/harness_config.py .specify/scripts/scenario_coverage.py
@@ -515,10 +649,11 @@ snapshot_red_tools() {
   for f in "${RED_TOOLS[@]}"; do
     git show "${BASE_SHA}:${f}" > "${HARNESS_SNAP}/${f##*/}" || return 1
   done
+  chmod 755 "$HARNESS_SNAP"; chmod 644 "$HARNESS_SNAP"/*
   snap_ok || return 1
   SNAP_SUM="$(snap_sum)"
 }
-red_adapter() { noenv python3 -I -B -S -X pycache_prefix=/dev/null/pycache "${HARNESS_SNAP}/stack_adapter.py" "$@"; }
+red_adapter() { as_gate python3 -I -B -S -X pycache_prefix=/dev/null/pycache "${HARNESS_SNAP}/stack_adapter.py" "$@"; }
 # new_test_files <sha>: test files (pod.testWritable + stack.testFile) added or modified since <sha>, and new untracked
 # ones; deleted files are left out (the runner would get a path that does not exist)
 new_test_files() {
@@ -534,10 +669,15 @@ red_run() {
     echo "RED gate: the snapshot of the RED tools (${HARNESS_SNAP:-none}) is missing or changed since setup, or holds other files: not run" >> "$out"
     return 0
   fi
-  dir="$(mktemp -d "${TMPDIR:-/tmp}/red-report.XXXXXX")" || { echo "RED gate: mktemp failed" >> "$out"; return 0; }
-  state="$(red_adapter red --config "${HARNESS_SNAP}/harness.json" --report-dir "$dir" --log "$out" \
-    --timeout "$RED_TIMEOUT" -- "$@" 2>>"$out")" || true
-  rm -rf "$dir"
+  gate_copy || { echo "RED gate: ${GATE_WHY}: not run" >> "$out"; return 0; }
+  dir="${GATE_HOME}/red"
+  as_gate mkdir "$dir" || { echo "RED gate: cannot create the report folder: not run" >> "$out"; return 0; }
+  (cd "$GATE" && red_adapter red --config "${HARNESS_SNAP}/harness.json" --report-dir "$dir" --log "${GATE_HOME}/red.log" \
+    --timeout "$RED_TIMEOUT" -- "$@") > "${out}.state" 2> "${out}.err" || true
+  end_user "$GATE_UID" || { echo "RED gate: its processes could not be stopped: no result" >> "$out"; return 0; }
+  { as_gate cat "${GATE_HOME}/red.log"; cat "${out}.err"; } >> "$out" 2>/dev/null || true
+  state="$(head -c 100 "${out}.state")"
+  if has_token "$out"; then echo "RED gate: the Claude token is in the output of the tests: withheld, no result" > "$out"; state=""; fi
   printf '%s\n' "$state"
 }
 # red_require_failed <state> <log> <reason when the tests pass> <reason when they cannot run>: returns only when <state>
@@ -556,7 +696,7 @@ red_require_failed() {
 
 # Mutation score on the src lines added / changed since BASE_SHA (Stryker still runs whole files, only the changed part is scored). Sets MUT_OK (1/0) and writes the report to /tmp/out/mutation.txt
 mutation_gate() {
-  local pkg files mutate report="/tmp/out/mutation.txt" ok=1
+  local pkg files mutate rc made report="/tmp/out/mutation.txt" ok=1
   : > "$report"
   for pkg in $PACKAGES; do
     files="$(git diff --no-renames --name-only --diff-filter=AM "$BASE_SHA" -- "$pkg/src" \
@@ -564,7 +704,14 @@ mutation_gate() {
     [[ -n "$files" ]] || continue
     mutate="$(echo "$files" | paste -sd, -)"
     log "Mutation: ${pkg} (${mutate})"
-    if ! (cd "$pkg" && noenv pnpm exec stryker run --mutate "$mutate" --reporters json,clear-text) > /tmp/out/stryker-$pkg.log 2>&1; then
+    gate_copy || fail "mutation gate: ${GATE_WHY}"
+    rc=0
+    (cd "$GATE/$pkg" && as_gate pnpm exec stryker run --mutate "$mutate" --reporters json,clear-text) > /tmp/out/stryker-$pkg.log 2>&1 || rc=$?
+    end_user "$GATE_UID" || fail "processes of stryker could not be stopped"
+    no_token "the output of stryker" /tmp/out/stryker-$pkg.log
+    # the first such line: printed before the first test starts
+    made="$(strip_colors < /tmp/out/stryker-$pkg.log | grep -m1 -oE 'Instrumented [0-9]+ source file\(s\) with [0-9]+ mutant' | awk '{ print $6 }')" || true
+    if [[ "$rc" != 0 ]]; then
       echo "## ${pkg}: stryker failed to run" >> "$report"
       tail -n 40 /tmp/out/stryker-$pkg.log | strip_colors >> "$report"
       ok=0; continue
@@ -574,10 +721,14 @@ mutation_gate() {
     git diff -U0 --no-renames "$BASE_SHA" -- "$pkg/src" | awk -v pfx="${pkg}/" '
       /^\+\+\+ / { f = substr($2, 3); sub("^" pfx, "", f); next }
       /^@@ / { split(substr($3, 2), a, ","); n = (a[2] == "" ? 1 : a[2]); if (n > 0) print f, a[1], a[1] + n - 1 }
-    ' > /tmp/out/changed-lines-$pkg.txt
-    noenv node -e '
+    ' > /tmp/pub/changed-lines-$pkg.txt
+    as_gate node -e '
       const fs = require("fs");
-      const r = require(process.argv[1]); const min = Number(process.argv[2]);
+      const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); const min = Number(process.argv[2]);
+      // The report is written next to the tests, so it is checked against what stryker said BEFORE any test ran: the
+      // number of mutants it made. (Not by file name: stryker leaves out a file without mutants, e.g. one with only types.)
+      const want = Number(process.argv[4] || NaN), got = Object.values(r.files ?? {}).reduce((n, f) => n + f.mutants.length, 0);
+      if (want !== got) { console.log(`not scored: the report has ${got} mutants, stryker made ${process.argv[4] || "an unknown number"}`); process.exit(4); }
       const ranges = {};
       for (const l of fs.readFileSync(process.argv[3], "utf8").split("\n").filter(Boolean)) {
         const [f, s, e] = l.split(" "); (ranges[f] ??= []).push([Number(s), Number(e)]);
@@ -599,7 +750,7 @@ mutation_gate() {
       console.log(`score=${score.toFixed(1)}% on changed lines (killed ${det}/${total}, min ${min}%); whole files ${all}% (info only)`);
       if (survivors.length) console.log("surviving mutants on changed lines:\n" + survivors.slice(0, 30).join("\n"));
       process.exit(score >= min ? 0 : 3);
-    ' "$PWD/$pkg/reports/mutation/mutation.json" "$MUTATION_MIN" /tmp/out/changed-lines-$pkg.txt > /tmp/out/mut-$pkg.txt || ok=0
+    ' "$GATE/$pkg/reports/mutation/mutation.json" "$MUTATION_MIN" /tmp/pub/changed-lines-$pkg.txt "$made" > /tmp/out/mut-$pkg.txt || ok=0
     { echo "## ${pkg}"; cat /tmp/out/mut-$pkg.txt; } >> "$report"
     rm -rf "$pkg/reports" "$pkg/.stryker-tmp"
   done
@@ -629,10 +780,13 @@ scenario_gate() {
   if ! snap_ok || [[ "$(snap_sum)" != "${SNAP_SUM:-}" ]]; then
     echo "scenario gate: the snapshot of the gate tools (${HARNESS_SNAP:-none}) is missing or changed since setup, or holds other files: not run" > "$report"
   else
+    new_home "$GATE_UID" "$GATE_HOME"
     # shellcheck disable=SC2086
-    out="$(noenv python3 -I -B -S -X pycache_prefix=/dev/null/pycache "${HARNESS_SNAP}/scenario_coverage.py" check \
-      --config "${HARNESS_SNAP}/harness.json" --root "$PWD" --area testPublic --report "$report" \
+    out="$(as_gate python3 -I -B -S -X pycache_prefix=/dev/null/pycache "${HARNESS_SNAP}/scenario_coverage.py" check \
+      --config "${HARNESS_SNAP}/harness.json" --root "$PWD" --area testPublic --report "${GATE_HOME}/scn.txt" \
       -- $SCENARIOS 2>"${report}.err")" || rc=$?
+    end_user "$GATE_UID" || rc=99
+    as_gate cat "${GATE_HOME}/scn.txt" > "$report" 2>/dev/null || true
     [[ -s "${report}.err" ]] && cat "${report}.err" >> "$report"
     rm -f "${report}.err"
     if [[ "$rc" == 0 && "$out" == "covered ${n}/${n}" ]]; then
@@ -671,6 +825,12 @@ network || fail "$NET_WHY"
 NET_ON=1
 
 update-ca-certificates >/dev/null
+useradd -M -u "$AGENT_UID" -s /usr/sbin/nologin agent; useradd -M -u "$GATE_UID" -s /usr/sbin/nologin gate
+install -d -m 755 /gate /tmp/pub; install -d -m 700 /tmp/out /tmp/plan
+# shared by all three users, written by root only (the pnpm store: by gate during the install, then taken back)
+export COREPACK_HOME="${COREPACK_HOME:-/opt/corepack}" pnpm_config_store_dir="${pnpm_config_store_dir:-/opt/pnpm-store}" pnpm_config_cache_dir=/opt/pnpm-cache
+mkdir -p "$COREPACK_HOME" "$pnpm_config_store_dir" "$pnpm_config_cache_dir"
+git config --system --add safe.directory /work
 
 # No GitHub CLI in the pod: it neither pushes nor opens PRs (collect.sh on the host does)
 log "Installing Claude Code and pnpm"
@@ -711,6 +871,18 @@ cfg_list="$(hc pod.codeWritable --list)" || fail "harness.json missing or invali
 mapfile -t SRC_DIRS <<<"$cfg_list"
 cfg_list="$(hc pod.testWritable --list)" || fail "harness.json missing or invalid (see harness_config.py above)"
 mapfile -t TEST_PUBLIC_DIRS <<<"$cfg_list"
+# stack.pod: what keeps the agents' user and the gates' user apart (block "users")
+pod_err="stack.pod of .claude/harness.json cannot be read: ${BASE_BRANCH} is older than this run.sh, merge the harness change into it first"
+cfg_list="$(hc stack.pod.dependencies --json)" || fail "$pod_err"
+[[ "$cfg_list" == null ]] || DEPS="${cfg_list//\"/}"
+cfg_list="$(hc stack.pod.scratch --list)" || fail "$pod_err"
+[[ -z "$cfg_list" ]] || mapfile -t SCRATCH <<<"$cfg_list"
+cfg_list="$(hc stack.pod.reviewerDeny --list)" || fail "$pod_err"
+mapfile -t cfg_deny <<<"$cfg_list"
+while IFS= read -r l; do DENY_REVIEWER+=("Bash(${l}:*)"); done < <(per_package "${cfg_deny[@]}")
+while IFS= read -r l; do
+  [[ -z "$(git ls-files -- "$l" | head -n 1)" ]] || fail "stack.pod.scratch: git tracks files in ${l}, and this script empties that folder"
+done < <(scratch_dirs)
 log "agent areas (.claude/harness.json): code ${SRC_RE}, tests ${TEST_RE}, packages ${PACKAGES}"
 # Install command: stack.commands.install of the same file, run as is (never a copy of its argv here). Exit 3 = null in
 # the profile (nothing to install); any other failure = harness.json invalid, or a harness_config.py with no `argv`
@@ -748,7 +920,7 @@ if [[ -n "$CHANGE" ]]; then
   if [[ -f /task/spec.tgz ]]; then
     # Files already on BASE_BRANCH stay as they are (--skip-old-files); for uncommitted files, the copy sent by dispatch.sh is used
     # and added to .git/info/exclude: agents can read them but they do not get into a commit / the PR.
-    tar -xzf /task/spec.tgz --skip-old-files --warning=no-unknown-keyword
+    tar --no-same-owner -xzf /task/spec.tgz --skip-old-files --warning=no-unknown-keyword
     git ls-files --others --exclude-standard specs/ | sed 's|^|/|' >> .git/info/exclude
     if git ls-files --error-unmatch "${SPEC_DIR}/spec.md" >/dev/null 2>&1; then
       log "spec: using ${SPEC_DIR} committed on ${BASE_BRANCH}"
@@ -831,7 +1003,7 @@ if [[ -n "$BUG" ]]; then
   [[ "$BUG_SCENARIO" =~ ^[A-Z]{2,5}-[0-9]{3}-S[0-9]+$ ]] || fail "invalid bug scenario '$BUG_SCENARIO'"
   [[ -f /task/bug.tgz ]] || fail "bug mode: /task/bug.tgz is missing"
   # The approved copy wins over the base branch (bugs/<id>/ and the reproduction test)
-  tar -xzf /task/bug.tgz --warning=no-unknown-keyword
+  tar --no-same-owner -xzf /task/bug.tgz --warning=no-unknown-keyword
   [[ -f "bugs/${BUG}/report.md" && -f "$REPRO" ]] || fail "bug.tgz has no bugs/${BUG}/report.md or ${REPRO}"
   # The RED commit must add or change the reproduction test (red_check.py, CI job red-check): the same file already on
   # the base branch would give no RED commit at all
@@ -869,7 +1041,23 @@ fi
 
 if (( ${#INSTALL_ARGV[@]} )); then
   log "Installing project dependencies: ${INSTALL_ARGV[*]}"
-  noenv "${INSTALL_ARGV[@]}"
+  # sticky folders: gate can add the dependencies, but not move or replace what root owns (.git, package.json)
+  new_home "$GATE_UID" "$GATE_HOME"
+  chown -R "$GATE_UID" "$pnpm_config_store_dir" "$pnpm_config_cache_dir"
+  tree_list > /tmp/out/tree.before
+  for d in . $PACKAGES; do chmod 1777 "$d"; done
+  rc=0; as_gate "${INSTALL_ARGV[@]}" > /tmp/out/install.log 2>&1 || rc=$?
+  end_user "$GATE_UID" || rc=99
+  for d in . $PACKAGES; do
+    chmod 755 "$d"
+    if [[ -z "$DEPS" ]]; then continue; elif [[ -L "$d/$DEPS" ]]; then rc=98; elif [[ -d "$d/$DEPS" ]]; then deps_to_root "$d/$DEPS"; fi
+  done
+  deps_to_root "$pnpm_config_store_dir"; deps_to_root "$pnpm_config_cache_dir"
+  tree_list > /tmp/out/tree.after
+  d="$(diff /tmp/out/tree.before /tmp/out/tree.after | grep '^[<>]' | head -n 5 | paste -sd' ' -)" || true
+  [[ -z "$d" ]] || fail "installing the dependencies changed the tree outside ${DEPS:-the folders git ignores}: ${d}"
+  quote < /tmp/out/install.log
+  [[ "$rc" == 0 ]] || fail "installing the dependencies failed (exit $rc)"
 else
   log "stack.commands.install is null: nothing to install"
 fi
@@ -1040,6 +1228,9 @@ ${TASK}
 
 ## Code plan
 ${CODE_PLAN}
+
+## Result of pnpm ci:local on this commit (run by the pipeline)
+$(strip_colors < /tmp/ci.log | sed -n '/== Summary ==/,$p')
 
 Also flag: code that special-cases test inputs or behaves differently under test, and anything outside the task scope.
 End your answer with exactly one line: \`VERDICT: APPROVE\` (no blocking issue) or \`VERDICT: CHANGES\` (list the blocking issues above it, each with file:line)." "${TOOLS_REVIEWER[@]}"
