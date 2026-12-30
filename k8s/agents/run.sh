@@ -427,6 +427,8 @@ run_agent() {
     claude -p --output-format json --model "$MODEL" --agent "$agent" "$prompt" ${deny[@]+"${deny[@]}"} --allowedTools "$@") > "$json" 2> "$err"; then
     log "agent ${agent} exited non-zero (gates below still decide)"
   fi
+  # settings managed by an organisation come before the file of the setup and would switch it off
+  [[ ! -e "$AGENT_HOME/.claude/plugins/marketplaces" ]] || log "WARNING: agent ${agent} loaded a plugin marketplace (managed-settings.json had no effect)"
   close_area "$agent"
   no_token "the answer of ${agent}" "$json" "$err"
   take_answer "$agent" "$json" "$err" "$out"
@@ -839,6 +841,13 @@ npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" >/dev/null
 corepack enable
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 claude --version
+# No plugins in the pod: .claude/settings.json turns some on for people, and every session here has a new home, so each one
+# downloaded their whole marketplace from GitHub (about 10 MB, whatever is newest there). An empty allow-list refuses every
+# marketplace, also one that is added to settings.json later. Managed settings: root's file, no session can change it; the
+# hooks (guard.mjs) and the deny rules of .claude/settings.json stay on. Tried on the real Claude Code: attacks/, run "real"
+install -d -m 755 /etc/claude-code
+echo '{"strictKnownMarketplaces": []}' > /etc/claude-code/managed-settings.json
+chmod 644 /etc/claude-code/managed-settings.json
 
 # Public repo: anonymous clone. Private repo: GH_READ_TOKEN (fine-grained, Contents: read only), given to git through
 # a credential helper that reads it from the environment of that one command, never in the URL or .git/config.
