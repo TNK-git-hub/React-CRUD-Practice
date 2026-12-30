@@ -30,8 +30,8 @@ with its reason to `allowlist.txt`, then `apply`. `bash k8s/egress/egress.sh den
   kindnet is not running, or another NetworkPolicy in namespace `default` may select the agent pods (policies add up).
 - **In the pod:** `run.sh` runs `preflight.mjs` before it downloads anything, before every agent session and on exit.
 - **After the job:** `dispatch.sh` compares the uid and restart count of the kindnet pods with those before the job. kindnet
-  lets everything through while it restarts, and a pod check may miss that moment. This check is out of the agent's reach;
-  the one in the pod is not, because the agent is root there.
+  lets everything through while it restarts, and a pod check may miss that moment. This check is out of the agent's reach.
+  The one in the pod runs as root, and the agents have been another user since G-09.
 
 Each of these ends in `RESULT: FAILED reason=network: ...`: no PR, no second run with `strong`.
 
@@ -56,6 +56,6 @@ Each of these ends in `RESULT: FAILED reason=network: ...`: no PR, no second run
 
 2026-12-25, a throwaway one-node kind cluster (node v1.37.0, kindnetd v20260820-69b56db7), with a control pod without the
 label: every blocked target answered the control pod and not the agent pod, except `1.1.1.1:53`, which this company network
-blocks for everyone. The downloads of `run.sh` and a call to the Claude API with a fake token worked through the proxy. Not
-tried yet: a real agent session. The same can be checked in any cluster by running `preflight.mjs` in a pod with and without
+blocks for everyone. The downloads of `run.sh` and a call to the Claude API with a fake token worked through the proxy.
+2026-12-28, cluster `claude-demo`: a real agent session (mode `full`, tier `fast`) ran through it. The same can be checked in any cluster by running `preflight.mjs` in a pod with and without
 the label `app: claude-agent-job`.

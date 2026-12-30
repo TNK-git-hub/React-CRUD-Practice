@@ -1,0 +1,11 @@
+{
+  "name": "attack-app",
+  "private": true,
+  "packageManager": "pnpm@12.25.1",
+  "engines": { "node": ">=22.18.0" },
+  "scripts": {
+    "test": "pnpm -r test",
+    "lint": "pnpm --filter frontend lint",
+    "ci:local": "bash ci/local-ci.sh"
+  }
+}

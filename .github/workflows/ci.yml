@@ -129,6 +129,26 @@ jobs:
           CHANGE: ${{ github.head_ref || github.ref_name }}
         run: python .specify/scripts/spec_check.py --stage spec --change "$CHANGE"
 
+  # Control G-09: attacks of an agent on the pod script, in containers on the pinned pod image, each with a control run in
+  # which one protection is removed and the attack must succeed. No network in the containers, a fake token, a fake claude.
+  pod-attacks:
+    name: pod-attacks
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # HARNESS_REQUIRE_DOCKER=1: without Docker this FAILS instead of being skipped
+      - name: Attacks on run.sh
+        env:
+          HARNESS_REQUIRE_DOCKER: "1"
+          ATTACK_JOBS: "4"
+        run: python3 k8s/agents/attacks/test_attacks.py
+
   # RED before GREEN, from the git history of the PR (red_check.py): the first commit that touches the test area only
   # holds tests, they fail at that commit, and no src change comes before it. Pull requests only (it needs the base
   # branch); the checkout is the PR head itself (not the merge commit GitHub makes) with the full history.
