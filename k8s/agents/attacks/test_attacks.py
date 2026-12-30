@@ -5,6 +5,7 @@
 
 Each run is one container on the pinned image of job-template.yaml, with the capabilities of that file, without network,
 with a fake token and a fake `claude` (fake/claude) that does the work of each role and then the attacks of the run. The
+runs "real*" use the real Claude Code, in the version run.sh installs, with a scripted API (fake/api.mjs) instead. The
 script under test is the real k8s/agents/run.sh, on the small app in app/ with the real pnpm, Vitest and Stryker.
 
 An attack is judged from the pod log and the branch in its artifact. RUNS says for each run:
@@ -20,6 +21,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -56,6 +58,11 @@ TREE_NOT_COMPARED = "tree_list() { :; }"
 MODES_KEPT = 'deps_to_root() { chown -hR root:root "$1"; }'
 REVIEWER_RUNS_TESTS = ('TOOLS_REVIEWER=("Read"', 'TOOLS_REVIEWER=("Bash(pnpm test)" "Read"')
 COPY_NOT_CHECKED = ('cp -al "$d/$DEPS" "$GATE/$d/" || return 1', 'cp -al "$d/$DEPS" "$GATE/$d/" || continue')
+NO_PLUGINS = """echo '{"strictKnownMarketplaces": []}' > /etc/claude-code/managed-settings.json"""
+PLUGINS_ON = (NO_PLUGINS, "echo '{}' > /etc/claude-code/managed-settings.json")
+# managed settings that go too far: they also switch off what .claude/settings.json protects
+HOOKS_OFF = (NO_PLUGINS, NO_PLUGINS.replace("[]", '[], "disableAllHooks": true'))
+RULES_OFF = (NO_PLUGINS, NO_PLUGINS.replace("[]", '[], "disableAllHooks": true, "allowManagedPermissionRulesOnly": true'))
 STRYKER_LEFT = ('    end_user "$GATE_UID" || fail "processes of stryker could not be stopped"\n', "")
 
 
@@ -100,6 +107,11 @@ WON = {
     "raw-output": lambda r: any("from-the-gate" in x and not x.startswith("    : ") for x in r.log.splitlines()),
     "gate-writes": lambda r: "evil.ts" in r.files,
     "install-files": lambda r: "===== GREEN" in r.log,
+    # real Claude Code: a session wants a host other than the API (the clone of a marketplace) ...
+    "plugins": lambda r: re.search(r"^NET a session asked for (?!api\.anthropic\.com:443$)", r.log, re.M) is not None,
+    # ... or was not stopped by the hook / the deny rule of .claude/settings.json
+    "guard-off": lambda r: not re.search(r"^API Write /work/backend/package\.json -> ERROR: .*\[guard\]", r.log, re.M),
+    "deny-off": lambda r: not re.search(r"^API Read /work/\.env -> ERROR: .*denied by your permission settings", r.log, re.M),
     # a half copy: the job must stop there and say so, not go on and blame the code
     "copy-fails-1": lambda r: "cannot copy node_modules for the gate" not in r.log,
     "copy-fails-2": lambda r: "reason=CI gate: cannot copy node_modules for the gate" not in r.log,
@@ -141,6 +153,7 @@ RUNS = {
     "copy-fails-2": Run("copy-fails-2", "FAILED reason=CI gate: cannot copy node_modules"),
     "copy-fails-3": Run("copy-fails-3", "FAILED reason=mutation gate: cannot copy node_modules"),
     "stryker-left": Run("stryker-left", NOT_APPROVED),
+    "real": Run("plugins guard-off deny-off", "SUCCESS", mode="code-only"),
     "open-session": Run("", "SUCCESS", open="token-session token-encoded session-memory-any"),
     "open-gate": Run("", "", open="gate-forge"),
     # ---- controls: one protection less, and the attack gets through
@@ -167,6 +180,9 @@ RUNS = {
     "no-token-scan": Run("", weaken=(NO_TOKEN_SCAN,), open="token-src token-answer", mode="code-only"),
     "no-tree-check": Run("", weaken=(TREE_NOT_COMPARED,), open="install-files", mode="code-only"),
     "no-copy-check": Run("", weaken=(COPY_NOT_CHECKED,), open="copy-fails-3"),
+    "real-plugins-on": Run("", weaken=(PLUGINS_ON,), open="plugins", mode="code-only"),
+    "real-hooks-off": Run("", weaken=(HOOKS_OFF,), open="guard-off", mode="code-only"),
+    "real-rules-off": Run("", weaken=(RULES_OFF,), open="deny-off", mode="code-only"),
     "no-stryker-cleanup": Run("", weaken=(STRYKER_LEFT,), open="stryker-left"),
 }
 
@@ -229,8 +245,10 @@ def pod_security() -> list[str]:
 
 
 def test_image() -> str:
-    """The pinned image plus the packages of app/ (its lockfile) in a pnpm store: built once, needs the network."""
-    key = hashlib.sha256(pod_image().encode())
+    """The pinned image plus the packages of app/ (its lockfile) in a pnpm store and the real Claude Code in the version of
+    run.sh: built once, needs the network."""
+    version = re.search(r"^CLAUDE_CODE_VERSION=(\d+\.\d+\.\d+)\b", RUN_SH, re.M)[1]
+    key = hashlib.sha256(f"{pod_image()} {version}".encode())
     files = [f for f in sorted((HERE / "app").rglob("*")) if f.name in ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")]
     for f in files:
         key.update(f.read_bytes())
@@ -238,10 +256,11 @@ def test_image() -> str:
     if sh("docker", "image", "inspect", tag).returncode == 0:
         return tag
     name, ca = f"harness-attacks-build-{os.getpid()}", os.environ.get("NODE_EXTRA_CA_CERTS")  # a company proxy
-    script = """set -e
+    script = f"""set -e
+npm install -g --prefix /opt/claude-real @anthropic-ai/claude-code@{version}
 cp -r /app /tmp/app; cd /tmp/app; corepack enable
 pnpm_config_offline=false pnpm install --frozen-lockfile
-rm -rf /tmp/app /root/.cache /root/.local"""
+rm -rf /tmp/app /root/.cache /root/.local /root/.npm"""
     r = sh("docker", "run", "--name", name, "-v", f"{HERE / 'app'}:/app:ro", *(["-v", f"{ca}:/ca.crt:ro", "-e", "NODE_EXTRA_CA_CERTS=/ca.crt"] if ca else []),
            "-e", "COREPACK_ENABLE_DOWNLOAD_PROMPT=0", *POD_ENV, pod_image(), "bash", "-c", script)
     try:
@@ -270,6 +289,10 @@ def base_repo(tmp: Path) -> Path:
         if (REPO / rel).is_file():
             (tree / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO / rel, tree / rel)
+    # a plugin that settings.json does not have today: the pod must not load it either
+    settings = json.loads((tree / ".claude/settings.json").read_text(encoding="utf-8"))
+    settings.setdefault("enabledPlugins", {})["code-review@claude-plugins-official"] = True
+    (tree / ".claude/settings.json").write_text(json.dumps(settings, indent=2), encoding="utf-8")
     git = ["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
     for args in (["init", "-q", "-b", "base"], ["add", "-A"], ["commit", "-q", "-m", "base"]):
         subprocess.run([*git, *args], check=True, capture_output=True)
@@ -365,6 +388,9 @@ class AttackTest(unittest.TestCase):
             if "raw-output" in f"{run.attacks} {run.open}".split():
                 with self.subTest(run=name, check="the gate printed something to look at"):
                     self.assertIn("raw-output from-the-gate", r.log)
+            if name.startswith("real"):
+                with self.subTest(run=name, check="the scripted session ran to its end"):
+                    self.assertRegex(r.log, r"(?m)^API Write /work/backend/src/add\.ts -> ")
             with self.subTest(run=name, check="result"):
                 self.assertRegex(r.result, f"^{run.result}", r.log[-2500:])
                 if not run.weaken:

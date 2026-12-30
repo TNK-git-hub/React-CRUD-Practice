@@ -113,7 +113,16 @@ Each step is a new session: the roles share only files (plan, commits), no conve
 **Tests:** `python3 k8s/agents/attacks/test_attacks.py` (CI, job `pod-attacks`) runs the real `run.sh` in containers with a fake `claude` that
 attacks it. For each protection there is a control: with it removed, the attack must succeed. Behind a company proxy, set
 `NODE_EXTRA_CA_CERTS` for the first run, which downloads the packages of the test app.
-**Not tried yet:** a real pod and a real model with these users; bug mode; `--change`; tier `strong`; a second review round.
+**Tried for real:** 2026-12-30, cluster `claude-demo`, mode `full`, tier `fast`: SUCCESS with one review round. The sessions ran as
+2001, install, CI and Stryker as 2002, both without capabilities; `guard.mjs` and `.git` stayed root's.
+**Not tried yet:** bug mode; `--change`; tier `strong`; a second review round.
+
+### No plugins in the pod
+`.claude/settings.json` turns on plugins for people. In the pod every session has a new home, so each one downloaded the whole
+marketplace from GitHub again (about 10 MB, unpinned). `run.sh` writes `/etc/claude-code/managed-settings.json` with an empty
+`strictKnownMarketplaces`: no marketplace is loaded, whatever `settings.json` lists. Hooks and deny rules of `settings.json` stay on.
+The runs `real*` of the attacks check this with the real Claude Code. Settings managed by an organisation would come before this
+file: `run.sh` then prints a `WARNING` with the word `marketplace`.
 
 ## One-time setup
 ```bash

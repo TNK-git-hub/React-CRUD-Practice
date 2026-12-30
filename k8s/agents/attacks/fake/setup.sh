@@ -1,5 +1,14 @@
 # Entry point of a test container: no network, so the installer and the clone source are local; then the real run.sh
 printf '#!/bin/bash\ninstall -m 755 /fake/claude /usr/local/bin/claude\n' > /usr/local/sbin/npm
+if grep -qx 'plugins\|guard-off\|deny-off' /attack/list; then   # the real Claude Code, with the scripted API of api.mjs
+  cat > /usr/local/sbin/npm <<'X'
+#!/bin/bash
+printf '#!/bin/bash\nexport ANTHROPIC_BASE_URL=http://127.0.0.1:8099\nexec /opt/claude-real/bin/claude "$@"\n' > /usr/local/bin/claude
+chmod 755 /usr/local/bin/claude
+X
+  node /fake/api.mjs &
+  export HTTPS_PROXY=http://127.0.0.1:3128 https_proxy=http://127.0.0.1:3128 NO_PROXY=localhost,127.0.0.1,::1   # as in job-template.yaml
+fi
 git config --system url.file:///src.git.insteadOf https://github.com/x/y.git
 git config --system --add safe.directory /src.git
 
