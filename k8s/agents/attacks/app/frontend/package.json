@@ -1,0 +1,15 @@
+{
+  "name": "frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "node --version",
+    "typecheck": "node --version",
+    "typecheck:test": "node --version",
+    "build": "node --version",
+    "test": "node --version"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
+  }
+}

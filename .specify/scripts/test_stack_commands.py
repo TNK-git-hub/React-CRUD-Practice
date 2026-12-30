@@ -43,7 +43,7 @@ sys.path.insert(0, str(REPO / ".claude/hooks"))
 import harness_config as hc  # noqa: E402
 import stack_adapter  # noqa: E402
 from test_guard_command import guard_command  # noqa: E402  (the one PreToolUse command of settings.json)
-from test_run_gates import tool_list  # noqa: E402  (a TOOLS_* array of run.sh, as bash builds it)
+from test_run_gates import USERS_STUB, tool_list  # noqa: E402  (tool_list: a TOOLS_* array of run.sh, as bash builds it)
 
 SH = shutil.which("sh") or "/bin/sh"
 NODE = shutil.which("node")
@@ -84,6 +84,8 @@ NOT_FOR_ROLE = [
     ("pnpm --filter backend build", "test-writer", "only code-writer builds production code"),
     ("pnpm lint", "code-planner", "planners only read the code (TOOLS_PLANNER)"),
     ("pnpm lint", "test-planner", "planners only read the code (TOOLS_PLANNER)"),
+    *[(cmd, role, "a test would run as the same user as the reviewer's own claude (G-09)")
+      for role in ("code-reviewer", "test-critic", "security-reviewer") for cmd in ("pnpm test", "pnpm --filter backend test")],
 ]
 
 # Matched by an allow rule (settings.json for main, run.sh TOOLS_* for a role), yet the guard blocks it.
@@ -106,7 +108,7 @@ REVIEWERS = ["code-reviewer", "test-critic", "security-reviewer"]
 PROFILE_SCOPE = {
     "ts-pnpm-vitest": {
         "install": (["main"], "the main session may set up the workspace; pods and CI install outside Claude"),
-        "test": (["main", *REVIEWERS], "Definition of done for main; TOOLS_REVIEWER runs the whole suite"),
+        "test": (["main", *REVIEWERS], "Definition of done for main; reviewers in an interactive session (not in the pod: TOOLS_REVIEWER)"),
         "gate": (["main"], "stop-gate / code-gate run it outside Claude; main runs the same steps by hand"),
         "lintFile": ("script", "lint-changed.mjs runs it as a PostToolUse hook, outside the guard"),
         "runFiles": ("script", "run.sh RED gate and red_check.py run it outside Claude"),
@@ -301,7 +303,7 @@ def local_ci_steps() -> list[list[str]]:
 def run_sh_installs(prefix: list[str]) -> list[list[str]]:
     out = []
     for line in RUN_SH.read_text(encoding="utf-8").splitlines():
-        if re.match(r"\s*noenv\s", line):
+        if re.match(r"\s*(noenv|as_gate)\s", line):
             try:
                 t = shlex.split(line, comments=True)[1:]
             except ValueError:  # a line inside a multi-line string
@@ -647,8 +649,11 @@ class RunShInstallTest(unittest.TestCase):
             "BASE_BRANCH=base",
             MAPFILE_SHIM, helpers, read,
             'for a in ${INSTALL_ARGV[@]+"${INSTALL_ARGV[@]}"}; do printf "ARGV:%s\\n" "$a"; done',
-            'noenv() { for a in "$@"; do printf "RUN:%s\\n" "$a"; done; }',  # record the install, never run it
-            run,
+            USERS_STUB,
+            'as_gate() { for a in "$@"; do printf "RUN:%s\\n" "$a" >> ran; done; }',  # record the install, never run it
+            "tree_list() { :; }; deps_to_root() { :; }; chown() { :; }",
+            "PACKAGES=; DEPS=; pnpm_config_store_dir=x; pnpm_config_cache_dir=x; mkdir out",
+            run.replace("/tmp/out/", "out/"),
         ])
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
@@ -658,7 +663,8 @@ class RunShInstallTest(unittest.TestCase):
                 (root / ".claude").mkdir()
                 (root / ".claude/harness.json").write_text(harness_json)
             p = subprocess.run([BASH, "-c", script], cwd=root, capture_output=True, text=True)
-        lines = p.stdout.splitlines()
+            ran_file = (root / "ran").read_text() if (root / "ran").exists() else ""
+        lines = p.stdout.splitlines() + ran_file.splitlines()
         argv = [ln[5:] for ln in lines if ln.startswith("ARGV:")]
         ran = [ln[4:] for ln in lines if ln.startswith("RUN:")]
         return p.returncode, argv, ran, p.stdout + p.stderr

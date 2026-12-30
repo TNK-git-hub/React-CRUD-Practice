@@ -96,6 +96,7 @@ dependency (`package.json` is a harness file): use what is installed.
 - PRs run the same pipeline through `.github/workflows/ci.yml` on GitHub's cloud runner (`ubuntu-latest`).
 - Second job `spec-check`: unittests of the spec harness scripts + `python3 .specify/scripts/spec_check.py --stage spec --change <branch>`. It runs locally with that same command.
 - Third job `red-check` (PRs only, skipped while there is no `package.json`): `python3 .specify/scripts/red_check.py --base origin/<base branch>` checks the RED → GREEN order on the git history (the first test commit fails at that commit, no `src` change comes before it). Locally: `python3 .specify/scripts/red_check.py --base <base branch>`.
+- Fourth job `pod-attacks`: `python3 k8s/agents/attacks/test_attacks.py` attacks the real `k8s/agents/run.sh` in Docker containers, with a fake `claude` and no real token. It runs locally with that same command (needs Docker; skipped with the reason without it).
 
 ## Definition of done
 Report a task as done only when `pnpm lint`, `pnpm --filter frontend typecheck` and `pnpm test` have just run and passed, with their output as evidence.

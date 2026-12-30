@@ -67,6 +67,15 @@ const BAD_CONFIGS = [
   ["stack-missing-placeholder", withStack((s) => { s.commands.runFiles = s.commands.runFiles.filter((a) => a !== "{files}"); })],
   ["stack-lint-unknown-package", withStack((s) => { s.commands.lintFile.package = "docs"; })],
   ["stack-empty-gate", withStack((s) => { s.commands.gate = []; })],
+  ["pod-missing-key", withStack((s) => { delete s.pod.scratch; })],
+  ["pod-dependencies-path", withStack((s) => { s.pod.dependencies = "../node_modules"; })],
+  ["pod-scratch-climbs", withStack((s) => { s.pod.scratch = ["{package}/../x"]; })],
+  ["pod-scratch-git", withStack((s) => { s.pod.scratch = [".git"]; })],
+  ["pod-scratch-is-src", withStack((s) => { s.pod.scratch = ["{package}/src"]; })],
+  ["pod-scratch-in-tests", withStack((s) => { s.pod.scratch = ["{package}/test/public/tmp"]; })],
+  ["pod-scratch-above-src", withStack((s, c) => { s.pod.scratch = [c.packages[0]]; })],
+  ["pod-no-deny", withStack((s) => { s.pod.reviewerDeny = []; })],
+  ["pod-deny-rule-syntax", withStack((s) => { s.pod.reviewerDeny = ["pnpm test)"]; })],
 ];
 const BAD_ROOTS = {};
 for (const [name, body] of BAD_CONFIGS) {
@@ -85,6 +94,10 @@ fs.mkdirSync(path.join(PY_ROOT, ".claude"), { recursive: true });
 fs.mkdirSync(path.join(PY_ROOT, "backend/test/public"), { recursive: true });
 fs.writeFileSync(path.join(PY_ROOT, ".claude/harness.json"), JSON.stringify({
   ...REAL, stack: JSON.parse(fs.readFileSync(path.join(here, "..", "stacks", "python-pytest.json"), "utf8")) }));
+const NO_POD_ROOT = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "guard-cfg-no-pod-")));
+fs.mkdirSync(path.join(NO_POD_ROOT, ".claude"), { recursive: true });
+fs.mkdirSync(path.join(NO_POD_ROOT, "backend/src"), { recursive: true });
+fs.writeFileSync(path.join(NO_POD_ROOT, ".claude/harness.json"), withStack((s) => { delete s.pod; }));
 // Valid v2 configs whose testFile has a top-level "|" (ALT_ROOT) or a "|" inside a group (GROUP_ROOT): the guard joins
 // testFile into its test-writer rm pattern as a group, so an alternative cannot escape the test-area prefix
 const ALT_ROOT = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "guard-cfg-alt-")));
@@ -438,6 +451,8 @@ const cases = [
     ["main", "Bash", { command: "ls -la" }, A, `config ${name}: main Bash read-only still allowed`, { root: r }],
     ["code-reviewer", "Read", { file_path: "backend/src/app.ts" }, A, `config ${name}: code-reviewer Read src still allowed`, { root: r }],
   ]),
+  // ---- a harness.json without stack.pod (written before it): still valid ----
+  ["code-writer", "Write", { file_path: "backend/src/a.ts" }, A, "config without stack.pod: code-writer Write backend/src", { root: NO_POD_ROOT }],
   // ---- valid v2 config with the python-pytest stack profile ----
   ["code-writer", "Write", { file_path: "backend/src/a.py" }, A, "python stack: code-writer Write backend/src", { root: PY_ROOT }],
   ["test-writer", "Write", { file_path: "backend/test/public/abc_003_test.py" }, A, "python stack: test-writer Write test/public", { root: PY_ROOT }],
@@ -983,7 +998,7 @@ try {
   fs.rmSync(FAKE, { recursive: true, force: true });
   fs.rmSync(OUTSIDE, { recursive: true, force: true });
   fs.rmSync(STATE_TMP, { recursive: true, force: true });
-  for (const r of [...Object.values(BAD_ROOTS), PY_ROOT, ALT_ROOT, GROUP_ROOT, ESC_ROOT]) fs.rmSync(r, { recursive: true, force: true });
+  for (const r of [...Object.values(BAD_ROOTS), PY_ROOT, NO_POD_ROOT, ALT_ROOT, GROUP_ROOT, ESC_ROOT]) fs.rmSync(r, { recursive: true, force: true });
 }
 console.log(`\n${failures ? `FAILED: ${failures} case(s)` : "ALL PASSED"}`);
 process.exit(failures ? 1 : 0);

@@ -14,11 +14,12 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_run_gates import BASH, between, run_sh  # noqa: E402
+from test_run_gates import BASH, USERS_STUB, between, run_sh  # noqa: E402
 
 # Everything the flow calls that is not under test. run_agent keeps each role's prompt and answers from answer.<role>
 STUBS = """
 set -euo pipefail
+""" + USERS_STUB + """
 T="$1"; JOB_ID=t; BUG=""; CHANGE=""; TASK=task; PR_TITLE=t; BASE_SHA=base; MODE=full; REVIEW_ROUNDS=0; MUT_OK=1; SCN_OK=1
 RULES_CODE=r; RULES_TEST=r; TEST_RE=x; SRC_RE=x; TEST_FILE_RE=x; ARBITRATED=0; ARB_NOTE=""; FIX_ROUNDS=0; REVIEW_DONE=0
 SEC_SPEC_PROBLEM=0
@@ -28,6 +29,7 @@ changed_since() { echo f; }; assert_only() { :; }; assert_no_env_sniff() { :; };
 type mapfile >/dev/null 2>&1 || mapfile() { RED_FILES=(f); }   # bash 3.2 of macOS
 red_run() { :; }; red_require_failed() { :; }; scenario_gate() { :; }; commit_stage() { echo sha; }
 git() { echo sha; }
+: > /tmp/ci.log
 noenv() { "$@"; }
 fail() { echo "FAIL: $*"; exit 1; }
 run_agent() {
@@ -114,6 +116,7 @@ class RunShTierTest(unittest.TestCase):
             with self.subTest(failures=failures, max_fix=max_fix):
                 (self.tmp / "left").write_text(str(failures))
                 out = self.bash(
+                    'as_gate() { "$@"; }',  # the fake pnpm below is a function
                     between(text, "GATE_RED=", "\n"), f"TIER=fast; MAX_FIX_ATTEMPTS={max_fix}; RESULT=x; unset BASE_SHA",
                     'pnpm() { local n; n="$(cat "$T/left")"; (( n > 0 )) || return 0; echo $((n - 1)) > "$T/left"; return 1; }',
                     export, "trap on_exit EXIT", between(text, "ci_gate() {", "# >>> red_gate"), "ci_gate sha")

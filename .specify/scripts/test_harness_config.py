@@ -279,6 +279,42 @@ class HarnessConfigTest(unittest.TestCase):
         self.assertEqual(self.cli("get", "stack.nope")[0], 2)
         self.assertEqual(self.cli("get", "stack.runner", "--count")[0], 2)
 
+    # ---- stack.pod (run.sh, G-09) ----
+    def test_pod_may_be_missing_and_is_checked_when_present(self) -> None:
+        # collect.sh reads the harness.json of the commit a pod branch left the base from: it may be older than stack.pod
+        old = self.with_change(stack__pod=...)
+        self.write(old)
+        self.assertNotIn("pod", hc.load(self.root)["stack"])
+        self.assertEqual(self.cli("get", "stack.pod.scratch")[0], 2)  # run.sh stops on this
+        for change, message in (
+            (dict(stack__pod=[]), "stack.pod: must be an object"),
+            (dict(stack__pod__scratch=...), "missing ['scratch']"),
+            (dict(stack__pod__extra=1), "unknown ['extra']"),
+            (dict(stack__pod__dependencies="../node_modules"), "null or the name of a folder"),
+            (dict(stack__pod__scratch="dist"), "must be a list of strings"),
+            (dict(stack__pod__scratch=["{package}/../x"]), "must be a relative path"),
+            (dict(stack__pod__scratch=["tmp/{package}"]), "must be a relative path"),
+            (dict(stack__pod__scratch=[".git"]), "must be a relative path"),
+            # run.sh deletes these folders around every session: never the code or the tests
+            (dict(stack__pod__scratch=["{package}/src"]), "overlaps the agent area 'api/src'"),
+            (dict(stack__pod__scratch=["{package}/test/public/tmp"]), "overlaps the agent area 'api/test/public'"),
+            (dict(stack__pod__scratch=["web"]), "overlaps the agent area 'web/src'"),
+            (dict(stack__pod__reviewerDeny=[]), "must not be empty"),
+            (dict(stack__pod__reviewerDeny=["pnpm test)"]), "beginning of a command"),
+            (dict(stack__pod__reviewerDeny=["pnpm {dir}"]), "beginning of a command"),
+        ):
+            with self.subTest(change):
+                self.assert_invalid(self.with_change(**change), message)
+
+    def test_both_profiles_deny_their_own_test_commands_to_the_reviewers(self) -> None:
+        # bug caught: a new profile whose reviewers can run its tests in the pod
+        for name in ("ts-pnpm-vitest", "python-pytest"):
+            prof = profile(name)
+            deny = tuple(d.replace("{package}", "api") for d in prof["pod"]["reviewerDeny"])
+            for key in ("test", "runFiles", "private"):
+                with self.subTest(name=name, command=key):
+                    self.assertTrue(" ".join(prof["commands"][key]).startswith(deny))
+
     # ---- argv: the TS profile gives exactly the command lines the scripts ran before the stack profile ----
     def test_ts_argv_is_the_same_as_before(self) -> None:
         self.write(GOOD)

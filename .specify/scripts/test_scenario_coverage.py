@@ -26,6 +26,7 @@ import harness_config as hc  # noqa: E402
 import private_tests  # noqa: E402
 import scenario_coverage as sc  # noqa: E402
 import spec_check  # noqa: E402
+from test_run_gates import USERS_STUB  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = Path(__file__).resolve().parent
@@ -503,6 +504,7 @@ class ScenarioGateBlockTest(TmpRepo):
 
     def gate(self, scenarios: str, before: str = "", env: dict | None = None) -> subprocess.CompletedProcess:
         prelude = f"""set -euo pipefail
+{USERS_STUB}
 noenv() {{ env -u CLAUDE_CODE_OAUTH_TOKEN "$@"; }}
 fail() {{ echo "FAIL: $*"; exit 1; }}
 strip_colors() {{ cat; }}
@@ -612,7 +614,7 @@ class WiringTest(unittest.TestCase):
         for gone in ("SCN_CALL_RE", "scenarioTestCall", "grep -rqE"):
             self.assertNotIn(gone, text)
         block = text[text.index("# >>> scenario_gate"):text.index("# <<< scenario_gate")]
-        self.assertIn('noenv python3 -I -B -S -X pycache_prefix=/dev/null/pycache "${HARNESS_SNAP}/scenario_coverage.py"',
+        self.assertIn('as_gate python3 -I -B -S -X pycache_prefix=/dev/null/pycache "${HARNESS_SNAP}/scenario_coverage.py"',
                       block)
         self.assertIn('--config "${HARNESS_SNAP}/harness.json"', block)
         self.assertIn('"$out" == "covered ${n}/${n}"', block)
