@@ -39,12 +39,18 @@ src and testPublic not empty; every testPublic and testPrivate path inside one o
 "stack": the active stack profile, a verbatim copy of .claude/stacks/<stack.name>.json (check_stack below). No other key.
 guard.mjs reads the same file and checks the same rules (fail-closed).
 
-A stack profile: exactly the keys name (kebab-case), runner ("vitest" | "pytest"; the report format, see
+A stack profile: the keys name (kebab-case), runner ("vitest" | "pytest"; the report format, see
 stack_adapter.py), appMarker (a relative path: the file that means "the app exists"), testFile, scenarioTestCall,
 reqFromFileName (regexes; reqFromFileName has the named group "req", which is upper-cased with "_" -> "-" to give the
 requirement ID), commands. commands: exactly install (argv or null), test (argv), gate (non-empty list of
 {label, argv}), lintFile (null or {package: one of packages, match: regex, argv with {file}}), runFiles (argv with
 {files} and {report}), private (argv with {dir} and {report}), privateTypecheck (null or {argv, errorPattern: regex}).
+pod: what run.sh needs to keep the agents' user and the gates' user apart (G-09). Only this key may be missing (a
+harness.json written before it stays readable: collect.sh reads the one of an older commit); run.sh refuses to start
+without it. Exactly: dependencies (null, or the name of the folder the install step fills, at the root and in every
+package), scratch (paths tools write to and git ignores; emptied around every agent session; "{package}/" at the start =
+in every package; never above, inside or equal to an agent area), reviewerDeny (beginnings of the commands that run
+tests, refused to the read-only roles in the pod; "{package}" = every package).
 An argv is a non-empty list of non-empty strings without newline; argv[0] is a program, never a shell or a wrapper
 (sh, bash, env, xargs, ...), and none of the options right after it is inline code (-c, -e, --eval, -p): commands
 are argv arrays, no shell strings. A placeholder other than the ones of its command is an error; "{files}" is a whole element, once.
@@ -78,6 +84,8 @@ KEYS = ("packages", *(f"areas.{k}" for k in AREA_KEYS), "testFile", "scenarioTes
 STACK_KEYS = ("name", "runner", "appMarker", "testFile", "scenarioTestCall", "reqFromFileName", "commands")
 RUNNERS = ("vitest", "pytest")
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+POD_KEYS = ("dependencies", "scratch", "reviewerDeny")
+DENY_RE = re.compile(r"^[A-Za-z0-9._/:{} -]+$")
 COMMAND_KEYS = ("install", "test", "gate", "lintFile", "runFiles", "private", "privateTypecheck")
 # The placeholders each command must hold (all of them, and no other one)
 PLACEHOLDERS = {"install": (), "test": (), "gate": (), "lintFile": ("file",), "runFiles": ("files", "report"),
@@ -144,6 +152,7 @@ def loads(text: str) -> dict:
     if "stack" not in data:
         raise ConfigError(f"{CONFIG}: stack is missing (a copy of a profile of .claude/stacks/)")
     check_stack(data["stack"], packages)
+    check_scratch(data)
     return data
 
 
@@ -210,6 +219,9 @@ def check_argv(where: str, argv: object, command: str) -> None:
 
 def check_stack(stack: object, packages: list) -> None:
     """The stack profile (raises ConfigError). guard.mjs checks the same rules (its regexes in JS)."""
+    if isinstance(stack, dict) and "pod" in stack:
+        check_pod(stack["pod"])
+        stack = {k: v for k, v in stack.items() if k != "pod"}
     stack = _check_keys("stack", stack, STACK_KEYS)
     if not isinstance(stack["name"], str) or not NAME_RE.match(stack["name"]):
         raise _err("stack.name", "must be a kebab-case name")
@@ -246,6 +258,36 @@ def check_stack(stack: object, packages: list) -> None:
         tc = _check_keys(f"{w}.privateTypecheck", tc, ("argv", "errorPattern"))
         check_argv(f"{w}.privateTypecheck.argv", tc["argv"], "privateTypecheck")
         _check_regex(f"{w}.privateTypecheck.errorPattern", tc["errorPattern"])
+
+
+def check_pod(pod: object) -> None:
+    """stack.pod (raises ConfigError). guard.mjs checks the same rules."""
+    w = "stack.pod"
+    pod = _check_keys(w, pod, POD_KEYS)
+    if pod["dependencies"] is not None and (not isinstance(pod["dependencies"], str) or not PACKAGE_RE.match(pod["dependencies"])):
+        raise _err(f"{w}.dependencies", "must be null or the name of a folder")
+    for key in ("scratch", "reviewerDeny"):
+        if not isinstance(pod[key], list) or not all(isinstance(v, str) for v in pod[key]):
+            raise _err(f"{w}.{key}", "must be a list of strings")
+    for v in pod["scratch"]:
+        path = v[len("{package}/"):] if v.startswith("{package}/") else v
+        if not AREA_RE.match(path) or any(s in (".", "..", ".git") for s in path.split("/")):
+            raise _err(f"{w}.scratch", f"'{v}' must be a relative path without '.', '..', '.git' or a trailing '/', "
+                                       "with '{package}/' only at the start")
+    if not pod["reviewerDeny"]:
+        raise _err(f"{w}.reviewerDeny", "must not be empty: the read-only roles would run tests in the pod")
+    for v in pod["reviewerDeny"]:
+        if not DENY_RE.match(v) or v != v.strip() or re.search(r"[{}]", v.replace("{package}", "")):
+            raise _err(f"{w}.reviewerDeny", f"'{v}' must be the beginning of a command (the only placeholder is {{package}})")
+
+
+def check_scratch(config: dict) -> None:
+    """No scratch path is above, inside or equal to an agent area: run.sh deletes it (raises ConfigError)."""
+    for v in config["stack"].get("pod", {}).get("scratch", []):
+        for p in [v.replace("{package}", p) for p in config["packages"]]:
+            for area in (a for k in AREA_KEYS for a in config["areas"][k]):
+                if f"{p}/".startswith(f"{area}/") or f"{area}/".startswith(f"{p}/"):
+                    raise _err("stack.pod.scratch", f"'{v}' overlaps the agent area '{area}'")
 
 
 def get(config: dict, key: str) -> object:

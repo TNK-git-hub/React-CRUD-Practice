@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness_config as hc  # noqa: E402
 import red_check  # noqa: E402
 import stack_adapter as sa  # noqa: E402
+from test_run_gates import USERS_STUB  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = Path(__file__).resolve().parent
@@ -528,6 +529,7 @@ class RunShBlockTest(TmpCase):
 
     def bash(self, body: str, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
         prelude = f"""set -euo pipefail
+{USERS_STUB}
 noenv() {{ env -u {sa.TOKEN_VAR} "$@"; }}
 fail() {{ echo "FAIL: $*"; exit 1; }}
 strip_colors() {{ cat; }}
@@ -767,7 +769,7 @@ class RunShWiringTest(unittest.TestCase):
 
     def test_adapter_runs_isolated_from_the_snapshot(self) -> None:
         line = next(ln for ln in red_block().splitlines() if ln.startswith("red_adapter()"))
-        for part in ("noenv python3 -I -B", '-X pycache_prefix=/dev/null/pycache',
+        for part in ("as_gate python3 -I -B", '-X pycache_prefix=/dev/null/pycache',
                      '"${HARNESS_SNAP}/stack_adapter.py"'):
             self.assertIn(part, line)
         self.assertIn('--config "${HARNESS_SNAP}/harness.json"', red_block())
@@ -776,7 +778,7 @@ class RunShWiringTest(unittest.TestCase):
     def test_adapter_runs_without_the_site_module(self) -> None:
         # -S: no site-packages, no .pth file processed before the adapter runs (it needs only the stdlib)
         line = next(ln for ln in red_block().splitlines() if ln.startswith("red_adapter()"))
-        self.assertIn("noenv python3 -I -B -S -X pycache_prefix=/dev/null/pycache", line)
+        self.assertIn("as_gate python3 -I -B -S -X pycache_prefix=/dev/null/pycache", line)
 
     def test_adapter_and_harness_config_import_only_the_stdlib(self) -> None:
         import ast

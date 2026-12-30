@@ -17,6 +17,11 @@ Execute mutation testing to evaluate the effectiveness of a test suite by system
 - Sufficient CI resources (mutation testing runs the test suite once per mutant -- CPU-intensive)
 - Configuration file for the mutation tool specifying target files and test commands
 
+## In the agent pod
+
+When the task says "No tests in this session", skip steps 1-4: the pipeline already ran Stryker, and its report (score and
+surviving mutants on the changed lines) is in the task. Start at step 5. Tests and Stryker are refused in that session.
+
 ## Instructions
 
 1. Verify the existing test suite passes completely:

@@ -44,7 +44,14 @@ spec:
         - name: agent
           image: node:22-bookworm@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63   # G-22: multi-arch index, read 2026-12-24
           command: ["bash", "/scripts/run.sh"]
-          securityContext: { capabilities: { drop: ["NET_RAW"] } }
+          # G-09: run.sh starts as root and gives the agents and the gates a user of their own, without any capability. The
+          # list is what root needs for that: change user, own files, stop processes. runAsNonRoot is not possible
+          securityContext:
+            allowPrivilegeEscalation: false
+            seccompProfile: { type: RuntimeDefault }
+            capabilities:
+              drop: ["ALL"]
+              add: ["SETUID", "SETGID", "SETPCAP", "CHOWN", "DAC_OVERRIDE", "FOWNER", "KILL"]
           volumeMounts:
             - { name: script, mountPath: /scripts }
             - { name: task, mountPath: /task }
