@@ -182,8 +182,9 @@ fail() { RESULT="FAILED reason=$*"; exit 1; }
 # >>> network (G-12, k8s/egress/README.md)
 # network [--again]: preflight.mjs proves that the pod reaches the egress proxy and nothing else. It runs before anything is
 # downloaded, before every agent session and on exit, because kindnet opens the network when its filter stops. The reason
-# starts with "network:": dispatch.sh then opens no PR and does not run the task again with strong. An agent is root here
-# and could fake a later check: dispatch.sh also compares the kindnet pods before and after the job, out of its reach.
+# starts with "network:": dispatch.sh then opens no PR and does not run the task again with strong. The checks run as
+# root, out of the agents' reach (G-09), but only between the sessions: dispatch.sh also compares the kindnet pods before
+# and after the job.
 NET_ON=0; NET_WHY=""
 network() {
   local out

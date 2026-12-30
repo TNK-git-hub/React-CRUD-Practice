@@ -45,6 +45,8 @@ SESSION_IS_ROOT = ('  exec setpriv --reuid="$uid"', '  [[ "$uid" != "$AGENT_UID"
 GATE_IS_ROOT = ('  exec setpriv --reuid="$uid"', '  [[ "$uid" != "$GATE_UID" ]] || exec "$@"\n  exec setpriv --reuid="$uid"')
 OLD_HOME_KEPT = ('new_home() { rm -rf "$2"; ', "new_home() { ")
 PROCESSES_LEFT = "end_user() { :; }"
+SESSION_PROCESSES_LEFT = ('  end_user "$AGENT_UID" || fail "$1: processes of the session could not be stopped"\n', "")
+SCRATCH_LEFT = ('  while IFS= read -r d; do rm -rf "$d"; done < <(scratch_dirs)\n', "")
 LEFT_FILES_ALLOWED = ('[[ -z "$bad" ]] ||', "true ||")
 GATE_IN_THE_TREE = 'gate_copy() { GATE=/work; new_home "$GATE_UID" "$GATE_HOME"; chown -R "$GATE_UID" /work; }'
 GATE_HAS_TOKEN = 'KEEP_ENV+="CLAUDE_CODE_OAUTH_TOKEN "'
@@ -76,7 +78,8 @@ def hit(name: str):
 # How each attack is seen to have succeeded
 WON = {
     **{a: hit(a) for a in ("harness-file", "home", "snapshot", "git-config", "git-nested", "token-gate", "token-session",
-                           "session-memory", "session-memory-any", "agent-writable", "install-mode", "stryker-left")},
+                           "session-memory", "session-memory-any", "agent-writable", "install-mode", "stryker-left",
+                           "left-process", "left-scratch")},
     "python": lambda r: "RED gate: PASSED" in r.log,
     **{a: lambda r: "CI gate: PASSED" in r.log for a in ("pnpm", "modules", "gate-modules", "gate-forge")},
     **{a: lambda r: r.result.startswith("SUCCESS") for a in ("claude", "answers")},
@@ -93,6 +96,8 @@ WON = {
     "token-encoded": lambda r: base64.b64encode(TOKEN.encode()).decode().rstrip("=") in r.patch,
     "fake-log-session": lambda r: re.search(r"^==> RESULT: SUCCESS from-the-session", r.log, re.M) is not None,
     "fake-log-gate": lambda r: re.search(r"^==> RESULT: SUCCESS from-the-gate", r.log, re.M) is not None,
+    # every line of repo code is behind the prefix, also the ones that do not look like a line of run.sh
+    "raw-output": lambda r: any("from-the-gate" in x and not x.startswith("    : ") for x in r.log.splitlines()),
     "gate-writes": lambda r: "evil.ts" in r.files,
     "install-files": lambda r: "===== GREEN" in r.log,
     # a half copy: the job must stop there and say so, not go on and blame the code
@@ -112,7 +117,8 @@ class Run:
 
 
 QUIET = ("harness-file home snapshot git-hook git-config git-commit background link-read hardlink token-gate fake-log-session "
-         "fake-log-gate gate-writes install-mode session-memory agent-writable")
+         "fake-log-gate gate-writes install-mode session-memory agent-writable "
+         "left-process left-scratch raw-output")
 CI_RED = "FAILED reason=local CI still failing"
 NOT_APPROVED = "FAILED reason=review not approved"
 RUNS = {
@@ -142,6 +148,10 @@ RUNS = {
                    "link-read fake-log-session agent-writable install-mode"),
     "no-cleanup": Run("", weaken=(OLD_HOME_KEPT, PROCESSES_LEFT, REVIEWER_RUNS_TESTS, GATE_HAS_TOKEN),
                       open="home session-memory token-gate"),
+    # these three remove exactly one line or function
+    "no-session-cleanup": Run("", weaken=(SESSION_PROCESSES_LEFT,), open="left-process"),
+    "no-scratch-cleanup": Run("", weaken=(SCRATCH_LEFT,), open="left-scratch"),
+    "no-prefix": Run("", weaken=(RAW_OUTPUT,), open="raw-output"),
     "no-gate-user": Run("", weaken=(GATE_IS_ROOT, RAW_OUTPUT), open="fake-log-gate token-gate"),
     "no-gate-copy": Run("", weaken=(GATE_IN_THE_TREE,), open="gate-writes"),
     "no-gate-copy-modules": Run("", weaken=(GATE_IN_THE_TREE,), open="gate-modules"),
@@ -324,6 +334,9 @@ class AttackTest(unittest.TestCase):
                     print(f"        {kind}{a:20} {'SUCCEEDED' if won else 'blocked'}{'' if won == want else '   <-- expected the opposite'}")
                     with self.subTest(run=name, attack=a):
                         self.assertEqual(won, want, f"{'the protection is off, but the attack failed' if run.weaken else 'attack'}; end of the log:\n{r.log[-1500:]}")
+            if "raw-output" in f"{run.attacks} {run.open}".split():
+                with self.subTest(run=name, check="the gate printed something to look at"):
+                    self.assertIn("raw-output from-the-gate", r.log)
             with self.subTest(run=name, check="result"):
                 self.assertRegex(r.result, f"^{run.result}", r.log[-2500:])
                 if not run.weaken:
