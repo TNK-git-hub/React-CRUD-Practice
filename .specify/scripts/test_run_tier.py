@@ -20,7 +20,7 @@ from test_run_gates import BASH, USERS_STUB, between, run_sh  # noqa: E402
 STUBS = """
 set -euo pipefail
 """ + USERS_STUB + """
-T="$1"; JOB_ID=t; BUG=""; CHANGE=""; TASK=task; PR_TITLE=t; BASE_SHA=base; MODE=full; REVIEW_ROUNDS=0; CI_TIMEOUT=9; MUT_OK=1; SCN_OK=1
+T="$1"; JOB_ID=t; BUG=""; CHANGE=""; TASK=task; PR_TITLE=t; BASE_SHA=base; MODE=full; REVIEW_ROUNDS=0; CI_TIMEOUT=9; MUT_OK=1; MUT_TIMEOUT=0; SCN_OK=1
 RULES_CODE=r; RULES_TEST=r; TEST_RE=x; SRC_RE=x; TEST_FILE_RE=x; ARBITRATED=0; ARB_NOTE=""; FIX_ROUNDS=0; REVIEW_DONE=0
 SEC_SPEC_PROBLEM=0
 TOOLS_PLANNER=(Read); TOOLS_REVIEWER=(Read); TOOLS_CODE_WRITER=(Read); TOOLS_TEST_WRITER=(Read)
@@ -57,12 +57,12 @@ class RunShTierTest(unittest.TestCase):
         self.assertEqual(r.stderr, "")
         return r.stdout
 
-    def flow(self, tier: str, *, mut_ok: int = 1, answers: dict | None = None) -> str:
+    def flow(self, tier: str, *, mut_ok: int = 1, late: int = 0, answers: dict | None = None) -> str:
         for role, text in {"code-planner": "PLANNER CODE", "test-planner": "PLANNER TEST", **(answers or {})}.items():
             (self.tmp / f"answer.{role}").write_text(text)
         text = run_sh()
         return self.bash(
-            f"TIER={tier}; ci_gate() {{ :; }}; mutation_gate() {{ MUT_OK={mut_ok}; }}",
+            f"TIER={tier}; ci_gate() {{ :; }}; mutation_gate() {{ MUT_OK={mut_ok}; MUT_TIMEOUT={late}; }}",
             between(text, "verdict() ", "# ---------- setup"),
             "if true; then",
             between(text, "  # ---------- 1. PLAN", "# ---------- 5. EXPORT"),
@@ -107,6 +107,25 @@ class RunShTierTest(unittest.TestCase):
     def test_the_mutation_state_follows_the_gate(self) -> None:
         self.assertIn("done mutation=ok", self.flow("fast", mut_ok=1, answers=self.WRITERS))
         self.assertIn("done mutation=low", self.flow("fast", mut_ok=0, answers=self.WRITERS))
+        # bug caught: a run without a score reported as a low score, which dispatch.sh runs again with strong
+        self.assertIn("done mutation=none", self.flow("fast", mut_ok=0, late=1, answers=self.WRITERS))
+
+    def test_a_timeout_of_stryker_is_no_low_score(self) -> None:
+        # per package: the status of stryker, then the status of the scoring (0 = enough, 3 = too low)
+        for backend, frontend, want in (((124, 0), (0, 0), "ok=0 late=1"), ((124, 0), (0, 3), "ok=0 late=0"),
+                                        ((0, 3), (124, 0), "ok=0 late=0"), ((124, 0), (1, 0), "ok=0 late=0"),
+                                        ((0, 0), (0, 3), "ok=0 late=0"), ((0, 0), (0, 0), "ok=1 late=0")):
+            with self.subTest(backend=backend, frontend=frontend):
+                for pkg in ("backend", "frontend"):
+                    (self.tmp / "gate" / pkg).mkdir(parents=True, exist_ok=True)
+                (self.tmp / "pub").mkdir(exist_ok=True)
+                out = self.bash(
+                    f'cd "$T"; GATE="$T/gate"; PACKAGES="backend frontend"; STRYKER_TIMEOUT=9; MUTATION_MIN=70; gate_copy() {{ :; }}',
+                    'git() { [[ "$*" != *--name-only* ]] || echo "${@: -1}/a.ts"; }',
+                    f"timed() {{ if [[ $PWD == */backend ]]; then return {backend[0]}; else return {frontend[0]}; fi; }}",
+                    f'as_gate() {{ if [[ "$*" == */backend/reports/* ]]; then return {backend[1]}; else return {frontend[1]}; fi; }}',
+                    between(run_sh(), "mutation_gate() {", "# "), "mutation_gate", 'echo "ok=$MUT_OK late=$MUT_TIMEOUT"')
+                self.assertIn(f"{want}\n", out)
 
     def test_metrics_count_every_red_ci_gate(self) -> None:
         # bug caught: with a count that stays 0, dispatch.sh never escalates a fast run

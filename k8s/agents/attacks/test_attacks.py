@@ -169,7 +169,7 @@ RUNS = {
     "stryker-left": Run("stryker-left", NOT_APPROVED),
     "slow-ci": Run("slow-ci", CI_RED + r" after 0 fix attempts \(the last run timed out\)", mode="code-only", env={"CI_TIMEOUT": "4"},
                    log=r"CI gate: TIMED OUT after 4 s"),
-    "slow-stryker": Run("slow-stryker", NOT_APPROVED, env={"STRYKER_TIMEOUT": "4"}, log=r"not scored, stryker timed out after 4 s"),
+    "slow-stryker": Run("slow-stryker", NOT_APPROVED, env={"STRYKER_TIMEOUT": "4"}, log=r"not scored, stryker timed out after 4 s\n(.*\n)*==> METRICS .* mutation=none "),
     "real": Run("plugins guard-off deny-off", "SUCCESS", mode="code-only"),
     # the scripted session needs 4 turns: 3 stop it after its last file was written, so the gates go on and pass; 4 are enough
     "real-turns": Run("past-turns", "SUCCESS", mode="code-only", env={"MAX_TURNS": "3"}, log=r"limit_hits=1 "),

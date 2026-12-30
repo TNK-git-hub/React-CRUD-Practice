@@ -49,7 +49,7 @@ class TimedTest(unittest.TestCase):
 
     def test_the_status_of_a_command_that_ends_in_time(self) -> None:
         # also: nothing waits for the rest of the time
-        for command, want in (("exit 0", "rc=0\n"), ("exit 3", "rc=3\n")):
+        for command, want in (("exit 0", "rc=0\n"), ("exit 3", "rc=3\n"), ("exit 124", "rc=1\n")):
             with self.subTest(command):
                 out, seconds = self.timed(30, command)
                 self.assertEqual(out, want)

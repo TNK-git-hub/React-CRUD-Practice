@@ -121,6 +121,18 @@ class RunAgentTest(unittest.TestCase):
                 self.assertIn(want, log)
                 self.assertIn(f"HITS={hits}\n", log)
 
+    def test_a_session_that_was_cut_off_does_not_arbitrate(self) -> None:
+        # bug caught: "TESTS_WRONG" of a session that did not end lets the test-writer change the tests
+        grep = between(run_sh(), '  v="$({ grep -Eo \'ARBITRATION: ', "  log ").replace("/tmp/out/arbitration.txt", str(self.out))
+        text = "ARBITRATION: TESTS_WRONG"
+        for name, stdout, stderr, want in (
+                ("whole", report(text), "", "TESTS_WRONG"),
+                ("turns, with text", report(text, subtype="error_max_turns", is_error=True), "", ""),
+                ("api error", report(text, is_error=True), "", ""),
+                ("on stderr", report(None, subtype="error_max_turns", is_error=True), text + "\n", "")):
+            with self.subTest(name):
+                self.assertIn(f"V={want}\n", self.sessions(stdout, stderr=stderr, after=f'{grep}echo "V=$v"'))
+
     def test_a_session_that_ends_on_its_last_turn_counts(self) -> None:
         log = self.sessions(report("VERDICT: APPROVE", num_turns=100), after=f'echo "V=$(verdict "{self.out}")"')
         self.assertIn("V=APPROVE\n", log)

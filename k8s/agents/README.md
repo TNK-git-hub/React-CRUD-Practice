@@ -271,7 +271,8 @@ bash k8s/agents/dispatch.sh example-bug - --title "<PR title>" --bug 20261125-ex
 - **Time limits.** One run of `ci:local` gets 15 minutes (`CI_TIMEOUT`), Stryker 20 minutes per package (`STRYKER_TIMEOUT`), the RED run 10
   minutes per package (`RED_TIMEOUT`), all in `job-template.yaml`. At the limit every process of the gate is killed and the gate is
   not passed; the log says `TIMED OUT`. For `ci:local` this is a red gate like any other: the code-writer gets the output and one of
-  its fix rounds, and only then the gate runs again. For Stryker there is no score, so the review is not approved.
+  its fix rounds, and only then the gate runs again. For Stryker there is no score, so the review is not
+  approved; a `fast` task does not run again with `strong` for that (`mutation=none`), unless another package has a score that is too low.
 - The limits of the gates can add up to more than the time of the whole Job (`activeDeadlineSeconds`: 90 minutes for `full`, 40 for
   `code-only`), e.g. three runs of `ci:local` and two packages with Stryker. When the Job ends first, the pod is killed: the log
   stops in the middle, there is no artifact and no PR, the commits of the pod are lost, and `dispatch.sh` prints

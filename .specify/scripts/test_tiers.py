@@ -321,7 +321,7 @@ class DispatchTierTest(tdh.DispatchCopy):
                          [("fast", "claude-sonnet-5-6", "2", "to strong", "FAILED"), ("strong", "claude-opus-5-6", "3", "from fast", "FAILED")])
 
     def test_low_mutation_escalates_other_review_failures_do_not(self) -> None:
-        for mutation, runs in (("low", 2), ("ok", 1)):
+        for mutation, runs in (("low", 2), ("ok", 1), ("none", 1)):  # none: stryker timed out
             with self.subTest(mutation):
                 self.applied.write_text("")
                 self.go("--tasks", "T001", pods=(
