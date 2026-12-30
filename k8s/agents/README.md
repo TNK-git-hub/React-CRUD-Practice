@@ -267,6 +267,8 @@ bash k8s/agents/dispatch.sh example-bug - --title "<PR title>" --bug 20261125-ex
 - Every run (and every CI fix round) counts against the Claude subscription plan's limits.
 - Do not set `ANTHROPIC_API_KEY` in the pod: if it is there, Claude Code uses it instead of the subscription token.
 - The company proxy (MWG) re-signs HTTPS, so the ConfigMap `mwg-ca` and `NODE_EXTRA_CA_CERTS` are needed.
+- A pod gets at most 2 CPUs and 3 GiB of memory (`resources` in `job-template.yaml`). On the small test app of `attacks/`, 2 CPUs were as
+  fast as no limit, and 1 CPU was about 15% slower; measure again with a real app.
 - The pod is kept 10 minutes after it ends (`ttlSecondsAfterFinished: 600`); the full pod logs are in `k8s/agents/logs/` (gitignored); the hidden-test logs are not there (see `dispatch.sh` above).
 - The pod reaches only the hosts of `k8s/egress/allowlist.txt`, through a proxy (G-12, `k8s/egress/README.md`). After each job
   `dispatch.sh` prints what was refused. `RESULT: FAILED reason=network: ...` is about the network, not about the agent's
