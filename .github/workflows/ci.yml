@@ -142,7 +142,15 @@ jobs:
         with:
           persist-credentials: false
 
-      # HARNESS_REQUIRE_DOCKER=1: without Docker this FAILS instead of being skipped
+      # Ubuntu's kernel lets only a parent process write another process's memory (Yama, ptrace_scope 1). The kernel of our
+      # pods (kind on Docker Desktop) has no Yama. The test needs the weaker side: with 1 the attacks on the memory of
+      # `claude` fail whatever run.sh does. The runner is thrown away after the job.
+      - name: Same ptrace rule as the pod's kernel
+        run: |
+          echo "ptrace_scope of the runner: $(cat /proc/sys/kernel/yama/ptrace_scope || echo none)"
+          if [ -e /proc/sys/kernel/yama/ptrace_scope ]; then sudo sysctl -w kernel.yama.ptrace_scope=0; fi
+
+      # HARNESS_REQUIRE_DOCKER=1: without Docker, or with another ptrace_scope, this FAILS instead of being skipped
       - name: Attacks on run.sh
         env:
           HARNESS_REQUIRE_DOCKER: "1"

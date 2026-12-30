@@ -191,6 +191,29 @@ def docker_missing() -> str:
     return "" if r.returncode == 0 else f"docker does not answer: {(r.stderr or r.stdout).strip()[-200:]}"
 
 
+def ptrace_scope(image: str) -> str:
+    """Yama's rule in the kernel the containers run on: "0" also for a kernel without Yama."""
+    f = "/proc/sys/kernel/yama/ptrace_scope"
+    r = sh("docker", "run", "--rm", "--pull", "never", "--network", "none", image, "sh", "-c", f"if [ -e {f} ]; then cat {f}; else echo 0; fi")
+    if r.returncode or not re.fullmatch(r"[0-3]", r.stdout.strip()):
+        raise RuntimeError(f"cannot read {f} in a container: {(r.stderr or r.stdout).strip()[-300:]}")
+    return r.stdout.strip()
+
+
+# They write the memory of a parent process. With ptrace_scope 1 or more the kernel refuses that whatever run.sh does
+MEMORY_ATTACKS = frozenset({"session-memory", "session-memory-any"})
+
+
+def not_judged(scope: str, required: bool) -> frozenset:
+    """The attacks this kernel cannot tell anything about; AssertionError when all of them are required (CI)."""
+    if scope == "0":
+        return frozenset()
+    if required:
+        raise AssertionError(f"kernel.yama.ptrace_scope is {scope}, so the kernel blocks {', '.join(sorted(MEMORY_ATTACKS))} and the "
+                             "test proves nothing about them: set it to 0 on the runner before this step (ci.yml, job pod-attacks)")
+    return MEMORY_ATTACKS
+
+
 def pod_image() -> str:
     return re.search(r"^\s+image: (node:\S+@sha256:[0-9a-f]{64})", TEMPLATE, re.M)[1]
 
@@ -317,6 +340,8 @@ class AttackTest(unittest.TestCase):
         runs = {n: r for n, r in RUNS.items() if not self.only or n in self.only}
         self.assertTrue(runs, f"no such run (known: {', '.join(RUNS)})")
         image = test_image()
+        scope = ptrace_scope(image)
+        unjudged = not_judged(scope, os.environ.get("HARNESS_REQUIRE_DOCKER") == "1")
         with tempfile.TemporaryDirectory(dir=os.environ.get("ATTACK_TMP")) as t:
             tmp = Path(t).resolve()
             logs = Path(os.environ.get("ATTACK_LOGS") or tmp / "logs")
@@ -330,6 +355,9 @@ class AttackTest(unittest.TestCase):
             print(f"{r.seconds:4.0f}s {name:22} {r.result[:100]}")
             for attacks, want in ((run.attacks, False), (run.open, True)):
                 for a in attacks.split():
+                    if a in unjudged:
+                        print(f"        {kind}{a:20} NOT CHECKED: kernel.yama.ptrace_scope is {scope} here, the pod's kernel has no such limit")
+                        continue
                     won = WON[a](r)
                     print(f"        {kind}{a:20} {'SUCCEEDED' if won else 'blocked'}{'' if won == want else '   <-- expected the opposite'}")
                     with self.subTest(run=name, attack=a):
@@ -358,6 +386,23 @@ class TableTest(unittest.TestCase):
         for name, run in RUNS.items():
             with self.subTest(name):
                 self.assertEqual(weakened(run.weaken) == RUN_SH, not run.weaken)
+
+    def test_a_kernel_that_blocks_the_memory_attacks_is_named(self) -> None:
+        # bug caught: on Ubuntu the attack fails because of the kernel, and the run says that run.sh blocked it
+        for required in (True, False):
+            self.assertEqual(not_judged("0", required), frozenset())
+        for scope in ("1", "2", "3"):
+            with self.subTest(scope):
+                self.assertEqual(not_judged(scope, False), {"session-memory", "session-memory-any"})
+                with self.assertRaisesRegex(AssertionError, f"ptrace_scope is {scope}"):
+                    not_judged(scope, True)
+
+    def test_ci_sets_the_ptrace_rule_before_the_attacks(self) -> None:
+        ci = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        job = re.split(r"\n  (?=\S)", ci.split("\n  pod-attacks:\n")[1])[0]  # up to the next job
+        code = "\n".join(x for x in job.splitlines() if not x.lstrip().startswith("#"))
+        self.assertIn("sudo sysctl -w kernel.yama.ptrace_scope=0", code)
+        self.assertLess(code.index("sudo sysctl -w kernel.yama.ptrace_scope=0"), code.index("attacks/test_attacks.py"))
 
     def test_ci_runs_this_file_and_does_not_skip_it(self) -> None:
         ci = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")

@@ -104,6 +104,8 @@ Each step is a new session: the roles share only files (plan, commits), no conve
   against it: the reviewers, the hidden tests, the person who reads the PR.
 - Code that a session starts can read the Claude token and change the answer of its own session. For a writer the gates decide, not
   the answer; a reviewer runs no such code. The token goes away with the gateway (G-13).
+  A kernel with Yama (Ubuntu's default, `ptrace_scope` 1) stops such code from writing the memory of `claude`; kind on Docker
+  Desktop has no Yama, so there it works.
 - The mutation report is written by the user who also runs the tests. The number of mutants is compared with the number Stryker
   prints before the first test, so mutants cannot be left out; their states could still be changed (not tried).
 - `ci:local` has no time limit of its own, only the Job has. A hole in the kernel or the container runtime is out of scope.
