@@ -177,6 +177,15 @@ copy_private_tests() {
   done
 }
 # <<< copy_private_tests
+# hidden_log_dir: prints the folder of the hidden-test logs; status 1 without an absolute one.
+# XDG Base Directory spec: a relative XDG_STATE_HOME is invalid and ignored; $HOME/.local/state only with an absolute
+# HOME. No absolute folder: none (a relative one would be made under the folder dispatch.sh runs from, the repo)
+hidden_log_dir() {
+  if [[ "${XDG_STATE_HOME:-}" == /* ]]; then printf '%s' "$XDG_STATE_HOME/ai-native-harness/hidden-test-logs"
+  elif [[ "${HOME:-}" == /* ]]; then printf '%s' "$HOME/.local/state/ai-native-harness/hidden-test-logs"
+  else return 1
+  fi
+}
 # run_private <PR url> [<commit>]: the hidden run; with <commit> (--hidden-only) only when pr_commit_ok accepts the fetched
 # branch, checked on the very ref the worktree is made from, before anything of it is checked out. Sets HIDDEN to PASS, FAIL or SKIPPED. Every failure prints one
 # "PRIVATE: SKIPPED (<reason>)" line and returns 0.
@@ -207,13 +216,7 @@ run_private() {
   [[ "$have" == 1 ]] || { private_line "SKIPPED (no hidden tests on this machine)"; return 0; }
   branch="$(gh pr view "$pr_url" --json headRefName -q .headRefName)" || { private_line "SKIPPED (cannot read PR branch)"; return 0; }
   # the log and the worktree: outside the repo, in a folder only the user can open
-  # XDG Base Directory spec: a relative XDG_STATE_HOME is invalid and ignored; $HOME/.local/state only with an absolute
-  # HOME. No absolute folder: skip (a relative one would be made under the folder dispatch.sh runs from, the repo)
-  if [[ "${XDG_STATE_HOME:-}" == /* ]]; then state="$XDG_STATE_HOME"
-  elif [[ "${HOME:-}" == /* ]]; then state="$HOME/.local/state"
-  else private_line "SKIPPED (no absolute state folder)"; return 0
-  fi
-  state+="/ai-native-harness/hidden-test-logs"
+  state="$(hidden_log_dir)" || { private_line "SKIPPED (no absolute state folder)"; return 0; }
   (umask 077 && mkdir -p "$state" && chmod 700 "$state") 2>/dev/null \
     || { private_line "SKIPPED (cannot create the hidden-test log folder $state)"; return 0; }
   plog="$state/$JOB_ID-private-$(date +%Y-%m-%dT%H-%M-%S).log"
@@ -458,6 +461,9 @@ BACKEND="$(tiers backend)" || fail "harness/tiers.yaml missing or invalid (see t
   || fail "backend '$BACKEND' of harness/tiers.yaml: the agent pod is not connected to the gateway yet (control G-13)"
 MODEL="$(tiers model "$TIER")" || fail "harness/tiers.yaml missing or invalid (see tiers.py above)"
 ESCALATE_AFTER="$(tiers escalate-after)" || fail "harness/tiers.yaml missing or invalid (see tiers.py above)"
+# The ceilings of one agent session; no Job without them
+MAX_TURNS="$(tiers max-turns "$TIER")" || fail "harness/tiers.yaml missing or invalid (see tiers.py above)"
+MAX_USD="$(tiers max-usd "$TIER")" || fail "harness/tiers.yaml missing or invalid (see tiers.py above)"
 # A fast run stops at its escalate_after-th red CI gate; a strong run keeps its two fix rounds
 MAX_FIX=2; [[ "$TIER" == strong ]] || MAX_FIX=$((ESCALATE_AFTER - 1))
 
@@ -466,6 +472,7 @@ EGRESS_PROXY="(from egress.sh check)"; EGRESS_CLOSED="$EGRESS_PROXY"; EGRESS_LIS
 render() {
   sed -e "s|__JOB_ID__|$JOB_ID|g" -e "s|__BASE_BRANCH__|$BASE|g" -e "s|__MODE__|$MODE|g" -e "s|__DEADLINE__|$DEADLINE|g" \
     -e "s|__TIER__|$TIER|g" -e "s|__MODEL__|$MODEL|g" -e "s|__MAX_FIX__|$MAX_FIX|g" \
+    -e "s|__MAX_TURNS__|$MAX_TURNS|g" -e "s|__MAX_USD__|$MAX_USD|g" \
     -e "s|__EGRESS_PROXY__|$EGRESS_PROXY|g" -e "s|__EGRESS_CLOSED__|$EGRESS_CLOSED|g" -e "s|__EGRESS_LIST_SHA__|$EGRESS_LIST_SHA|g" \
     "$DIR/job-template.yaml"
 }
@@ -512,6 +519,12 @@ kubectl create configmap "task-$JOB_ID" --from-file=task.md="$TASK_FILE" --from-
 render | kubectl apply -f - >/dev/null
 echo "Dispatched job agent-$JOB_ID (base: $BASE, mode: $MODE, tier: $TIER, model: $MODEL${CHANGE:+, change: $CHANGE, tasks: ${SPEC_TASKS:-all}}${BUG:+, bug: $BUG})"
 
+# --- old logs (G-16): job logs and hidden-test logs of this machine; what goes and what never does: clean-logs.py ---
+LOG_KEEP_DAYS=30
+old_logs=(job "$DIR/logs")
+hidden_dir="$(hidden_log_dir)" && old_logs+=(hidden "$hidden_dir")
+python3 "$DIR/clean-logs.py" "$LOG_KEEP_DAYS" "${old_logs[@]}" || echo "WARN: old logs not deleted (see above)"
+
 if [[ "$WAIT" != 1 ]]; then
   echo "The pod has no GitHub write token: when the job is done, open its PR from this machine with"
   echo "  bash k8s/agents/collect.sh $JOB_ID --base $BASE"
@@ -535,7 +548,7 @@ done
 echo "Following pod $pod -> ${LOG#$ROOT/}"
 { echo "# job=agent-$JOB_ID pod=$pod base=$BASE"; kubectl logs -f "pod/$pod" 2>&1 || true; } > "$LOG"
 
-line="$(grep -E '^==> RESULT: ' "$LOG" | tail -n 1 | sed 's/^==> //')"
+line="$({ grep -E '^==> RESULT: ' "$LOG" || true; } | tail -n 1 | sed 's/^==> //')"
 if [[ -z "$line" ]]; then
   status="$(kubectl get job "agent-$JOB_ID" -o jsonpath='{.status.conditions[*].reason}' 2>/dev/null || true)"
   line="RESULT: FAILED reason=pod ended without a result line (job status: ${status:-unknown}); see ${LOG#$ROOT/}"
@@ -543,15 +556,18 @@ fi
 # --- numbers of the run and the escalation fast -> strong ---
 # The last METRICS line is the one run.sh prints on exit; every value is matched whole, anything else reads as unknown
 metrics="$(grep -E '^==> METRICS ' "$LOG" | tail -n 1 || true)"
-GATE_RED=""; MUTATION=""; TOKENS_IN=""; TOKENS_OUT=""; COST=""; MODEL_USED=""; MODEL_MATCH=""
+GATE_RED=""; MUTATION=""; LIMIT_HITS=""; TOKENS_IN=""; TOKENS_OUT=""; COST=""; MODEL_USED=""; MODEL_MATCH=""
 [[ "$metrics" =~ \ gate_red=([0-9]{1,3})(\ |$) ]] && GATE_RED="${BASH_REMATCH[1]}"
 [[ "$metrics" =~ \ mutation=(ok|low|none)(\ |$) ]] && MUTATION="${BASH_REMATCH[1]}"
+[[ "$metrics" =~ \ limit_hits=([0-9]{1,3})(\ |$) ]] && LIMIT_HITS="${BASH_REMATCH[1]}"
 [[ "$metrics" =~ \ tokens_in=([0-9]{1,12})(\ |$) ]] && TOKENS_IN="${BASH_REMATCH[1]}"
 [[ "$metrics" =~ \ tokens_out=([0-9]{1,12})(\ |$) ]] && TOKENS_OUT="${BASH_REMATCH[1]}"
 [[ "$metrics" =~ \ cost_usd=([0-9]{1,6}\.[0-9]{4})(\ |$) ]] && COST="${BASH_REMATCH[1]}"
 [[ "$metrics" =~ \ model_used=([A-Za-z0-9._:+-]{1,200})(\ |$) ]] && MODEL_USED="${BASH_REMATCH[1]}"
 [[ "$metrics" =~ \ model_match=(yes|no|unknown)(\ |$) ]] && MODEL_MATCH="${BASH_REMATCH[1]}"
 [[ "$MODEL_MATCH" != no ]] || echo "WARN: a session did not run on the model asked for: $MODEL asked, ${MODEL_USED:-unknown} used (see the WARN lines of the log)"
+# Never a reason to run again with strong by itself: a session that runs in circles would do it again, with higher ceilings
+[[ "${LIMIT_HITS:-0}" == 0 ]] || echo "WARN: $LIMIT_HITS agent session(s) stopped at a ceiling of harness/tiers.yaml ($MAX_TURNS turns, $MAX_USD USD); see the WARN lines of the log"
 # The pod's own result, before collect.sh: a PR that could not be opened is not a failure of the pod (columns pod_result, pr_result)
 POD_RESULT=FAILED; [[ "$line" != "RESULT: SUCCESS"* ]] || POD_RESULT=SUCCESS
 PR_RESULT=none
@@ -612,7 +628,7 @@ if [[ "$line" == *" artifact=ready"* ]]; then
   PR_RESULT=failed   # until a line with pr= says otherwise (record_run)
   cout="$(HIDDEN_RUN_FOLLOWS="$PRIVATE" bash "$DIR/collect.sh" "$JOB_ID" --log "$LOG" --base "$BASE" 2>&1)" || true
   echo "$cout" | grep -vE '^RESULT: ' || true
-  cline="$(grep -E '^RESULT: ' <<<"$cout" | tail -n 1)"
+  cline="$({ grep -E '^RESULT: ' <<<"$cout" || true; } | tail -n 1)"
   line="${cline:-RESULT: FAILED reason=collect.sh printed no result (pod: ${line#RESULT: })}"
 fi
 # --- hidden tests on that PR (run_private, above) ---

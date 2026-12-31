@@ -54,9 +54,11 @@ MAX_FIX_ATTEMPTS="${MAX_FIX_ATTEMPTS:-2}"
 REVIEW_ROUNDS="${REVIEW_ROUNDS:-2}"
 GATE_RED=0   # red runs of ci:local in this job; dispatch.sh reads it from the METRICS line
 # What the Claude Code sessions of this job used, from their JSON output (take_answer); printed in the METRICS line
-USE_N=0; USE_UNKNOWN=0; USE_IN=0; USE_OUT=0; USE_COST=0; USE_MODELS=""; USE_MATCH=yes
+USE_N=0; USE_UNKNOWN=0; USE_IN=0; USE_OUT=0; USE_COST=0; USE_MODELS=""; USE_MATCH=yes; LIMIT_HITS=0
 MUTATION_MIN="${MUTATION_MIN:-70}"
 RED_TIMEOUT="${RED_TIMEOUT:-600}"   # seconds per package for the RED run (stack_adapter.py red --timeout)
+CI_TIMEOUT="${CI_TIMEOUT:-900}"     # seconds for one run of ci:local (timed)
+STRYKER_TIMEOUT="${STRYKER_TIMEOUT:-1200}"   # seconds per package for the mutation run (timed)
 
 log() { echo "==> [${JOB_ID}] $*"; }
 stage() { echo; echo "==> [${JOB_ID}] ===== $* ====="; }
@@ -173,6 +175,21 @@ tree_list() { find . \( -path ./.git -o -name "${DEPS:-.git}" \) -prune -o -prin
 # and the gates' copies are hard links to these files
 deps_to_root() { chown -hR root:root "$1" && find "$1" ! -type l -perm /022 -exec chmod go-w {} +; }
 in_gate() { (cd "$GATE" && as_gate "$@"); }
+# timed <seconds> <command of the gate user>: status 124 when the time was up, whatever the command returned, and only then
+# (a 124 of the command itself becomes 1). Root waits,
+# out of reach of the gate's code, and kills every process of that user (also those with their own session, or that ignore
+# TERM), because the command ends only when the last one is gone.
+timed() {
+  local end=$((SECONDS + $1)) dog rc=0
+  shift
+  (while (( SECONDS < end )); do sleep 1; done; trap '' TERM; until end_user "$GATE_UID"; do sleep 1; done) > /dev/null 2>&1 < /dev/null &
+  dog=$!
+  "$@" || rc=$?
+  [[ "$rc" != 124 ]] || rc=1
+  kill "$dog" 2>/dev/null || true
+  if wait "$dog" 2>/dev/null; then rc=124; fi
+  return "$rc"
+}
 quote() { sed 's/^/    : /'; }   # output of repo code never starts a log line: dispatch.sh reads "==> RESULT" there
 # <<< users
 
@@ -251,7 +268,7 @@ on_exit() {
   if [[ "${NET_ON:-0}" == 1 && "$RESULT" != "FAILED reason=network:"* ]] && ! network --again; then
     RESULT="FAILED reason=${NET_WHY}"
   fi
-  echo "==> METRICS tier=${TIER:-} gate_red=${GATE_RED:-0} mutation=${MUT_STATE:-none}$(usage_metrics)"
+  echo "==> METRICS tier=${TIER:-} gate_red=${GATE_RED:-0} mutation=${MUT_STATE:-none} limit_hits=${LIMIT_HITS:-0}$(usage_metrics)"
   if [[ -n "${BASE_SHA:-}" ]] && git rev-parse --git-dir >/dev/null 2>&1; then
     commits="$(git rev-list --count "${BASE_SHA}..HEAD" 2>/dev/null || echo 0)"
   fi
@@ -287,6 +304,9 @@ BRANCH_PREFIX="agent/${JOB_ID}"
 [[ -n "${PR_TITLE// }" ]] || fail "empty PR title"
 [[ "$MODE" == full || "$MODE" == code-only ]] || fail "unknown MODE '$MODE'"
 [[ "$RED_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || fail "RED_TIMEOUT must be a number of seconds > 0, not '$RED_TIMEOUT'"
+[[ "$CI_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || fail "CI_TIMEOUT must be a number of seconds > 0, not '$CI_TIMEOUT'"
+[[ "$STRYKER_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || fail "STRYKER_TIMEOUT must be a number of seconds > 0, not '$STRYKER_TIMEOUT'"
+[[ "${MAX_TURNS:-}" =~ ^[1-9][0-9]*$ && "${MAX_USD:-}" =~ ^[1-9][0-9]*$ ]] || fail "MAX_TURNS / MAX_USD are not set (dispatch.sh is older than this run.sh)"
 
 # ---------- permissions per role (an allow-list, not a deny-list) ----------
 # Agent areas (SRC_RE, TEST_RE, PACKAGES, SRC_DIRS, TEST_PUBLIC_DIRS, TEST_FILE_RE): read from .claude/harness.json
@@ -347,8 +367,11 @@ READ_ONLY_ROLES=" code-planner test-planner code-reviewer test-critic security-r
 # without --output-format json (stderr, then the final answer), which is what the gates read, and adds the session to the
 # USE_ sums. Model names and numbers come from Claude Code's own report (modelUsage), never from the answer. No readable
 # report: the answer is dropped (a VERDICT in it does not count) and the raw text goes to the log only.
+# A session that did not end by itself (a ceiling, an API error) has no VERDICT and no ARBITRATION either, whatever text it
+# left (SPEC_PROBLEM and TEST_WRONG stay: they only make the pipeline stop or ask); what a
+# writer changed until then stays, and the gates decide as always.
 take_answer() {
-  local agent="$1" json="$2" err="$3" out="$4" line="" tin tout cost models match m
+  local agent="$1" json="$2" err="$3" out="$4" line="" tin tout cost models match m turns ended
   cat "$err" > "$out"
   line="$(noenv node -e '
     const fs = require("fs");
@@ -359,6 +382,7 @@ take_answer() {
     if (!r || typeof r !== "object" || Array.isArray(r) || r.type !== "result") process.exit(1);
     // no "result": the session ended without an answer (e.g. subtype error_max_turns)
     if (typeof r.result !== "string" && !String(r.subtype).startsWith("error")) process.exit(1);
+    const whole = r.subtype === "success" && r.is_error !== true;
     const text = typeof r.result === "string" ? r.result : `(no answer: ${r.subtype}) ${(Array.isArray(r.errors) ? r.errors : []).join("; ")}`;
     const num = (v) => { if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new Error("bad number"); return v; };
     let line = "unknown";
@@ -378,7 +402,9 @@ take_answer() {
       line = [tin, tout, num(r.total_cost_usd).toFixed(6), names.join("+") || "none", top && is(top[0]) ? "yes" : "no"].join(" ");
     } catch { /* the answer is fine, only the numbers are missing */ }
     fs.appendFileSync(out, [...lines, text, ""].join("\n"));
+    if (!whole) fs.writeFileSync(out, fs.readFileSync(out, "utf8").replace(/(VERDICT|ARBITRATION):/g, "$1 (does not count, the session was cut off):"));
     console.log(line);
+    console.log(Number.isInteger(r.num_turns) && r.num_turns >= 0 ? r.num_turns : "unknown", String(r.subtype).replace(/[^a-z_]/g, "_"));
   ' "$json" "$out" "$MODEL" 2>/dev/null)" || line=""
   USE_N=$((USE_N + 1))
   if [[ -z "$line" ]]; then
@@ -387,6 +413,16 @@ take_answer() {
     log "WARN: agent ${agent}: no readable report from Claude Code, its answer does not count; raw output (last 4000 bytes):"
     { tail -c 4000 "$json"; echo; } | sed 's/^/    ! /'
     return 0
+  fi
+  read -r turns ended <<<"${line#*$'\n'}"; line="${line%%$'\n'*}"
+  case "$ended" in
+    error_max_turns) m="$MAX_TURNS turns" ;;
+    error_max_budget_usd) m="$MAX_USD USD" ;;
+    *) m="" ;;
+  esac
+  if [[ -n "$m" ]]; then
+    LIMIT_HITS=$((LIMIT_HITS + 1))
+    log "WARN: agent ${agent} was stopped at its ceiling of ${m} (harness/tiers.yaml): it gave no final answer"
   fi
   if [[ "$line" == unknown ]]; then
     USE_UNKNOWN=$((USE_UNKNOWN + 1))
@@ -399,7 +435,7 @@ take_answer() {
   while IFS= read -r m; do
     [[ -z "$m" || "+$USE_MODELS+" == *"+$m+"* ]] || USE_MODELS="${USE_MODELS:+$USE_MODELS+}$m"
   done < <(tr '+' '\n' <<<"$models")
-  log "agent ${agent}: model used ${models} (asked for ${MODEL}), tokens in ${tin} out ${tout}, cost ${cost} USD"
+  log "agent ${agent}: model used ${models} (asked for ${MODEL}), tokens in ${tin} out ${tout}, cost ${cost} USD, turns ${turns} (ceilings: ${MAX_TURNS} turns, ${MAX_USD} USD)"
   if [[ "$match" != yes ]]; then
     USE_MATCH=no
     log "WARN: agent ${agent} did not run on the model asked for: ${MODEL} asked, ${models} used"
@@ -424,7 +460,7 @@ run_agent() {
   log "agent ${agent} starting"
   open_area "$agent"
   if ! (export "${agent_env[@]}"; as_user "$AGENT_UID" "$AGENT_HOME" "$AGENT_ENV" \
-    claude -p --output-format json --model "$MODEL" --agent "$agent" "$prompt" ${deny[@]+"${deny[@]}"} --allowedTools "$@") > "$json" 2> "$err"; then
+    claude -p --output-format json --model "$MODEL" --agent "$agent" --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_USD" "$prompt" ${deny[@]+"${deny[@]}"} --allowedTools "$@") > "$json" 2> "$err"; then
     log "agent ${agent} exited non-zero (gates below still decide)"
   fi
   # settings managed by an organisation come before the file of the setup and would switch it off
@@ -573,9 +609,13 @@ ci_gate() {
     log "CI gate: running pnpm ci:local (round $((attempt + 1)))"
     local ci_rc=0
     gate_copy || fail "CI gate: ${GATE_WHY}"
-    in_gate pnpm ci:local > /tmp/ci.log 2>&1 || ci_rc=$?
+    timed "$CI_TIMEOUT" in_gate pnpm ci:local > /tmp/ci.log 2>&1 || ci_rc=$?
     end_user "$GATE_UID" || fail "processes of ci:local could not be stopped"
     no_token "the output of ci:local" /tmp/ci.log
+    if [[ "$ci_rc" == 124 ]]; then
+      log "CI gate: TIMED OUT after ${CI_TIMEOUT} s, all its processes were stopped"
+      echo "pnpm ci:local timed out: it was stopped after ${CI_TIMEOUT} s (does a test or the code never end?)" >> /tmp/ci.log
+    fi
     quote < /tmp/ci.log
     if [[ "$ci_rc" == 0 ]]; then
       log "CI gate: PASSED"
@@ -590,7 +630,7 @@ ci_gate() {
         continue   # run CI again with the fixed tests; does not count as a code fix round
       fi
     fi
-    (( attempt < MAX_FIX_ATTEMPTS )) || fail "local CI still failing after ${MAX_FIX_ATTEMPTS} fix attempts"
+    (( attempt < MAX_FIX_ATTEMPTS )) || fail "local CI still failing after ${MAX_FIX_ATTEMPTS} fix attempts$([[ "$ci_rc" != 124 ]] || echo " (the last run timed out)")"
     attempt=$((attempt + 1))
     log "CI gate: FAILED, asking code-writer to fix it (attempt ${attempt}/${MAX_FIX_ATTEMPTS})"
     run_agent code-writer /tmp/out/code-fix.txt "The local CI failed after a change made for this task:
@@ -696,9 +736,9 @@ red_require_failed() {
 }
 # <<< red_gate
 
-# Mutation score on the src lines added / changed since BASE_SHA (Stryker still runs whole files, only the changed part is scored). Sets MUT_OK (1/0) and writes the report to /tmp/out/mutation.txt
+# Mutation score on the src lines added / changed since BASE_SHA (Stryker still runs whole files, only the changed part is scored). Sets MUT_OK (1/0), MUT_TIMEOUT (1: not OK only because stryker ran out of time, so there is no score) and writes the report to /tmp/out/mutation.txt
 mutation_gate() {
-  local pkg files mutate rc made report="/tmp/out/mutation.txt" ok=1
+  local pkg files mutate rc made report="/tmp/out/mutation.txt" ok=1 late=0 low=0
   : > "$report"
   for pkg in $PACKAGES; do
     files="$(git diff --no-renames --name-only --diff-filter=AM "$BASE_SHA" -- "$pkg/src" \
@@ -708,13 +748,20 @@ mutation_gate() {
     log "Mutation: ${pkg} (${mutate})"
     gate_copy || fail "mutation gate: ${GATE_WHY}"
     rc=0
-    (cd "$GATE/$pkg" && as_gate pnpm exec stryker run --mutate "$mutate" --reporters json,clear-text) > /tmp/out/stryker-$pkg.log 2>&1 || rc=$?
+    (cd "$GATE/$pkg" && timed "$STRYKER_TIMEOUT" as_gate pnpm exec stryker run --mutate "$mutate" --reporters json,clear-text) > /tmp/out/stryker-$pkg.log 2>&1 || rc=$?
     end_user "$GATE_UID" || fail "processes of stryker could not be stopped"
     no_token "the output of stryker" /tmp/out/stryker-$pkg.log
     # the first such line: printed before the first test starts
     made="$(strip_colors < /tmp/out/stryker-$pkg.log | grep -m1 -oE 'Instrumented [0-9]+ source file\(s\) with [0-9]+ mutant' | awk '{ print $6 }')" || true
     if [[ "$rc" != 0 ]]; then
-      echo "## ${pkg}: stryker failed to run" >> "$report"
+      if [[ "$rc" == 124 ]]; then
+        log "Mutation: ${pkg}: TIMED OUT after ${STRYKER_TIMEOUT} s, all its processes were stopped"
+        late=1
+        echo "## ${pkg}: not scored, stryker timed out after ${STRYKER_TIMEOUT} s" >> "$report"
+      else
+        low=1
+        echo "## ${pkg}: stryker failed to run" >> "$report"
+      fi
       tail -n 40 /tmp/out/stryker-$pkg.log | strip_colors >> "$report"
       ok=0; continue
     fi
@@ -752,13 +799,13 @@ mutation_gate() {
       console.log(`score=${score.toFixed(1)}% on changed lines (killed ${det}/${total}, min ${min}%); whole files ${all}% (info only)`);
       if (survivors.length) console.log("surviving mutants on changed lines:\n" + survivors.slice(0, 30).join("\n"));
       process.exit(score >= min ? 0 : 3);
-    ' "$GATE/$pkg/reports/mutation/mutation.json" "$MUTATION_MIN" /tmp/pub/changed-lines-$pkg.txt "$made" > /tmp/out/mut-$pkg.txt || ok=0
+    ' "$GATE/$pkg/reports/mutation/mutation.json" "$MUTATION_MIN" /tmp/pub/changed-lines-$pkg.txt "$made" > /tmp/out/mut-$pkg.txt || { ok=0; low=1; }
     { echo "## ${pkg}"; cat /tmp/out/mut-$pkg.txt; } >> "$report"
     rm -rf "$pkg/reports" "$pkg/.stryker-tmp"
   done
   [[ -s "$report" ]] || echo "no mutable src files changed" > "$report"
   sed 's/^/    /' "$report"
-  MUT_OK="$ok"
+  MUT_OK="$ok"; MUT_TIMEOUT=$(( late && ! low ))
 }
 
 # >>> scenario_gate (self-contained with the red_gate block: .specify/scripts/test_scenario_coverage.py sources both)
@@ -1071,7 +1118,7 @@ else
   log "stack.commands.install is null: nothing to install"
 fi
 mkdir -p /tmp/plan /tmp/out
-FIX_ROUNDS=0; REVIEW_DONE=0; MUT_OK=1; SCN_OK=1
+FIX_ROUNDS=0; REVIEW_DONE=0; MUT_OK=1; MUT_TIMEOUT=0; SCN_OK=1
 echo "no spec scenarios for this task" > /tmp/out/scenarios.txt
 ARBITRATED=0; ARB_RESULT=""; ARB_SHA=""; ARB_NOTE=""
 : > /tmp/out/red.txt; : > /tmp/out/review.txt; echo "skipped (code-only mode)" > /tmp/out/mutation.txt
@@ -1228,7 +1275,8 @@ $(cat /tmp/out/code-fix.txt)
 "
     fi
     mutation_gate
-    MUT_STATE="$([[ "$MUT_OK" == 1 ]] && echo ok || echo low)"
+    MUT_STATE=low; MUT_TEXT=LOW   # dispatch.sh runs a fast task again with strong on "low"; that makes no stryker faster
+    if [[ "$MUT_OK" == 1 ]]; then MUT_STATE=ok; MUT_TEXT=OK; elif [[ "$MUT_TIMEOUT" == 1 ]]; then MUT_STATE=none; MUT_TEXT="TIMED OUT"; fi
     scenario_gate
     run_agent code-reviewer /tmp/out/code-review.txt "Review the change on this branch: \`git diff ${BASE_SHA} HEAD\` (tests were written first by another agent, then the code).
 
@@ -1277,7 +1325,7 @@ End your answer with exactly one line: \`VERDICT: APPROVE\` (your verdict is PAS
     cp /tmp/out/security-review.txt /tmp/out/security-review-prev.txt
     CODE_V="${CODE_V:-CHANGES}"; TEST_V="${TEST_V:-CHANGES}"; SEC_V="${SEC_V:-CHANGES}"   # no VERDICT counts as not approved
     {
-      echo "### Round $((round + 1)): code-reviewer=${CODE_V}, test-critic=${TEST_V}, security=${SEC_V}, mutation=$([[ $MUT_OK == 1 ]] && echo OK || echo LOW), scenarios=$([[ $SCN_OK == 1 ]] && echo OK || echo MISSING)"
+      echo "### Round $((round + 1)): code-reviewer=${CODE_V}, test-critic=${TEST_V}, security=${SEC_V}, mutation=${MUT_TEXT}, scenarios=$([[ $SCN_OK == 1 ]] && echo OK || echo MISSING)"
     } >> /tmp/out/review.txt
     log "REVIEW: code-reviewer=${CODE_V} test-critic=${TEST_V} security=${SEC_V} mutation_ok=${MUT_OK} scenarios_ok=${SCN_OK}"
     if [[ "$CODE_V" == APPROVE && "$TEST_V" == APPROVE && "$SEC_V" == APPROVE && "$MUT_OK" == 1 && "$SCN_OK" == 1 ]]; then

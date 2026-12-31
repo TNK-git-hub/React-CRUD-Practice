@@ -52,6 +52,7 @@ GATE="$PWD"; GATE_HOME="$(mktemp -d "${TMPDIR:-/tmp}/gate-home.XXXXXX")"
 as_user() { shift 3; "$@"; }
 as_gate() { env -u CLAUDE_CODE_OAUTH_TOKEN "$@"; }
 in_gate() { as_gate "$@"; }
+timed() { shift; "$@"; }
 new_home() { rm -rf "$2"; mkdir -p "$2"; }
 gate_copy() { new_home x "$GATE_HOME"; }
 open_area() { :; }; close_area() { :; }; end_user() { :; }; has_token() { return 1; }; no_token() { :; }
@@ -120,7 +121,7 @@ class RunAgentEnvTest(unittest.TestCase):
         calling shell sees afterwards (`after`: HARNESS_CI_GATE in the script's own environment)."""
         func = between(run_sh(), "READ_ONLY_ROLES=", "# Files changed since a SHA")
         log = self.tmp / "claude.log"
-        script = (USERS_STUB + "log() { :; }\nnoenv() { \"$@\"; }\nUSE_N=0; USE_UNKNOWN=0; USE_IN=0; USE_OUT=0; USE_COST=0; USE_MODELS=; USE_MATCH=yes\nJOB_ID=t\nMODEL=test-model\n" + func
+        script = (USERS_STUB + "log() { :; }\nnoenv() { \"$@\"; }\nUSE_N=0; USE_UNKNOWN=0; USE_IN=0; USE_OUT=0; USE_COST=0; USE_MODELS=; USE_MATCH=yes\nJOB_ID=t\nMODEL=test-model; MAX_TURNS=7; MAX_USD=5; LIMIT_HITS=0\n" + func
                   + f'\nrun_agent {role} "{self.tmp}/out.txt" "the prompt" Read "Bash(pnpm lint)" >/dev/null\n'
                   + 'echo "after=${HARNESS_CI_GATE-<unset>}"\n')
         env = {k: v for k, v in os.environ.items() if k not in ("HARNESS_CI_GATE", "SKIP_STOP_GATE")}
@@ -139,7 +140,7 @@ class RunAgentEnvTest(unittest.TestCase):
                 seen = self.call(role)
                 self.assertEqual(seen["HARNESS_CI_GATE"], "run.sh")
                 self.assertEqual(seen["after"], "<unset>")
-                self.assertTrue(seen["args"].startswith(f"-p --output-format json --model test-model --agent {role} the prompt "
+                self.assertTrue(seen["args"].startswith(f"-p --output-format json --model test-model --agent {role} --max-turns 7 --max-budget-usd 5 the prompt "
                                                         + ("--disallowedTools Bash(pnpm test:*) " if role in READ_ONLY else "")
                                                         + "--allowedTools Read"), seen["args"])
 
@@ -160,7 +161,7 @@ class RunAgentEnvTest(unittest.TestCase):
         calls = [line for line in run_sh().splitlines()
                  if re.search(r"\bclaude -p\b", line) and not line.lstrip().startswith("#")]
         self.assertEqual(len(calls), 1, calls)
-        self.assertIn('claude -p --output-format json --model "$MODEL" --agent "$agent"', calls[0])
+        self.assertIn('claude -p --output-format json --model "$MODEL" --agent "$agent" --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_USD"', calls[0])
         # and only as the agents' user, with the signal set for that one command
         self.assertIn('(export "${agent_env[@]}"; as_user "$AGENT_UID" "$AGENT_HOME" "$AGENT_ENV" \\\n    claude -p ', run_sh())
 

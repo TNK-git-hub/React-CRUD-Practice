@@ -66,9 +66,13 @@ spec:
             - { name: MODE, value: __MODE__ }               # full | code-only
             - { name: TIER, value: __TIER__ }               # fast | strong (tasks.md, approved with the plan)
             - { name: MODEL, value: "__MODEL__" }           # model of every agent session (harness/tiers.yaml)
+            - { name: MAX_TURNS, value: "__MAX_TURNS__" }   # ceilings of ONE agent session (harness/tiers.yaml)
+            - { name: MAX_USD, value: "__MAX_USD__" }
             - { name: MAX_FIX_ATTEMPTS, value: "__MAX_FIX__" }   # rounds of code-writer fixes when ci:local fails (strong: 2; fast: escalate_after - 1)
             - { name: REVIEW_ROUNDS, value: "2" }           # rounds back to the writers after review
             - { name: MUTATION_MIN, value: "70" }           # minimum mutation score (%) on the changed src files
+            - { name: CI_TIMEOUT, value: "900" }            # seconds for one run of ci:local (CI gate) before it is killed
+            - { name: STRYKER_TIMEOUT, value: "1200" }      # seconds per package for the mutation gate before it is killed
             - { name: RED_TIMEOUT, value: "600" }           # seconds per package for the RED run before it is killed
             # G-12: the only way out (k8s/egress/allowlist.txt). EGRESS_*: what preflight.mjs checks
             - { name: HTTPS_PROXY, value: "__EGRESS_PROXY__" }
@@ -80,4 +84,4 @@ spec:
             - { name: NODE_EXTRA_CA_CERTS, value: /usr/local/share/ca-certificates/mwg/mwg-ca.crt }
           resources:
             requests: { cpu: 500m, memory: 512Mi }
-            limits: { memory: 3Gi }
+            limits: { cpu: "2", memory: 3Gi }

@@ -299,7 +299,7 @@ class PrivateRunSandbox(Sandbox):
     def run_private(self, before: str = "", after: str = "") -> subprocess.CompletedProcess:
         # before / after: shell lines around the call (a trap of the caller, an exit code), as dispatch.sh has them
         script = (f'set -euo pipefail\nROOT="$1"; DIR="$1/k8s/agents"; JOB_ID=golden\n'
-                  f"{block('private_package')}\n{block('copy_private_tests')}\n{function('run_private')}\n"
+                  f"{block('private_package')}\n{block('copy_private_tests')}\n{function('hidden_log_dir')}\n{function('run_private')}\n"
                   f"{before}\n"
                   'run_private "$2" || echo "PRIVATE: SKIPPED (error while running hidden tests)"\n'
                   f"{after}\n")
@@ -567,6 +567,7 @@ class DispatchCopy(Sandbox):
     def setUp(self) -> None:
         super().setUp()
         copy_into(self.root, *SCRIPTS, "k8s/agents/dispatch.sh", "k8s/agents/run.sh", "k8s/agents/job-template.yaml",
+                  "k8s/agents/clean-logs.py",
                   "k8s/egress/preflight.mjs")
         write(self.root / "k8s/egress/egress.sh", FAKE_EGRESS)
         write(self.root / ".specify/scripts/approval.py", FAKE_APPROVAL)

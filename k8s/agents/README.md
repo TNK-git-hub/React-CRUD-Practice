@@ -67,6 +67,7 @@ Changing the folder layout = edit that file + the prose in `CLAUDE.md` and the a
 | `run.sh` | The script that runs in the pod (ConfigMap `agent-script`, updated by `dispatch.sh`) |
 | `job-template.yaml` | Template of one Job; `dispatch.sh` fills in `JOB_ID`, `BASE_BRANCH`, `MODE`, the deadline. Set `REVIEW_ROUNDS`, `MUTATION_MIN` here |
 | `dispatch.sh` | Creates the task ConfigMap + Job, follows the log into `logs/`, calls `collect.sh`, runs the hidden tests (with `--hidden-only`: only these, on an open PR; log and temporary worktree in `${XDG_STATE_HOME:-~/.local/state}/ai-native-harness/hidden-test-logs/`, outside the repo, mode 0700; for the user only, a Claude session must not read it and the guard blocks it), prints `PRIVATE` and `RESULT` |
+| `clean-logs.py` | Called by every `dispatch.sh` that creates a Job (not by `--dry-run` or `--hidden-only`): deletes the logs of `logs/` and of the hidden-test log folder that are older than `LOG_KEEP_DAYS` (30, set in `dispatch.sh`). Only regular files with the exact name of such a log; never a symlink, a file in a subfolder or a file git tracks. To keep a log longer, rename it |
 | `collect.sh` | On this machine: takes the job's artifact from the log, checks it (as data only), pushes the branch (no force), opens the PR with `gh` |
 | `watch-pr.sh` | Waits for the PR's checks, prints the logs of the failed steps on failure |
 | `attacks/` | Attacks on `run.sh` in containers, with a small test app (see "Three users") |
@@ -215,6 +216,14 @@ the user approves it with the plan (`tasks.md` is in the hash of gate `plan`, so
 - Every run that `dispatch.sh` waited for adds a row to `docs/harness/runs.csv` (not `--no-wait`). Compare tiers with
   `pod_result` (the pod's gates and review), not with `result`, which is also FAILED when only the PR could not be opened
   (`pr_result` = `failed`; this never starts an escalation).
+- **Ceilings of one session** (`max_turns`, `max_usd` of `harness/tiers.yaml`, per label): Claude Code stops the session there.
+  The values are provisional: no real run has given numbers yet; the `agent <role>: ... turns N` lines and the `limit_hits` of the
+  `METRICS` line are what to set them from. A wrong or missing value stops `dispatch.sh` before the Job. The cost is checked after
+  each answer, so a session can go over it by one answer. What a stopped session leaves:
+  - a reviewer: no verdict, so the review is not approved, also when it wrote `VERDICT: APPROVE` before;
+  - a writer: the files it wrote stay, and the gates decide as always;
+  - it is no reason by itself to run a `fast` task again with `strong` (a session that runs in circles would do it again, for more
+    money): `dispatch.sh` prints a `WARN`. The three reasons above still count.
 - `run.sh` logs the model each session really used (`agent <role>: model used …`), and a `WARN` when it is not the one asked for. Model, tokens
   and cost come from Claude Code's JSON report, never from an agent's answer; `cost_usd` is its estimate at API prices, also
   on a subscription. A session without a readable report leaves the sums empty, and its answer (a `VERDICT` too) does not count.
@@ -259,6 +268,17 @@ bash k8s/agents/dispatch.sh example-bug - --title "<PR title>" --bug 20261125-ex
 - Every run (and every CI fix round) counts against the Claude subscription plan's limits.
 - Do not set `ANTHROPIC_API_KEY` in the pod: if it is there, Claude Code uses it instead of the subscription token.
 - The company proxy (MWG) re-signs HTTPS, so the ConfigMap `mwg-ca` and `NODE_EXTRA_CA_CERTS` are needed.
+- **Time limits.** One run of `ci:local` gets 15 minutes (`CI_TIMEOUT`), Stryker 20 minutes per package (`STRYKER_TIMEOUT`), the RED run 10
+  minutes per package (`RED_TIMEOUT`), all in `job-template.yaml`. At the limit every process of the gate is killed and the gate is
+  not passed; the log says `TIMED OUT`. For `ci:local` this is a red gate like any other: the code-writer gets the output and one of
+  its fix rounds, and only then the gate runs again. For Stryker there is no score, so the review is not
+  approved; a `fast` task does not run again with `strong` for that (`mutation=none`), unless another package has a score that is too low.
+- The limits of the gates can add up to more than the time of the whole Job (`activeDeadlineSeconds`: 90 minutes for `full`, 40 for
+  `code-only`), e.g. three runs of `ci:local` and two packages with Stryker. When the Job ends first, the pod is killed: the log
+  stops in the middle, there is no artifact and no PR, the commits of the pod are lost, and `dispatch.sh` prints
+  `RESULT: FAILED reason=pod ended without a result line (job status: DeadlineExceeded)`. It does not run again with `strong`.
+- A pod gets at most 2 CPUs and 3 GiB of memory (`resources` in `job-template.yaml`). On the small test app of `attacks/`, 2 CPUs were as
+  fast as no limit, and 1 CPU was about 15% slower; measure again with a real app.
 - The pod is kept 10 minutes after it ends (`ttlSecondsAfterFinished: 600`); the full pod logs are in `k8s/agents/logs/` (gitignored); the hidden-test logs are not there (see `dispatch.sh` above).
 - The pod reaches only the hosts of `k8s/egress/allowlist.txt`, through a proxy (G-12, `k8s/egress/README.md`). After each job
   `dispatch.sh` prints what was refused. `RESULT: FAILED reason=network: ...` is about the network, not about the agent's

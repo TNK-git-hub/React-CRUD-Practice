@@ -3,6 +3,7 @@
 
     tiers.py backend | escalate-after          one value
     tiers.py model <strong|fast|judge>         the model name of that label for the active backend
+    tiers.py max-turns | max-usd <strong|fast>  the ceiling of one agent session in the pod
     tiers.py step <agent>                      the label of a fixed step (steps:)
 
 Exit 0 ok; 1 the file is missing or breaks a rule (fail closed: no default model is ever guessed); 2 usage.
@@ -20,7 +21,9 @@ from pathlib import Path
 REL = "harness/tiers.yaml"
 LABELS = ("strong", "fast", "judge")
 BACKENDS = ("subscription", "gateway")
-KEYS = {"backend", "escalate_after", "steps", *BACKENDS}
+CEILINGS = {"max_turns": 1000, "max_usd": 100}  # key -> the highest value that is not taken for a typo
+POD_LABELS = ("strong", "fast")
+KEYS = {"backend", "escalate_after", "steps", *BACKENDS, *CEILINGS}
 LINE_RE = re.compile(r"^(  )?([a-z][a-z_-]*):(?: +([A-Za-z0-9][A-Za-z0-9._/:\[\]-]*))?$")
 MAX_ESCALATE = 5
 
@@ -67,6 +70,12 @@ def check(data: dict) -> None:
     for name in BACKENDS:
         if not isinstance(data[name], dict) or set(data[name]) != set(LABELS):
             raise TiersError(f"{name}: must give a model for exactly {', '.join(LABELS)}")
+    for name, highest in CEILINGS.items():
+        if not isinstance(data[name], dict) or set(data[name]) != set(POD_LABELS):
+            raise TiersError(f"{name}: must give a ceiling for exactly {', '.join(POD_LABELS)}")
+        for label, value in data[name].items():
+            if not re.fullmatch(r"[1-9][0-9]{0,5}", value) or int(value) > highest:
+                raise TiersError(f"{name}: {label}: must be a whole number from 1 to {highest}, got '{value}'")
     if not isinstance(data["steps"], dict) or not data["steps"]:
         raise TiersError("steps: must be a block")
     for step, label in data["steps"].items():
@@ -92,6 +101,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("backend")
     sub.add_parser("escalate-after")
     sub.add_parser("model").add_argument("label", choices=LABELS)
+    for name in CEILINGS:
+        sub.add_parser(name.replace("_", "-")).add_argument("label", choices=POD_LABELS)
     sub.add_parser("step").add_argument("name")
     args = parser.parse_args(argv)
     try:
@@ -102,6 +113,8 @@ def main(argv: list[str] | None = None) -> int:
             print(data["escalate_after"])
         elif args.command == "model":
             print(model(data, args.label))
+        elif args.command in ("max-turns", "max-usd"):
+            print(data[args.command.replace("-", "_")][args.label])
         elif args.name in data["steps"]:
             print(data["steps"][args.name])
         else:
